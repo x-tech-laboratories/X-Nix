@@ -12,6 +12,7 @@ version.
 
 ### 2026-11-29
 
+- fix(nix): write the fleet into the config file again, not onto its derivation
 - build: use x-app 0.124.0
 - feat!: run X-Nix on X-App's base app
 
