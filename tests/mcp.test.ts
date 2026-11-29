@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 
-import { build_app } from "../src/server/app.ts";
-import { hash_password } from "../src/server/auth.ts";
-import { routes } from "../src/server/mcp.ts";
+import { build_app, hash_password } from "./helpers/nix_app.ts";
+import { nix_api as routes } from "../src/shared/nix_api.ts";
 import { Poller } from "../src/server/poller.ts";
 import { make_deployment } from "./fake_agent.ts";
 
@@ -58,7 +57,9 @@ describe("/api/mcp", () => {
     const { tools } = (await rpc(viewer, "tools/list")) as { tools: { name: string; annotations: { readOnlyHint: boolean } }[] };
     const read_only = Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations.readOnlyHint]));
     expect(read_only).toMatchObject({ list_deployments: true, get_job: true, stop_job: false, list_host_runs: true, run_host_run_action: false, run_deployment_action: false, update_flake: false });
-    expect(read_only).toMatchObject({ get_health: true, list_backups: true, set_backup_schedule: false, delete_backup: false });
+    // The backups are the base app's: an admin lists, makes and reads their schedule over MCP, and restores at the page.
+    expect(read_only).toMatchObject({ get_health: true, list_backups: true, create_backup: false, get_backup_schedule: true });
+    expect(read_only).not.toHaveProperty("restore_backup");
   });
 
   it("answers the server's own calls, such as who the caller is", async () => {
@@ -107,7 +108,9 @@ describe("/api/openapi.json", () => {
     const document = reply.json<{ openapi: string; info: { title: string }; paths: Record<string, Record<string, { operationId: string }>> }>();
     expect(document).toMatchObject({ openapi: "3.1.0", info: { title: "X-Nix" } });
     const operations = Object.values(document.paths).flatMap((verbs) => Object.values(verbs).map((operation) => operation.operationId));
-    expect(operations.sort()).toEqual(Object.keys(routes).sort());
+    // Every route the tools run, beside the base app's settings calls.
+    expect(operations).toEqual(expect.arrayContaining(Object.keys(routes)));
+    expect(operations.filter((operation) => !Object.hasOwn(routes, operation)).every((operation) => /_settings?$/.test(operation))).toBe(true);
     expect(document.paths["/api/deployments/{id}/actions/{action}"]!.post).toMatchObject({ operationId: "run_deployment_action" });
   });
 });

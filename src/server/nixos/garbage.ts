@@ -9,7 +9,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { format_age, format_duration } from "@x-tech-laboratories/x-libs/durations";
+import { format_age, format_duration } from "@x-tech-laboratories/x-app/durations";
 
 import { level_of_status, worse, type GcSettings, type Status } from "../config.ts";
 import { latest_slot, type Message } from "../deployment.ts";

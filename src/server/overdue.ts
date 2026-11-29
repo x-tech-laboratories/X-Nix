@@ -3,8 +3,8 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { format_duration } from "@x-tech-laboratories/x-libs/durations";
-import type { Notifier } from "@x-tech-laboratories/x-libs/server/notify/channels";
+import { format_duration } from "@x-tech-laboratories/x-app/durations";
+import type { Notifier } from "@x-tech-laboratories/x-app/server/notify/channels";
 
 import { accepted_prefix, command_marker_token, marker_words, stall_mark } from "../shared/operations.ts";
 import type { Job, Store } from "./store.ts";

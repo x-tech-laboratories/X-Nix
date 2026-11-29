@@ -4,7 +4,7 @@ sidebar:
   order: 5
 ---
 
-X-Nix's server and agents speak X-Libs' agent protocol over one WebSocket, which each agent dials to `/api/agent`.
+X-Nix's server and agents speak X-App' agent protocol over one WebSocket, which each agent dials to `/api/agent`.
 X-Nix adds two things on top: the **task** every request carries is an `Operation` (plain data, never a command line),
 and agents back from pull mode send **pull reports**. The app description is `x_nix_app` in
 `src/shared/agent_protocol.ts`:
@@ -22,14 +22,14 @@ Raise `protocol_version` when an agent and a server of different versions could 
    install (`provisioned_agents`). Config keys win. Every refusal answers 401 with the same text, and the reason goes
    to the server's log; too many sockets still logging in, from everywhere or from one address, answer 503.
 3. The server sends `challenge {nonce}`. With a server key (`X_NIX_SERVER_KEY_FILE`, read by `read_server_key` in
-   `agents/hub.ts` and given to X-Libs' hub as `server_key`) the challenge also carries the key's fingerprint and the
+   `agents/hub.ts` and given to X-App' hub as `server_key`) the challenge also carries the key's fingerprint and the
    server's signature over the app, host, nonce and fingerprint.
 4. An agent with `server_keys` checks that signature against its list before signing anything, and hangs up with
    close code 4009 on a missing or unknown key. It answers `hello {protocol, host, agent_version, runs, signature,
    agent_nonce}`, signing both nonces and the server key's fingerprint, so the login fits only this connection and this
    server. An agent without `server_keys` signs the plain nonce and leaves out `agent_nonce`, as before.
 5. The hub checks the signature against the public key line. On success the agent joins the `AgentPool` under its host
-   name; on failure the socket closes with one of X-Libs' `close_codes`. A hello is at most 256 KiB before login.
+   name; on failure the socket closes with one of X-App' `close_codes`. A hello is at most 256 KiB before login.
 6. For an agent that sent `agent_nonce`, the hub wraps every later message in an envelope signed over both nonces, a
    counter and the message, and the agent refuses anything unsigned, out of order or replayed. `AgentStatus` says so as
    `signed_messages`, which the host view shows as **Server check**.
@@ -55,7 +55,7 @@ A long run's state is `running`, `exited`, `stopped`, or `lost` (its process is 
 `stdin` is how secrets travel, such as a new host's private key for an install: the runner reads it from a pipe and it
 is never written to the run's folder.
 
-Both sides also exchange `ping` and `pong`, and X-Libs' stream messages (`stream`, `attach`, `credit`, `cancel`,
+Both sides also exchange `ping` and `pong`, and X-App' stream messages (`stream`, `attach`, `credit`, `cancel`,
 `stream_end`), which X-Nix does not use.
 
 ## Operations

@@ -1,6 +1,6 @@
 // The badges every view shares.
 
-import { Badge, ToneBadge, type Tone } from "@x-tech-laboratories/x-libs/web/react/badges";
+import { Badge, ToneBadge, type Tone } from "@x-tech-laboratories/x-app/web/react/badges";
 import type { FleetHostState, FleetRunState, Status } from "./api.ts";
 
 // ── Badges ───────────────────────────────────────────────────────────────────

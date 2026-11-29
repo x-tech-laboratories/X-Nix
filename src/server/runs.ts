@@ -2,7 +2,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { follow_run, type Followed, type RunSink } from "@x-tech-laboratories/x-libs/server/runs";
+import { follow_run, type Followed, type RunSink } from "@x-tech-laboratories/x-app/server/runs";
 
 import { StoppedBeforeStart, type AgentPool, type LongRun } from "./agents/agent.ts";
 import { kept_awake_job } from "./agents/wake.ts";

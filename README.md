@@ -31,12 +31,12 @@ the Nix store, the Attic cache and boot entries.
 
 ## Installation
 
-X-Nix is a flake with two NixOS modules: `nixosModules.default` runs the server on one machine, and
+X-Nix is a flake in `nix/` with two NixOS modules: `nixosModules.default` runs the server on one machine, and
 `nixosModules.agent` runs the agent on every machine, the server's own included.
 
 ```nix
 {
-  inputs.x-nix.url = "github:x-tech-laboratories/X-Nix";
+  inputs.x-nix.url = "github:x-tech-laboratories/X-Nix?dir=nix";
 
   outputs = { nixpkgs, x-nix, ... }: {
     nixosConfigurations.server = nixpkgs.lib.nixosSystem {

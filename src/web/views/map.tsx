@@ -2,11 +2,11 @@
 // whose deployments it describes on the right, reached through their cache or straight from the flake; every box opens
 // its page, and hovering one follows its lines.
 
-import { age } from "@x-tech-laboratories/x-libs/web/format";
-import { FlowMap, FlowMapZoom, use_flow_map, type FlowColumn, type FlowLink, type FlowNode, type FlowTone } from "@x-tech-laboratories/x-libs/web/react/flow_map";
-import { Section } from "@x-tech-laboratories/x-libs/web/react/layout";
-import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-libs/web/react/states";
-import { link } from "@x-tech-laboratories/x-libs/web/router";
+import { age } from "@x-tech-laboratories/x-app/web/format";
+import { FlowMap, FlowMapZoom, use_flow_map, type FlowColumn, type FlowLink, type FlowNode, type FlowTone } from "@x-tech-laboratories/x-app/web/react/flow_map";
+import { Section } from "@x-tech-laboratories/x-app/web/react/layout";
+import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
+import { link } from "@x-tech-laboratories/x-app/web/router";
 import { api, type Cache, type Deployment, type Flake, type Host, type Status } from "../api.ts";
 import { row_status } from "./hosts.tsx";
 import { drift_state, live } from "./shared.tsx";

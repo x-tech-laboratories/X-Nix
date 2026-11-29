@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { spawn } from "node:child_process";
 
-import { whole_lines } from "@x-tech-laboratories/x-libs/agent/programs";
+import { whole_lines } from "@x-tech-laboratories/x-app/agent/programs";
 
 import {
   flake_report_name, fresh_lookup, missing_tool_exit_code, report_mark, type CacheBuildAllOperation, type CacheBuildOperation, type CacheCheckOperation,

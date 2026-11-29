@@ -1,20 +1,20 @@
 // What several views show the same way: drift, waiting badges, actions with their confirmations, package diffs and jobs.
 
-import { Badge, Chips } from "@x-tech-laboratories/x-libs/web/react/badges";
-import { confirm_dialog } from "@x-tech-laboratories/x-libs/web/react/dialog";
-import { EventsList } from "@x-tech-laboratories/x-libs/web/react/events_list";
-import { JobsTable as SharedJobsTable } from "@x-tech-laboratories/x-libs/web/react/jobs";
-import { Empty } from "@x-tech-laboratories/x-libs/web/react/states";
-import { DataTable } from "@x-tech-laboratories/x-libs/web/react/table";
-import { toast } from "@x-tech-laboratories/x-libs/web/react/toasts";
-import { describe_error } from "@x-tech-laboratories/x-libs/web/errors";
-import { size, size_change } from "@x-tech-laboratories/x-libs/web/format";
-import { link } from "@x-tech-laboratories/x-libs/web/router";
+import { Badge, Chips } from "@x-tech-laboratories/x-app/web/react/badges";
+import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
+import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
+import { JobsTable as SharedJobsTable } from "@x-tech-laboratories/x-app/web/react/jobs";
+import { Empty } from "@x-tech-laboratories/x-app/web/react/states";
+import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
+import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
+import { describe_error } from "@x-tech-laboratories/x-app/web/errors";
+import { size, size_change } from "@x-tech-laboratories/x-app/web/format";
+import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useState, type ReactNode } from "react";
 import {
   api, changes, type ActionOutcome, type ActionView, type ClosureDiff, type Deployment, type DiffOutcome, type Host, type Job, type Message, type PackageChange,
 } from "../api.ts";
-import { Age } from "@x-tech-laboratories/x-libs/web/react/time";
+import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 
 // An open page loads again whenever the server says something changed, and each minute for what it does not announce.
 export const live = { watch: changes, refresh_in_milliseconds: 60_000 };

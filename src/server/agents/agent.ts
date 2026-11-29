@@ -2,14 +2,14 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { format_duration } from "@x-tech-laboratories/x-libs/durations";
-import { AgentError, type Agent as XLibsAgent } from "@x-tech-laboratories/x-libs/server/agents/agent";
+import { format_duration } from "@x-tech-laboratories/x-app/durations";
+import { AgentError, type Agent as XLibsAgent } from "@x-tech-laboratories/x-app/server/agents/agent";
 
 import type { LongRun, LongRunPoll, RunResult } from "../../shared/agent_protocol.ts";
 import type { Operation } from "../../shared/operations.ts";
 import { send_magic_packet, wake_operation, type SendWake, type WakeSettings } from "./wake.ts";
 
-export { AgentError } from "@x-tech-laboratories/x-libs/server/agents/agent";
+export { AgentError } from "@x-tech-laboratories/x-app/server/agents/agent";
 export type { LongRun, LongRunPoll, LongRunState, RunResult } from "../../shared/agent_protocol.ts";
 
 // ── Agent ────────────────────────────────────────────────────────────────────

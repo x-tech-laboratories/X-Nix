@@ -98,12 +98,12 @@ describe("the lock change check", () => {
       "": { version: "0.3.0" },
       "node_modules/@x-tech-laboratories/x-libs": { version: "0.75.0", integrity: "sha512-e" },
       "node_modules/left-pad": { version: "1.0.1", integrity: "sha512-f" },
-      "node_modules/@x-tech-laboratories/x-libs/node_modules/new-dependency": { version: "1.0.0", integrity: "sha512-g" },
+      "node_modules/@x-tech-laboratories/x-app/node_modules/new-dependency": { version: "1.0.0", integrity: "sha512-g" },
       "node_modules/same": { version: "3.0.0", integrity: "sha512-d" },
     };
 
     expect(third_party_changes(base, head)).toEqual([
-      "node_modules/@x-tech-laboratories/x-libs/node_modules/new-dependency absent -> 1.0.0",
+      "node_modules/@x-tech-laboratories/x-app/node_modules/new-dependency absent -> 1.0.0",
       "node_modules/gone 2.0.0 -> absent",
       "node_modules/left-pad 1.0.0 -> 1.0.1",
     ]);

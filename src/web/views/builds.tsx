@@ -1,17 +1,17 @@
 // The Builds tab of the Jobs page: every finished build of a deployment or cache target with its result, duration, store path, log and
 // products, filtered by deployment or cache and target.
 
-import { Badge } from "@x-tech-laboratories/x-libs/web/react/badges";
-import { BarChart, Strip } from "@x-tech-laboratories/x-libs/web/react/charts";
-import { Select } from "@x-tech-laboratories/x-libs/web/react/controls";
-import { PageHeading, Section, Stack, Toolbar } from "@x-tech-laboratories/x-libs/web/react/layout";
-import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-libs/web/react/states";
-import { DataTable } from "@x-tech-laboratories/x-libs/web/react/table";
-import { bytes, duration } from "@x-tech-laboratories/x-libs/web/format";
-import { link } from "@x-tech-laboratories/x-libs/web/router";
+import { Badge } from "@x-tech-laboratories/x-app/web/react/badges";
+import { BarChart, Strip } from "@x-tech-laboratories/x-app/web/react/charts";
+import { Select } from "@x-tech-laboratories/x-app/web/react/controls";
+import { PageHeading, Section, Stack, Toolbar } from "@x-tech-laboratories/x-app/web/react/layout";
+import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
+import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
+import { bytes, duration } from "@x-tech-laboratories/x-app/web/format";
+import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useRef } from "react";
 import { api, type BuildRecord, type BuildsAnswer } from "../api.ts";
-import { Age } from "@x-tech-laboratories/x-libs/web/react/time";
+import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { JobsTabs } from "./jobs.tsx";
 import { live } from "./shared.tsx";
 

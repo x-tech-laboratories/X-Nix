@@ -1,10 +1,10 @@
 // The Boot tab of a host's page: its boot entries, the entry it boots next, and Boot next and Reboot into.
 
-import { confirm_dialog } from "@x-tech-laboratories/x-libs/web/react/dialog";
-import { Facts, Section, Tile, Tiles } from "@x-tech-laboratories/x-libs/web/react/layout";
-import { Empty } from "@x-tech-laboratories/x-libs/web/react/states";
-import { DataTable } from "@x-tech-laboratories/x-libs/web/react/table";
-import { toast } from "@x-tech-laboratories/x-libs/web/react/toasts";
+import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
+import { Facts, Section, Tile, Tiles } from "@x-tech-laboratories/x-app/web/react/layout";
+import { Empty } from "@x-tech-laboratories/x-app/web/react/states";
+import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
+import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 import { api, type ActionOutcome, type Boot, type BootEntry, type Host, type Job } from "../api.ts";
 import { error_toast, JobsTable } from "./shared.tsx";
 

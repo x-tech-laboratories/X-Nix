@@ -5,7 +5,7 @@ sidebar:
 ---
 
 X-Nix keeps everything it learns in one SQLite file, `<X_NIX_STATE_DIR>/x-nix.sqlite`, opened by `Store`
-(`src/server/store.ts`) through `node:sqlite` in WAL mode. The X-Libs accounts keep their tables in the same file,
+(`src/server/store.ts`) through `node:sqlite` in WAL mode. The X-App accounts keep their tables in the same file,
 through the same connection (`store.sql`).
 
 What *exists* (hosts, flakes, deployments, caches) is never in the database: it comes from the config file at start.
@@ -214,7 +214,7 @@ the same host.
 
 ### Account tables
 
-`account_users`, `account_sessions` and `account_tokens` belong to X-Libs' `AccountStore`. Admins declared in the
+`account_users`, `account_sessions` and `account_tokens` belong to X-App' `AccountStore`. Admins declared in the
 password file are not rows; they are merged in at start. Sessions and tokens store only hashes.
 
 ## Retention

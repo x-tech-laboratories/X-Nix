@@ -11,11 +11,11 @@
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
 
-import { read_secret_file } from "@x-tech-laboratories/x-libs/server/config";
+import { read_secret_file } from "@x-tech-laboratories/x-app/server/config";
 import {
   AddressLockout, Debouncer, SeenDeliveries, event_of, is_signed, parse_payload, read_push as read_forge_push, register_webhook_route as register_forge_route,
   type Push, type WebhookAnswer,
-} from "@x-tech-laboratories/x-libs/server/forge_webhook";
+} from "@x-tech-laboratories/x-app/server/forge_webhook";
 
 import type { Deployment } from "./deployment.ts";
 import type { Flake } from "./flake.ts";

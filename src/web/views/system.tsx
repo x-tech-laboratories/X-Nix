@@ -1,18 +1,18 @@
 // The System tab of a host's page: the deployment it runs, with its drift, findings, pin, jobs, events and generations.
 
-import { Badge, Chips } from "@x-tech-laboratories/x-libs/web/react/badges";
-import { BarChart } from "@x-tech-laboratories/x-libs/web/react/charts";
-import { CommitInput } from "@x-tech-laboratories/x-libs/web/react/controls";
-import { confirm_dialog } from "@x-tech-laboratories/x-libs/web/react/dialog";
-import { Facts, Section, Stack, Tile, Tiles, type Fact } from "@x-tech-laboratories/x-libs/web/react/layout";
-import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-libs/web/react/states";
-import { DataTable } from "@x-tech-laboratories/x-libs/web/react/table";
-import { toast } from "@x-tech-laboratories/x-libs/web/react/toasts";
-import { age, bytes } from "@x-tech-laboratories/x-libs/web/format";
-import { EventsList } from "@x-tech-laboratories/x-libs/web/react/events_list";
-import { link } from "@x-tech-laboratories/x-libs/web/router";
+import { Badge, Chips } from "@x-tech-laboratories/x-app/web/react/badges";
+import { BarChart } from "@x-tech-laboratories/x-app/web/react/charts";
+import { CommitInput } from "@x-tech-laboratories/x-app/web/react/controls";
+import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
+import { Facts, Section, Stack, Tile, Tiles, type Fact } from "@x-tech-laboratories/x-app/web/react/layout";
+import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
+import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
+import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
+import { age, bytes } from "@x-tech-laboratories/x-app/web/format";
+import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
+import { link } from "@x-tech-laboratories/x-app/web/router";
 import { api, type ActionOutcome, type Deployment, type DiffOutcome, type EventRow, type Generation, type GenerationSize, type Job } from "../api.ts";
-import { Age } from "@x-tech-laboratories/x-libs/web/react/time";
+import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { DiffView, drift_state, error_toast, FlakeLink, job_toast, JobsTable, MessagesList, TagChips } from "./shared.tsx";
 
 // ── Tab ──────────────────────────────────────────────────────────────────────

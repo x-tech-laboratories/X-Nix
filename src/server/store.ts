@@ -75,7 +75,8 @@ export interface BuildFilter {
 }
 
 // A reading taken over time, such as a host's store use, kept for charts.
-export const metric_names = ["store_used_percent", "store_used_bytes", "store_paths", "collection_freed_bytes", "cache_size_bytes"] as const;
+export { metric_names } from "../shared/action_ids.ts";
+import { metric_names } from "../shared/action_ids.ts";
 
 export type Metric = (typeof metric_names)[number];
 

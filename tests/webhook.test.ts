@@ -7,8 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { AgentPool } from "../src/server/agents/agent.ts";
-import { build_app } from "../src/server/app.ts";
-import { hash_password } from "../src/server/auth.ts";
+import { build_app, hash_password } from "./helpers/nix_app.ts";
 import { flake_settings } from "../src/server/config.ts";
 import type { Deployment } from "../src/server/deployment.ts";
 import { Flake } from "../src/server/flake.ts";

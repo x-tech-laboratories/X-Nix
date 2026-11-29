@@ -29,7 +29,7 @@
 
 import { randomBytes } from "node:crypto";
 
-import { format_age, format_duration } from "@x-tech-laboratories/x-libs/durations";
+import { format_age, format_duration } from "@x-tech-laboratories/x-app/durations";
 
 import { AgentError, type AgentPool, type RunResult } from "./agents/agent.ts";
 import { built_store_path, record_builds } from "./builds.ts";
@@ -61,9 +61,9 @@ import {
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
 export type ScheduledKind = "build";
-export type ActionId = "build" | "switch" | "reboot" | "boot" | "test" | "dry-activate";
+export { action_ids, type ActionId } from "../shared/action_ids.ts";
+import type { ActionId } from "../shared/action_ids.ts";
 
-export const action_ids: ActionId[] = ["build", "switch", "reboot", "boot", "test", "dry-activate"];
 
 // The actions that run as a job of their own kind.
 type JobAction = Exclude<ActionId, "reboot">;

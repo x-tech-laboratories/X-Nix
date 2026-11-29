@@ -10,6 +10,11 @@ version.
 
 ## Unreleased
 
+### 2026-11-29
+
+- build: use x-app 0.124.0
+- feat!: run X-Nix on X-App's base app
+
 ### 2026-11-27
 
 - fix(deployment): switch automatically from any system the flake built, not by comparing switch and commit times

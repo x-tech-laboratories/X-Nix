@@ -29,7 +29,34 @@ let
   provisioning =
     if cfg.localAgent then cfg.provisioning else { media_root_dir = shared_media_directory; } // cfg.provisioning;
 
+  state_directory = "/var/lib/x-nix";
+
+  # A lifetime such as "12h" or "30d" in seconds, as the base app's config takes it; null for "never".
+  seconds_of =
+    text:
+    let
+      found = builtins.match "([0-9]+)([smhdw]?)" text;
+      units = { "" = 1; s = 1; m = 60; h = 3600; d = 86400; w = 604800; };
+    in
+    if text == "never" then
+      null
+    else if found == null then
+      throw "services.x-nix.signIn: '${text}' is not a lifetime such as 12h, 30d or never"
+    else
+      lib.toInt (builtins.elemAt found 0) * units.${builtins.elemAt found 1};
+
+  token_seconds = seconds_of cfg.signIn.tokenLifetime;
+
   config_file = json.generate "x-nix.json" {
+    # The base app's own keys: where the data and its backups live, and how long sign-ins last.
+    database = "${state_directory}/x-nix.sqlite";
+    backups_folder = "${state_directory}/backups";
+    session_seconds = seconds_of cfg.signIn.sessionLifetime;
+    remembered_seconds = seconds_of cfg.signIn.rememberedLifetime;
+    token_days = if token_seconds == null then null else lib.max 1 (token_seconds / 86400);
+  }
+  // lib.optionalAttrs cfg.signIn.adminSecondFactor { second_factor_from = "admin"; }
+  // {
     hosts = lib.mapAttrsToList (id: settings: { inherit id; } // settings) cfg.hosts;
     flakes = lib.mapAttrsToList (id: settings: { inherit id; } // settings) cfg.flakes;
     deployments = lib.mapAttrsToList (id: settings: { inherit id; } // settings) cfg.deployments;
@@ -453,19 +480,14 @@ in
       ++ cfg.path;
 
       environment = {
-        HOST = cfg.host;
-        PORT = toString cfg.port;
-        HOME = "/var/lib/x-nix";
+        X_NIX_HOST = cfg.host;
+        X_NIX_PORT = toString cfg.port;
+        HOME = state_directory;
         X_NIX_CONFIG = toString config_file;
         X_NIX_PASSWORD_HASH_FILE = "${credentials_directory}/password-hash";
-        X_NIX_STATE_DIR = "/var/lib/x-nix";
         X_NIX_WEBHOOK_DEBOUNCE = cfg.webhookDebounce;
         X_NIX_HISTORY_RETENTION = cfg.historyRetention;
         X_NIX_LOCAL_AGENT = if cfg.localAgent then "yes" else "no";
-        X_NIX_SESSION_LIFETIME = cfg.signIn.sessionLifetime;
-        X_NIX_REMEMBERED_LIFETIME = cfg.signIn.rememberedLifetime;
-        X_NIX_TOKEN_LIFETIME = cfg.signIn.tokenLifetime;
-        X_NIX_ADMIN_SECOND_FACTOR = if cfg.signIn.adminSecondFactor then "yes" else "no";
       }
       // lib.optionalAttrs (cfg.serverName != null) { X_NIX_SERVER_NAME = cfg.serverName; }
       // lib.optionalAttrs (cfg.webhookSecretFile != null) {

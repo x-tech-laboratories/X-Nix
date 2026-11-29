@@ -1,21 +1,14 @@
-// X-Nix's routes as MCP tools at /api/mcp, so an AI client can read the fleet and act on it as the signed-in caller.
-//
-// Each tool runs its route inside the app with the caller's own sign-in, so a viewer's token can read and only an
-// admin's can act. Installing onto a machine wipes its disks, so that is left to the page; so are file downloads and
-// the account routes, which X-Libs keeps from tokens.
+// X-Nix's routes as the calls of its route table, which the page makes and MCP offers at /api/mcp, each run as the
+// caller with their own sign-in, so a viewer's token can read and only an admin's can act. Installing onto a machine
+// wipes its disks, so that is left to the page; so are file downloads and the account routes, which X-App keeps from
+// tokens, and the backups, which the base app offers itself.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { route_openapi_document, type JsonSchema, type ParamSpec } from "@x-tech-laboratories/x-libs/api_spec";
-import { register_mcp_route, route_tools, type RouteToolSpec } from "@x-tech-laboratories/x-libs/server/mcp";
-import type { FastifyInstance } from "fastify";
+import type { JsonSchema, ParamSpec } from "@x-tech-laboratories/x-app/api_spec";
+import type { RouteToolSpec } from "@x-tech-laboratories/x-app/server/mcp";
 
-import { cache_action_ids } from "./cache.ts";
-import { action_ids } from "./deployment.ts";
-import { fleet_action_ids } from "./fleet.ts";
-import { host_action_ids } from "./host.ts";
-import { media_formats } from "./nixos/provision.ts";
-import { metric_names } from "./store.ts";
+import { action_ids, cache_action_ids, fleet_action_ids, host_action_ids, media_formats, metric_names } from "./action_ids.ts";
 
 // ── Arguments ────────────────────────────────────────────────────────────────
 
@@ -28,11 +21,10 @@ const host: ParamSpec = { name: "name", schema: { ...text, description: "The hos
 const flake: ParamSpec = { name: "id", schema: { ...text, description: "The flake's id, as list_flakes gives it" } };
 const deployment: ParamSpec = { name: "id", schema: { ...text, description: "The deployment's id, as list_deployments gives it" } };
 const cache: ParamSpec = { name: "id", schema: { ...text, description: "The cache's id, as list_caches gives it" } };
-const backup: ParamSpec = { name: "name", schema: { ...text, description: "The backup's name, as list_backups gives it" } };
 
 // ── Tools ────────────────────────────────────────────────────────────────────
 
-export const routes: Record<string, RouteToolSpec> = {
+export const nix_api: Record<string, RouteToolSpec> = {
   get_health: { route: "GET /api/health", description: "Shows the X-Nix version, the server's name and when it started.", params: [] },
   get_me: { route: "GET /api/me", description: "Shows who the caller is signed in as and their role.", params: [] },
   list_agents: { route: "GET /api/agents", description: "Lists each host with an agent key and whether its agent is connected now.", params: [] },
@@ -199,33 +191,9 @@ export const routes: Record<string, RouteToolSpec> = {
     description: "Lists finished builds, newest first, with their products, and every target built so far.",
     params: [{ name: "owner", schema: text, optional: true }, { name: "target", schema: text, optional: true }, { name: "limit", schema: whole, optional: true }],
   },
-
-  list_backups: { route: "GET /api/backups", description: "Lists the backups of the state database, which holds accounts, jobs and readings.", params: [] },
-  back_up_now: { route: "POST /api/backups", description: "Backs up the state database now, and answers with the new backup.", params: [] },
-  get_backup_schedule: { route: "GET /api/backups/schedule", description: "Shows whether the state database is backed up daily, and how many backups are kept.", params: [] },
-  set_backup_schedule: {
-    route: "PUT /api/backups/schedule",
-    description: "Turns the daily backup on or off and sets how many backups are kept.",
-    params: [{ name: "automatic", schema: { type: "boolean" } }, { name: "to_keep", schema: whole }],
-  },
-  restore_backup: {
-    route: "POST /api/backups/:name/restore",
-    description: "Replaces the state database with a backup, after backing up the current one, and restarts the server.",
-    params: [backup],
-  },
-  delete_backup: { route: "DELETE /api/backups/:name", description: "Deletes one backup.", params: [backup] },
 };
 
-const instructions =
+export const instructions =
   "X-Nix watches NixOS machines. A host is a machine; a deployment is one NixOS configuration on a host, built from a flake; " +
   "a cache is a binary cache it builds targets for. Look things up with the list_ and get_ tools first, then act by id. " +
   "Actions start jobs and answer at once; follow one with get_job. Times are Unix seconds.";
-
-// ── Route ────────────────────────────────────────────────────────────────────
-
-export async function register_mcp(app: FastifyInstance, version: string): Promise<void> {
-  await app.register(async (scope) => {
-    await register_mcp_route(scope, { name: "x-nix", version, instructions, ...route_tools(app, routes) });
-    scope.get("/openapi.json", async () => route_openapi_document(routes, { title: "X-Nix", version, description: instructions }));
-  }, { prefix: "/api" });
-}

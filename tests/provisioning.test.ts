@@ -6,13 +6,13 @@ import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { generate_agent_key, parse_private_key, parse_public_key } from "@x-tech-laboratories/x-libs/agent/keys";
+import { generate_agent_key, parse_private_key, parse_public_key } from "@x-tech-laboratories/x-app/agent/keys";
 
 import { host_key_check, pinned_ssh_options } from "../src/agent/operations/provision.ts";
 import { run_operation } from "../src/agent/run.ts";
 import { AgentPool } from "../src/server/agents/agent.ts";
-import { build_app, type ProvisioningView } from "../src/server/app.ts";
-import { hash_password } from "../src/server/auth.ts";
+import type { ProvisioningView } from "../src/server/app.ts";
+import { build_app, hash_password } from "./helpers/nix_app.ts";
 import { ConfigError, parse_config, provisioning_settings } from "../src/server/config.ts";
 import {
   hardware_mark, install_operation, media_operation, media_expression, media_mark, parse_hardware_config, parse_install_record,

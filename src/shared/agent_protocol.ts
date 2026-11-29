@@ -6,11 +6,11 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { key_host_header as header_for, type AgentApp } from "@x-tech-laboratories/x-libs/agent/protocol";
+import { key_host_header as header_for, type AgentApp } from "@x-tech-laboratories/x-app/agent/protocol";
 
 import { is_operation, type Operation } from "./operations.ts";
 
-export type { LongRun, LongRunPoll, LongRunState, RunResult } from "@x-tech-laboratories/x-libs/agent/protocol";
+export type { LongRun, LongRunPoll, LongRunState, RunResult } from "@x-tech-laboratories/x-app/agent/protocol";
 
 // ── App ──────────────────────────────────────────────────────────────────────
 

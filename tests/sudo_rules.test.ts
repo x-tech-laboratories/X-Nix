@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { LongRuns } from "@x-tech-laboratories/x-libs/agent/long_runs";
+import { LongRuns } from "@x-tech-laboratories/x-app/agent/long_runs";
 import { describe, expect, it } from "vitest";
 
 import { local_update } from "../src/agent/operations/deploy.ts";

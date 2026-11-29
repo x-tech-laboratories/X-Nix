@@ -13,7 +13,7 @@
 
 import { randomBytes } from "node:crypto";
 
-import { format_duration } from "@x-tech-laboratories/x-libs/durations";
+import { format_duration } from "@x-tech-laboratories/x-app/durations";
 
 import { AgentError, type AgentPool } from "./agents/agent.ts";
 import { record_builds } from "./builds.ts";
@@ -33,9 +33,9 @@ import type { Job, JobKind, JobWithOutput, Store } from "./store.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-export type CacheActionId = "build" | "push";
+export { cache_action_ids, type CacheActionId } from "../shared/action_ids.ts";
+import type { CacheActionId } from "../shared/action_ids.ts";
 
-export const cache_action_ids: CacheActionId[] = ["build", "push"];
 
 // How the last Build all ended for each target: ok, failed, push_failed, eval_failed or not_reported.
 export interface BuildAllOutcome {

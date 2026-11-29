@@ -2,20 +2,20 @@
 // and the snippets that keep the host, the agent keys X-Nix made for hosts the config does not name yet, and build install
 // media to download. A named host shows its key on its Machine tab.
 
-import { confirm_dialog } from "@x-tech-laboratories/x-libs/web/react/dialog";
-import { JobBadge } from "@x-tech-laboratories/x-libs/web/react/jobs";
-import { Facts, FormRow, PageHeading, Section, Stack } from "@x-tech-laboratories/x-libs/web/react/layout";
-import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-libs/web/react/states";
-import { DataTable } from "@x-tech-laboratories/x-libs/web/react/table";
-import { toast } from "@x-tech-laboratories/x-libs/web/react/toasts";
-import { bytes } from "@x-tech-laboratories/x-libs/web/format";
-import { link } from "@x-tech-laboratories/x-libs/web/router";
+import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
+import { JobBadge } from "@x-tech-laboratories/x-app/web/react/jobs";
+import { Facts, FormRow, PageHeading, Section, Stack } from "@x-tech-laboratories/x-app/web/react/layout";
+import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
+import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
+import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
+import { bytes } from "@x-tech-laboratories/x-app/web/format";
+import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useState, type FormEvent } from "react";
 import {
   api, type ActionOutcome, type AgentEntry, type Deployment, type Health, type Host, type InstallView, type MediaFormat, type MediaView, type ProvisionedAgent,
   type Provisioning,
 } from "../api.ts";
-import { Age } from "@x-tech-laboratories/x-libs/web/react/time";
+import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { forget_key } from "./hosts.tsx";
 import { error_toast, job_toast, live } from "./shared.tsx";
 

@@ -3,7 +3,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { CyclePoller, type Watched } from "@x-tech-laboratories/x-libs/server/poller";
+import { CyclePoller, type Watched } from "@x-tech-laboratories/x-app/server/poller";
 import type { FastifyBaseLogger } from "fastify";
 
 import type { Cache } from "./cache.ts";

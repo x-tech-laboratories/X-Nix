@@ -12,7 +12,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { format_duration, parse_duration } from "@x-tech-laboratories/x-libs/durations";
+import { format_duration, parse_duration } from "@x-tech-laboratories/x-app/durations";
 
 import type { DeploymentSettings, FleetSettings } from "./config.ts";
 import type { Deployment, Message } from "./deployment.ts";
@@ -23,9 +23,9 @@ import { command_marker_token } from "../shared/operations.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-export type FleetActionId = "build" | "switch" | "reboot";
+export { fleet_action_ids, type FleetActionId } from "../shared/action_ids.ts";
+import { fleet_action_ids, type FleetActionId } from "../shared/action_ids.ts";
 
-export const fleet_action_ids: FleetActionId[] = ["build", "switch", "reboot"];
 
 // Verifying is a switched host waiting to read as in sync before a staged rollout moves on.
 export type FleetHostState = "queued" | "running" | "verifying" | "succeeded" | "failed" | "skipped";

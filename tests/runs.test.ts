@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { most_polls_per_follow } from "@x-tech-laboratories/x-libs/server/runs";
+import { most_polls_per_follow } from "@x-tech-laboratories/x-app/server/runs";
 
 import { AgentPool, type LongRunPoll } from "../src/server/agents/agent.ts";
 import { follow } from "../src/server/runs.ts";
