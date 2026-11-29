@@ -302,11 +302,11 @@ export class Fleet {
   }
 
   // Stops the job of every host still running, all at once, and answers with why any could not be stopped and which
-  // guarded switches roll back instead; a Build still held for its host ends there, before it has a run.
+  // guarded switches roll back instead; a held Build or a switch still waiting on its build ends there, before it has a run.
   private async stop_running_jobs(run: FleetRun, by: string): Promise<{ failures: string[]; rolling_back: string[] }> {
     const running = run.hosts.filter((host) => host.state === "running" && host.job_id !== null);
     const stop = async (host: FleetHost) => {
-      const held = await this.deployments.get(host.deployment_id)?.stop_held_build(host.job_id!, by);
+      const held = await this.deployments.get(host.deployment_id)?.stop_before_start(host.job_id!, by);
       return held ?? this.stop_job!(host.job_id!, by);
     };
     const outcomes = await Promise.all(running.map(async (host) => ({ host, outcome: await stop(host) })));

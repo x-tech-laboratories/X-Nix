@@ -859,7 +859,7 @@ export async function build_app(options: app_options): Promise<FastifyInstance> 
   app.post<{ Params: { id: string } }>("/api/jobs/:id/stop", async (request, reply) => {
     const id = Number(request.params.id);
     const owner = poller.deployments.get(store.job(id)?.deployment_id ?? "");
-    const held = await owner?.stop_held_build(id, started_by(request.viewer));
+    const held = await owner?.stop_before_start(id, started_by(request.viewer));
     if (held != null) return held;
     if (options.agents === undefined) return reply.code(503).send({ error: "No agents to stop the job through" });
     const outcome = await stop_job(store, options.agents, id, started_by(request.viewer), () => Math.floor(Date.now() / 1000));

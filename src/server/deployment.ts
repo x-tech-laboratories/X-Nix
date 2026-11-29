@@ -52,7 +52,7 @@ import { is_pin, local_path, parse_metadata, pinned_flake, short_revision } from
 import { parse_probe, probe_operation, reboot_required, type ProbeFields } from "./nixos/probe.ts";
 import { overdue_text } from "./overdue.ts";
 import { build_translation, tend_build } from "./live_builds.ts";
-import { follow, start_run, track_wake, type Followed } from "./runs.ts";
+import { follow, start_run, stop_job, track_wake, type Followed } from "./runs.ts";
 import { output_cut_line, type EventLevel, type Job, type JobKind, type JobWithOutput, type Store } from "./store.ts";
 import {
   command_marker_token, marker_token_of, one_line, operation_of, quote_markers, unfetchable_exit_code, with_marker_token, type Operation,
@@ -1087,16 +1087,27 @@ export class Deployment {
     }
   }
 
-  // Ends a held Build before its run starts, answering null when the job is not one.
-  stop_held_build(job_id: number, by: string): Promise<{ ok: boolean; message: string; job_id: number } | null> {
+  // Ends a held Build, or a switch still waiting on its build or push, before its run starts, answering null when the
+  // job is neither; a waiting switch's running build is stopped with it, as it was started for that switch.
+  stop_before_start(job_id: number, by: string): Promise<{ ok: boolean; message: string; job_id: number } | null> {
     return this.serial(async () => {
-      if (this.evaluation().held_build !== job_id || this.store.job(job_id)?.state !== "running") return null;
-      this.release_held_build();
+      if (this.store.job(job_id)?.state !== "running") return null;
+      const held = this.evaluation().held_build === job_id;
+      const waiting = this.evaluation().switch_wait;
+      if (!held && waiting?.job_id !== job_id) return null;
+      const kind = this.store.job(job_id)!.kind;
+      const step = held ? null : this.waiting_build();
+      if (held) this.release_held_build();
+      else this.save_wait(null);
       const reason = `${by} stopped it before it started`;
       this.store.append_output(job_id, `${reason}\n`);
       this.store.finish_job(job_id, "failed", null, reason, this.now());
-      this.store.add_event(this.id, this.now(), "warning", `${by} stopped job #${job_id} (build) before it started`);
-      return { ok: true, message: `Stopped job #${job_id}`, job_id };
+      this.store.add_event(this.id, this.now(), "warning", `${by} stopped job #${job_id} (${kind}) before it started`);
+      if (!held) this.note_switch_end(kind, reason);
+      if (step === null) return { ok: true, message: `Stopped job #${job_id}`, job_id };
+      const stopped = await stop_job(this.store, this.agents, step, by, this.now);
+      const note = stopped.ok ? `, and its build #${step}` : `; its build #${step} could not be stopped: ${stopped.message}`;
+      return { ok: true, message: `Stopped job #${job_id}${note}`, job_id };
     });
   }
 
