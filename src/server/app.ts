@@ -7,7 +7,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { register_agent_route } from "@x-tech-laboratories/x-app/server/agents/route";
 import { register_webhook_route as register_forge_route } from "@x-tech-laboratories/x-app/server/forge_webhook";
 
-import { agent_statuses, server_key_view, type Hub, type ServerKeyView } from "./agents/hub.ts";
+import { agent_gone_epoch, agent_statuses, server_key_view, type Hub, type ServerKeyView } from "./agents/hub.ts";
 import { started_by } from "./auth.ts";
 import { download_refusal, locate_product, product_stream } from "./builds.ts";
 import { cache_action_ids, type Cache, type CacheActionId, type CacheReading } from "./cache.ts";
@@ -119,6 +119,8 @@ export interface HostView {
   agent_key: boolean;
   // Its agent's connection, with whether every message to it is signed with the server's key, or null when it is not connected.
   agent: { agent_version: string; connected_epoch: number; signed_messages: boolean } | null;
+  // Since when its agent has not been connected, or null while it is or when that is not known.
+  agent_gone_epoch: number | null;
   wake: { mac: string; broadcast: string; via: string | null; timeout: number } | null;
   keep_awake: boolean;
   interval: number;
@@ -333,6 +335,7 @@ function host_view(host: Host, poller: Poller, hub: Hub | undefined, own_host: s
     own: host.name === own_host,
     agent_key: settings.agent_key !== null,
     agent: connection === null ? null : { agent_version: connection.agent_version, connected_epoch: connection.connected_epoch, signed_messages: connection.signed_messages },
+    agent_gone_epoch: hub === undefined || connection !== null ? null : agent_gone_epoch(hub, host.name),
     wake: settings.wake === null ? null : { mac: settings.wake.mac, broadcast: settings.wake.broadcast, via: settings.wake.via, timeout: settings.wake.timeout },
     keep_awake: settings.keep_awake,
     interval: settings.interval,

@@ -15,7 +15,7 @@ import { api, type Cache, type Flake, type Health, type Job, type Status } from 
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { StatusBadge } from "../ui.tsx";
 import { JobsOverTime, JobTimeline, load_recent_jobs, OutcomeDonut, outcome_parts, periods, type Period } from "./charts.tsx";
-import { host_rows, row_status, type Row } from "./hosts.tsx";
+import { host_presence, host_rows, row_status, type Row } from "./hosts.tsx";
 import { MapSection } from "./map.tsx";
 import { drift_state, JobsTable, live } from "./shared.tsx";
 import { last_collection_tone } from "./store.tsx";
@@ -138,14 +138,18 @@ function RebootDonut({ rows }: { rows: Row[] }) {
   return <Donut title="Reboots" parts={parts} center={String(parts[1].value)} center_label="to reboot" message="No deployments yet." />;
 }
 
-// The hosts by whether their agent is connected; this server needs none.
+// The hosts by whether their agent is connected, redialling, asleep until woken or offline; this server needs none.
 function AgentsDonut({ rows }: { rows: Row[] }) {
+  const count = (presence: ReturnType<typeof host_presence>) => rows.filter(({ host }) => host_presence(host) === presence).length;
   const parts = [
-    { label: "Connected", color: "var(--status-success)", value: rows.filter(({ host }) => !host.own && host.agent !== null).length },
-    { label: "Offline", color: "var(--status-warning)", value: rows.filter(({ host }) => agent_offline(host)).length },
-    { label: "This server", color: "var(--series-1)", value: rows.filter(({ host }) => host.own).length },
+    { label: "Connected", color: "var(--status-success)", value: count("connected") },
+    { label: "Reconnecting", color: "var(--status-info)", value: count("reconnecting") },
+    { label: "Asleep", color: "var(--text-tertiary)", value: count("asleep") },
+    { label: "Offline", color: "var(--status-warning)", value: count("offline") },
+    { label: "This server", color: "var(--series-1)", value: count("server") },
   ];
-  return <Donut title="Agents" parts={parts} center={`${parts[0].value + parts[2].value} of ${rows.length}`} center_label="reachable" message="No hosts yet." />;
+  const reachable = parts[0].value + parts[2].value + parts[4].value;
+  return <Donut title="Agents" parts={parts} center={`${reachable} of ${rows.length}`} center_label="reachable" message="No hosts yet." />;
 }
 
 function deployed(rows: Row[]): NonNullable<Row["deployment"]>[] {
@@ -171,12 +175,17 @@ function reasons({ host, deployment }: Row): [text: string, tone: "warn" | "bad"
     if (tone === "warn" || tone === "bad") found.push([drift, tone]);
     if (deployment.reading?.reboot_required === true) found.push(["Reboot needed", "warn"]);
   }
-  // A host whose agent is offline has never had a collection read, which says nothing about its store.
-  const store = host.gc === null || agent_offline(host) ? "none" : last_collection_tone(host);
+  // A host whose agent is away may not have had a collection read, which says nothing about its store.
+  const store = host.gc === null || agent_away(host) ? "none" : last_collection_tone(host);
   if (store === "warn" || store === "bad") found.push(["Garbage collection", store]);
   return found;
 }
 
+// Only an agent that has missed its redials and cannot be woken needs attention.
 function agent_offline(host: Row["host"]): boolean {
+  return host_presence(host) === "offline";
+}
+
+function agent_away(host: Row["host"]): boolean {
   return !host.own && host.agent === null;
 }
