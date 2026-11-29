@@ -19,6 +19,7 @@ import {
   type Sample, type Status,
 } from "../api.ts";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
+import { agent_presence, type AgentPresence } from "../../shared/agent_presence.ts";
 import { StatusBadge } from "../ui.tsx";
 import { BootTab, load_boot } from "./boot.tsx";
 import { load_samples, points_of } from "./charts.tsx";
@@ -47,6 +48,11 @@ export interface Row {
 export function row_status({ host, deployment }: Row): Status | null {
   const statuses = [host.reading?.status, deployment?.reading?.status].filter((status): status is Status => status !== undefined);
   return statuses.length === 0 ? null : statuses.reduce((worst, status) => (status_severity[status] > status_severity[worst] ? status : worst));
+}
+
+// Whether the host's agent is connected, redialling after it went away, asleep until woken, or offline.
+export function host_presence(host: Host, now = Math.floor(Date.now() / 1000)): AgentPresence {
+  return agent_presence({ own: host.own, connected: host.agent !== null, gone_epoch: host.agent_gone_epoch, wakes: host.wake !== null }, now);
 }
 
 // Every host with the deployment it runs.
@@ -361,9 +367,20 @@ function AgentRunsTable({ host, runs, refresh }: { host: Host; runs: AgentRun[];
   );
 }
 
+function AgentText({ host }: { host: Host }) {
+  if (host.agent !== null) return <span>version {host.agent.agent_version}, connected <Age epoch={host.agent.connected_epoch} /></span>;
+  const since = host.agent_gone_epoch === null ? null : <>, away since <Age epoch={host.agent_gone_epoch} /></>;
+  switch (host_presence(host)) {
+    case "server": return <>the server itself</>;
+    case "reconnecting": return <span>reconnecting{since}</span>;
+    case "asleep": return <span>asleep until woken{since}</span>;
+    default: return <span>not connected{since}</span>;
+  }
+}
+
 function Details({ host, made }: { host: Host; made: ProvisionedAgent | null }) {
   const rows: Fact[] = [
-    ["Agent", host.own ? "the server itself" : host.agent === null ? "not connected" : <span>version {host.agent.agent_version}, connected <Age epoch={host.agent.connected_epoch} /></span>],
+    ["Agent", <AgentText host={host} />],
   ];
   if (!host.own && host.agent !== null) rows.push(["Server check", <SigningBadge signed={host.agent.signed_messages} />]);
   if (!host.own) rows.push(["Agent key", <KeyText host={host} made={made} />]);

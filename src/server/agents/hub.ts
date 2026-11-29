@@ -25,7 +25,17 @@ export type Hub = AgentHub<Operation>;
 export interface HubSettings extends Pick<HubOptions<Operation>, "hello_timeout_in_milliseconds" | "connection" | "server_key"> {
   // Keeps the switches a host's agent ran on its own while the server was away, answering with the run ids it kept.
   on_pulls?: (host: string, pulls: unknown[]) => string[];
+  // The time in seconds, which tests set.
+  now?: () => number;
 }
+
+// When each host's agent was last connected, and when the hub started, for a host whose agent has not dialled in since.
+interface Absences {
+  started_epoch: number;
+  gone_epoch: Map<string, number>;
+}
+
+const absences = new WeakMap<Hub, Absences>();
 
 // The comment the server's public line carries where the page shows it.
 const server_key_comment = "x-nix-server";
@@ -85,15 +95,31 @@ export function create_hub(pool: AgentPool, local: LocalAgent<Operation> | null,
       if (kept.length > 0) connection.send({ type: "pulls_received", run_ids: kept });
     },
   });
+  const now = settings.now ?? (() => Math.floor(Date.now() / 1000));
+  const absent: Absences = { started_epoch: now(), gone_epoch: new Map() };
+  absences.set(hub, absent);
   hub.on("connect", (status) => {
+    absent.gone_epoch.delete(status.host);
     const agent = hub.agent(status.host);
     if (agent !== null) pool.add(status.host, agent);
   });
-  hub.on("disconnect", (host) => pool.remove(host));
+  hub.on("disconnect", (host) => {
+    absent.gone_epoch.set(host, now());
+    pool.remove(host);
+  });
   return hub;
 }
 
 // Each host with a declared key, and its agent's status when connected.
 export function agent_statuses(hub: Hub): { host: string; status: AgentStatus | null }[] {
   return hub.declared_hosts().map((host) => ({ host, status: hub.status(host) }));
+}
+
+// Since when the host's agent has not been connected: when it went away, or when the hub started for one not seen since;
+// null while it is connected.
+export function agent_gone_epoch(hub: Hub, host: string): number | null {
+  if (hub.status(host) !== null) return null;
+  const absent = absences.get(hub);
+  if (absent === undefined) return null;
+  return absent.gone_epoch.get(host) ?? absent.started_epoch;
 }

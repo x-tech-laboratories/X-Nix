@@ -15,7 +15,7 @@ import { register_agent_route } from "@x-tech-laboratories/x-app/server/agents/r
 import { start_agent, type RunningAgent } from "../src/agent/agent.ts";
 import { operation_runner } from "../src/agent/tasks.ts";
 import { AgentPool, type Agent } from "../src/server/agents/agent.ts";
-import { agent_statuses, close_codes, create_hub, type Hub } from "../src/server/agents/hub.ts";
+import { agent_gone_epoch, agent_statuses, close_codes, create_hub, type Hub } from "../src/server/agents/hub.ts";
 import { ConfigError, parse_config } from "../src/server/config.ts";
 import { key_host_header, x_nix_app } from "../src/shared/agent_protocol.ts";
 import type { Operation } from "../src/shared/operations.ts";
@@ -156,12 +156,16 @@ describe("agent hub", () => {
   it("leaves the pool when the agent hangs up, and keeps a long run going for it to report on its return", async () => {
     // The run waits for this file, so it is still going when the agent returns however slowly either starts.
     const gate = join(folder, "go");
+    const started = Math.floor(Date.now() / 1000);
+    expect(agent_gone_epoch(hub, "odin")).toBeLessThanOrEqual(started);
     start_test_agent();
     await connected();
+    expect(agent_gone_epoch(hub, "odin")).toBeNull();
     await pool.get("odin").start("odin-gated", shell(`until [ -e ${gate} ]; do sleep 0.05; done; echo done`));
     const gone = new Promise((resolve) => hub.once("disconnect", resolve));
     await agent!.stop();
     await gone;
+    expect(agent_gone_epoch(hub, "odin")).toBeGreaterThanOrEqual(started);
     await expect(pool.get("odin").poll("odin-gated", 0)).rejects.toMatchObject({ unreachable: true });
 
     start_test_agent();

@@ -15,6 +15,11 @@ shows up without a reload.
 The Overview opens with a donut each for the hosts, flakes and caches by status, how the latest job of each went with
 the number running now, the deployments in sync, those that need a reboot, and the agents connected.
 
+An agent that has just gone away reads as **Reconnecting** for three minutes while it redials, which takes it a few
+tries at its longest wait of a minute. A host with `wake_on_lan` whose agent is away reads as **Asleep**, since it is
+woken on demand. Only an agent away longer on a host that cannot be woken reads as **Offline**, and only that counts
+as agent offline below.
+
 Below them, the jobs of the **Last 24 hours** or the **Last 7 days**, whichever you pick, show how they ended, how many
 started each hour or day, and each owner's jobs on a timeline; the page remembers the choice.
 
