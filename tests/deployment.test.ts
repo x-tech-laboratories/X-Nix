@@ -577,6 +577,39 @@ describe("building elsewhere", () => {
     expect(harness.store.job(outcome.job_id!)!.progress).toBe("Building on builder");
   });
 
+  it("lets a switch waiting to build be stopped before it starts, and never builds or switches", async () => {
+    const harness = with_builder();
+    const other = harness.store.create_job({ deployment_id: "other", kind: "build", command: "{}", agent: "builder", run_id: "other-build", trigger: "automatic", started_epoch: 0 });
+    const outcome = await harness.deployment.act("switch");
+
+    expect(await harness.deployment.stop_before_start(outcome.job_id!, "admin")).toEqual({ ok: true, message: `Stopped job #${outcome.job_id}`, job_id: outcome.job_id });
+    expect(await harness.deployment.stop_before_start(outcome.job_id!, "admin")).toBeNull();
+    harness.store.finish_job(other, "succeeded", 0, null, clock.now);
+    await harness.deployment.cycle();
+
+    expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "failed", error: "admin stopped it before it started" });
+    expect(harness.deployment.evaluation().switch_wait).toBeUndefined();
+    expect(harness.builder.last_run('"kind":"cache_build"')).toBeUndefined();
+    expect(harness.agent.last_run("switch-to-configuration")).toBeUndefined();
+  });
+
+  it("stops a switch still building first together with its build", async () => {
+    const harness = with_builder();
+    const outcome = await harness.deployment.act("switch");
+    const build_job = harness.deployment.evaluation().switch_wait!.step_job_id!;
+    const build = harness.builder.last_run('"kind":"cache_build"')!;
+
+    expect(await harness.deployment.stop_before_start(outcome.job_id!, "admin")).toEqual({
+      ok: true, message: `Stopped job #${outcome.job_id}, and its build #${build_job}`, job_id: outcome.job_id,
+    });
+    await harness.deployment.cycle();
+
+    expect(build.stopped).toBe(true);
+    expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "failed", error: "admin stopped it before it started" });
+    expect(harness.store.job(build_job)).toMatchObject({ state: "failed", error: "Stopped by admin" });
+    expect(harness.agent.last_run("switch-to-configuration")).toBeUndefined();
+  });
+
   it("holds a Build while another system builds on the same host, then starts it under the same job", async () => {
     const harness = with_builder();
     const other = harness.store.create_job({ deployment_id: "other", kind: "build", command: "{}", agent: "builder", run_id: "other-build", trigger: "automatic", started_epoch: 0 });
@@ -606,8 +639,8 @@ describe("building elsewhere", () => {
     const other = harness.store.create_job({ deployment_id: "other", kind: "build", command: "{}", agent: "builder", run_id: "other-build", trigger: "automatic", started_epoch: 0 });
     const outcome = await harness.deployment.act("build");
 
-    expect(await harness.deployment.stop_held_build(outcome.job_id!, "admin")).toEqual({ ok: true, message: `Stopped job #${outcome.job_id}`, job_id: outcome.job_id });
-    expect(await harness.deployment.stop_held_build(outcome.job_id!, "admin")).toBeNull();
+    expect(await harness.deployment.stop_before_start(outcome.job_id!, "admin")).toEqual({ ok: true, message: `Stopped job #${outcome.job_id}`, job_id: outcome.job_id });
+    expect(await harness.deployment.stop_before_start(outcome.job_id!, "admin")).toBeNull();
     harness.store.finish_job(other, "succeeded", 0, null, clock.now);
     await harness.deployment.cycle();
 
