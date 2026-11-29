@@ -20,6 +20,11 @@ describe("agent presence", () => {
     expect(agent_presence({ ...away, wakes: true }, 99_999)).toBe("asleep");
   });
 
+  it("reads a wakeable host whose last wake failed as offline", () => {
+    expect(agent_presence({ ...away, wakes: true, wake_failed: true }, 99_999)).toBe("offline");
+    expect(agent_presence({ ...away, wakes: true, wake_failed: true }, 1000)).toBe("reconnecting");
+  });
+
   it("reads an agent away since an unknown time as offline", () => {
     expect(agent_presence({ ...away, gone_epoch: null }, 1000)).toBe("offline");
   });
