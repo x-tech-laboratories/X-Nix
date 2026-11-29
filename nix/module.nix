@@ -47,7 +47,8 @@ let
 
   token_seconds = seconds_of cfg.signIn.tokenLifetime;
 
-  config_file = json.generate "x-nix.json" {
+  # The parentheses matter: without them `//` would merge into the derivation json.generate returns, not into the file.
+  config_file = json.generate "x-nix.json" ({
     # The base app's own keys: where the data and its backups live, and how long sign-ins last.
     database = "${state_directory}/x-nix.sqlite";
     backups_folder = "${state_directory}/backups";
@@ -63,7 +64,7 @@ let
     caches = lib.mapAttrsToList (id: settings: { inherit id; } // settings) cfg.caches;
     inherit provisioning;
     inherit (cfg) fleet notifications;
-  };
+  });
 
   agent_enabled = config.services ? x-nix-agent && config.services.x-nix-agent.enable;
 
