@@ -7,8 +7,7 @@ import type { FastifyInstance } from "fastify";
 
 import { run_operation } from "../src/agent/run.ts";
 import { AgentPool, type Agent } from "../src/server/agents/agent.ts";
-import { build_app } from "../src/server/app.ts";
-import { hash_password } from "../src/server/auth.ts";
+import { build_app, hash_password } from "./helpers/nix_app.ts";
 import { built_store_path, locate_operation, parse_products, product_stream, products_operation } from "../src/server/builds.ts";
 import { Poller } from "../src/server/poller.ts";
 import { Store } from "../src/server/store.ts";

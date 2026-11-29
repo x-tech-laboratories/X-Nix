@@ -26,9 +26,9 @@ import { command_marker_token, with_marker_token, type Operation } from "../shar
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-export type HostActionId = "collect" | "reboot" | "wake";
+export { host_action_ids, type HostActionId } from "../shared/action_ids.ts";
+import type { HostActionId } from "../shared/action_ids.ts";
 
-export const host_action_ids: HostActionId[] = ["collect", "reboot", "wake"];
 
 // What the last cycle read from the host.
 export interface HostReading {

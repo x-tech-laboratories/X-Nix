@@ -7,16 +7,16 @@
 
 import { readFileSync } from "node:fs";
 
-import { AgentConfigError, read_server_keys, start_agent as start_x_libs_agent, type AgentConfig as XLibsAgentConfig } from "@x-tech-laboratories/x-libs/agent/client";
-import type { LongRuns } from "@x-tech-laboratories/x-libs/agent/long_runs";
-import type { AgentSession } from "@x-tech-laboratories/x-libs/agent/session";
+import { AgentConfigError, read_server_keys, start_agent as start_x_libs_agent, type AgentConfig as XLibsAgentConfig } from "@x-tech-laboratories/x-app/agent/client";
+import type { LongRuns } from "@x-tech-laboratories/x-app/agent/long_runs";
+import type { AgentSession } from "@x-tech-laboratories/x-app/agent/session";
 
 import { x_nix_app } from "../shared/agent_protocol.ts";
 import type { Operation } from "../shared/operations.ts";
 import { Puller, type PullSettings } from "./pull.ts";
 import { operation_runner } from "./tasks.ts";
 
-export { AgentConfigError, check_url } from "@x-tech-laboratories/x-libs/agent/client";
+export { AgentConfigError, check_url } from "@x-tech-laboratories/x-app/agent/client";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 

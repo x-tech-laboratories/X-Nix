@@ -17,7 +17,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { format_duration } from "@x-tech-laboratories/x-libs/durations";
+import { format_duration } from "@x-tech-laboratories/x-app/durations";
 
 import type { DeploymentSettings } from "../config.ts";
 import { max_parsed_line_length, read_facts, type Generation } from "../../shared/facts.ts";

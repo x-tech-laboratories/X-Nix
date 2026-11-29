@@ -24,7 +24,7 @@ jobs:
       - run: npm audit signatures
       - run: npm run build
       - run: npm run coverage
-      - run: git diff --exit-code vite.config.ts
+      - run: git diff --exit-code config/vitest.config.ts
       - run: npm run lint
 
   # Builds the package TechNet deploys, so a dependency bump that breaks it fails here.
@@ -33,4 +33,4 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
-      - run: nix build .#default
+      - run: nix build ./nix#default ./nix#agent

@@ -1,13 +1,13 @@
 // The closure browser: a system closure's dependency tree with each path's own size and closure size, and its largest
 // paths, to find what makes a closure large.
 
-import { Meters } from "@x-tech-laboratories/x-libs/web/react/charts";
-import { Crumbs, PageHeading, Section, Stack, Tabs, Tile, Tiles } from "@x-tech-laboratories/x-libs/web/react/layout";
-import { Loaded, use_resource } from "@x-tech-laboratories/x-libs/web/react/states";
-import { DataTable } from "@x-tech-laboratories/x-libs/web/react/table";
-import { Tree } from "@x-tech-laboratories/x-libs/web/react/tree";
-import { bytes } from "@x-tech-laboratories/x-libs/web/format";
-import { link } from "@x-tech-laboratories/x-libs/web/router";
+import { Meters } from "@x-tech-laboratories/x-app/web/react/charts";
+import { Crumbs, PageHeading, Section, Stack, Tabs, Tile, Tiles } from "@x-tech-laboratories/x-app/web/react/layout";
+import { Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
+import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
+import { Tree } from "@x-tech-laboratories/x-app/web/react/tree";
+import { bytes } from "@x-tech-laboratories/x-app/web/format";
+import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useState } from "react";
 import { api, type ClosurePath, type ClosureTree, type Host } from "../api.ts";
 import { opened_after, shown_rows, type PathRow } from "../closure_rows.ts";

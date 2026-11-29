@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { lock_holders, show_holders, type ProcessInfo } from "@x-tech-laboratories/x-libs/agent/stalls";
+import { lock_holders, show_holders, type ProcessInfo } from "@x-tech-laboratories/x-app/agent/stalls";
 
 import { one_line, type SwitchWatch } from "../shared/operations.ts";
 import { link_target, real } from "./operations/reads.ts";

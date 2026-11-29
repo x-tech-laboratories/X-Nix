@@ -45,7 +45,8 @@ export interface InstallRecord extends InstallRequest {
   agent_key_path: string;
 }
 
-export type MediaFormat = "iso" | "netboot" | "kexec";
+export { media_formats, type MediaFormat } from "../../shared/action_ids.ts";
+import type { MediaFormat } from "../../shared/action_ids.ts";
 
 // What a media build's output says it builds.
 export interface MediaRecord {
@@ -54,7 +55,6 @@ export interface MediaRecord {
   format: MediaFormat;
 }
 
-export const media_formats: MediaFormat[] = ["iso", "netboot", "kexec"];
 
 export const media_format_labels: Record<MediaFormat, string> = { iso: "Installer ISO", netboot: "Netboot (iPXE)", kexec: "Kexec tarball" };
 

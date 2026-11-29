@@ -1,15 +1,15 @@
 // The Jobs pages: every update, build, switch, reboot, collection, cache build and push, and one job with its whole output.
 // The Builds tab beside the list is builds.tsx.
 
-import { Badge, StateBadge, type Tone } from "@x-tech-laboratories/x-libs/web/react/badges";
-import { JobDetails, StopJobButton } from "@x-tech-laboratories/x-libs/web/react/jobs";
-import { Crumbs, PageHeading, Section, Stack, Tabs, Tile, Tiles } from "@x-tech-laboratories/x-libs/web/react/layout";
-import { ProgressBar } from "@x-tech-laboratories/x-libs/web/react/progress";
-import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-libs/web/react/states";
-import { DataTable } from "@x-tech-laboratories/x-libs/web/react/table";
-import { toast } from "@x-tech-laboratories/x-libs/web/react/toasts";
-import { duration } from "@x-tech-laboratories/x-libs/web/format";
-import { link } from "@x-tech-laboratories/x-libs/web/router";
+import { Badge, StateBadge, type Tone } from "@x-tech-laboratories/x-app/web/react/badges";
+import { JobDetails, StopJobButton } from "@x-tech-laboratories/x-app/web/react/jobs";
+import { Crumbs, PageHeading, Section, Stack, Tabs, Tile, Tiles } from "@x-tech-laboratories/x-app/web/react/layout";
+import { ProgressBar } from "@x-tech-laboratories/x-app/web/react/progress";
+import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
+import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
+import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
+import { duration } from "@x-tech-laboratories/x-app/web/format";
+import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useEffect, useMemo, useState } from "react";
 import { plan_tree, type PlannedPath, type PlannedState, type PlanRow } from "../../shared/build_plan.ts";
 import { api, type ActionOutcome, type BuildProgress, type Job, type JobWithOutput } from "../api.ts";

@@ -1,4 +1,6 @@
 {
+  "database": "state/x-nix.sqlite",
+  "backups_folder": "state/backups",
   "hosts": [
     {
       "id": "workstation",
@@ -29,7 +31,10 @@
       "url": "github:example/nixos-config",
       "push_ssh_key": "/var/lib/x-nix/deploy_key",
       "update_at": "02:00",
-      "watch_inputs": ["home-manager", "x-nix"],
+      "watch_inputs": [
+        "home-manager",
+        "x-nix"
+      ],
       "access_tokens_file": "/run/secrets/rendered/nix-access-tokens"
     }
   ],

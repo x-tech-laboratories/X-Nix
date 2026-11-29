@@ -1,12 +1,12 @@
 // The Store tab of a host's page: its Nix store and how it grew, its profiles' generations, and the collections that keep it in check.
 
-import { BarChart, LineChart, type Limit } from "@x-tech-laboratories/x-libs/web/react/charts";
-import { Facts, Section, Tile, Tiles, type Fact } from "@x-tech-laboratories/x-libs/web/react/layout";
-import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-libs/web/react/states";
-import { DataTable } from "@x-tech-laboratories/x-libs/web/react/table";
-import { age, bytes, until } from "@x-tech-laboratories/x-libs/web/format";
+import { BarChart, LineChart, type Limit } from "@x-tech-laboratories/x-app/web/react/charts";
+import { Facts, Section, Tile, Tiles, type Fact } from "@x-tech-laboratories/x-app/web/react/layout";
+import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
+import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
+import { age, bytes, until } from "@x-tech-laboratories/x-app/web/format";
 import { api, type Host, type Job, type Profile, type Sample } from "../api.ts";
-import { Age } from "@x-tech-laboratories/x-libs/web/react/time";
+import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { load_samples, points_of } from "./charts.tsx";
 import { JobsTable, MessagesList } from "./shared.tsx";
 

@@ -1,67 +1,34 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { createReadStream, readFileSync, statSync } from "node:fs";
-import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
-import fastify, { type FastifyInstance, type FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 
-import { register_agent_route } from "@x-tech-laboratories/x-libs/server/agents/route";
-import { register_backup_routes, type BackupRoutesOptions } from "@x-tech-laboratories/x-libs/server/backup_routes";
-import { EventStream } from "@x-tech-laboratories/x-libs/server/events";
-import { register_error_replies, register_lenient_json_body, send_error } from "@x-tech-laboratories/x-libs/server/replies";
-import { register_security_headers } from "@x-tech-laboratories/x-libs/server/security_headers";
-import { register_web_folder } from "@x-tech-laboratories/x-libs/server/web_folder";
+import { register_agent_route } from "@x-tech-laboratories/x-app/server/agents/route";
+import { register_webhook_route as register_forge_route } from "@x-tech-laboratories/x-app/server/forge_webhook";
 
-import type { AgentPool } from "./agents/agent.ts";
 import { agent_statuses, server_key_view, type Hub, type ServerKeyView } from "./agents/hub.ts";
-import { register_auth, started_by, type Accounts, type SignInSettings } from "./auth.ts";
+import { started_by } from "./auth.ts";
 import { download_refusal, locate_product, product_stream } from "./builds.ts";
-import { register_canonical_paths } from "./canonical_paths.ts";
 import { cache_action_ids, type Cache, type CacheActionId, type CacheReading } from "./cache.ts";
 import type { CacheServerReading } from "./cache_server.ts";
-import { fleet_settings, type DeploymentSettings, type DirectOn, type TimeOfDay } from "./config.ts";
+import { type DeploymentSettings, type DirectOn, type TimeOfDay } from "./config.ts";
 import { action_ids, type ActionId, type Deployment, type Evaluation, type Reading } from "./deployment.ts";
 import type { Flake, FlakeReading, UpdateOutcome } from "./flake.ts";
 import { host_action_ids, type Host, type HostActionId, type HostReading, type HostState } from "./host.ts";
-import { Fleet, type FleetRequest, type FleetRun } from "./fleet.ts";
+import type { FleetRequest, FleetRun } from "./fleet.ts";
 import type { Poller } from "./poller.ts";
 import { build_link, targets } from "./nixos/attic.ts";
 import { pushes_to_github } from "./nixos/commands.ts";
 import { github_repository } from "./nixos/flake.ts";
 import { collect_command } from "./nixos/garbage.ts";
 import { agent_snippet, media_formats, parse_install_request, type MediaFormat } from "./nixos/provision.ts";
-import type { InstallView, MediaView, ProvisionedAgentView, Provisioner } from "./provisioning.ts";
+import type { InstallView, MediaView, ProvisionedAgentView } from "./provisioning.ts";
 import { metric_names, sample_retention_in_seconds, type BuildRecord, type EventRow, type Job, type JobKind, type Metric, type Sample, type Store } from "./store.ts";
-import { register_mcp } from "./mcp.ts";
 import { agent_runs, forget_agent_run, stop_agent_run, stop_job, type AgentRunView } from "./runs.ts";
-import { register_webhook_route, type Webhook } from "./webhook.ts";
+import type { NixWorld } from "./services.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
-
-export interface app_options {
-  serve_web: boolean;
-  logger: boolean;
-  // What the page calls this machine; the system's hostname unless set.
-  server_name?: string;
-  // Each user who may log in, with their password's hash.
-  accounts: Accounts;
-  // How long sign-ins last and whether admins need a second factor; nothing ends and nobody needs one unless set.
-  sign_in?: SignInSettings;
-  store: Store;
-  poller: Poller;
-  // The other hosts' agents; none dial in without it.
-  hub?: Hub;
-  // Installs new hosts and builds install media; the Provision page's routes are missing without it.
-  provisioner?: Provisioner;
-  // The agents build products are downloaded through; none can be without it.
-  agents?: AgentPool;
-  // Runs actions on many deployments at once; one with the default settings when not given.
-  fleet?: Fleet;
-  // The state database's backups, served to the Backups page; its routes are missing without them.
-  backups?: BackupRoutesOptions;
-  // Takes pushes on /api/webhook; the route answers 404 without it.
-  webhook?: Webhook;
-}
 
 export interface ProvisioningView {
   own_host: string;
@@ -269,11 +236,8 @@ const confirmations: Partial<Record<ActionId, (name: string) => string>> = {
   test: (name) => `Activate the flake's system on ${name} now, without making it the one it boots?`,
 };
 
-const web_build_directory = fileURLToPath(new URL("../../dist", import.meta.url));
 const package_file = fileURLToPath(new URL("../../package.json", import.meta.url));
 
-// Changes are announced to open pages at most this often.
-const announce_interval_in_milliseconds = 1000;
 
 // ── Views ────────────────────────────────────────────────────────────────────
 
@@ -416,55 +380,47 @@ function flake_view(flake: Flake, poller: Poller): FlakeView {
 
 // ── App ──────────────────────────────────────────────────────────────────────
 
-// Tells every open page when something changed: any write to the store, or an agent dialling in or dropping, at most
-// once a second, as a running build writes its output many times a second.
-function register_change_feed(app: FastifyInstance, store: Store, hub: Hub | undefined): void {
-  const changes = new EventStream();
-  changes.register(app, "/api/events");
-  let waiting: NodeJS.Timeout | null = null;
-  const announce = () => {
-    waiting ??= setTimeout(() => {
-      waiting = null;
-      changes.announce_change();
-    }, announce_interval_in_milliseconds);
-  };
-  const stop_listening = store.on_change(announce);
-  hub?.on("connect", announce);
-  hub?.on("disconnect", announce);
-  app.addHook("onClose", async () => {
-    stop_listening();
-    hub?.off("connect", announce);
-    hub?.off("disconnect", announce);
-    if (waiting !== null) clearTimeout(waiting);
+// Reaches the parts as they are when it is used, so routes registered before the services start find them then.
+export function lazy<Target extends object>(get: () => Target): Target {
+  return new Proxy({} as Target, {
+    get: (_target, key) => {
+      const target = get() as Target | undefined;
+      // A part the server runs without, such as the hub in a test, has nothing to give.
+      if (target === undefined || target === null) return undefined;
+      const value: unknown = Reflect.get(target, key);
+      return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+    has: (_target, key) => {
+      const target = get() as Target | undefined;
+      return target !== undefined && target !== null && Reflect.has(target, key);
+    },
   });
 }
 
-export async function build_app(options: app_options): Promise<FastifyInstance> {
-  // A reverse proxy on this machine passes on the visitor's address and whether they came over https.
-  const app = fastify({ logger: options.logger, trustProxy: ["127.0.0.1", "::1"] });
+// X-Nix's own routes on the base app's server, each reaching the parts the services started; the base signs callers
+// in, serves the page, the change feed, MCP and the backups.
+export async function register_nix_routes(app: FastifyInstance, world: () => NixWorld): Promise<void> {
   const version = (JSON.parse(readFileSync(package_file, "utf8")) as { version: string }).version;
   const started_epoch = Math.floor(Date.now() / 1000);
-  const server_name = options.server_name ?? hostname();
-  const { store, poller } = options;
-  // A path the router would read differently from how it is spelled is refused before sign-in or any route sees it.
-  register_canonical_paths(app);
-  // Errors answer as JSON { error }, as does an unknown path when the page is not served.
-  // Every answer keeps the page to its own scripts and out of other sites' frames.
-  register_security_headers(app);
-  register_error_replies(app, { format: "json", not_found_text: "Not found", not_found: !options.serve_web, log_failure: (message, error) => app.log.error(error, message) });
-  // An empty body counts as no arguments, and one that is not JSON is refused before any route takes it for empty.
-  register_lenient_json_body(app, { refuse_bad_json: "json" });
-  const { agents } = options;
-  const fleet = options.fleet ?? new Fleet(poller.deployments, {
-    store, settings: fleet_settings(undefined), poke: (deployment) => poller.soon(deployment),
-    stop_job: agents === undefined ? undefined : (job_id, by) => stop_job(store, agents, job_id, by, () => Math.floor(Date.now() / 1000)),
+  const options = lazy(world);
+  const store = lazy(() => world().store);
+  const poller = lazy(() => world().poller);
+  const fleet = lazy(() => world().fleet);
+  const server_name = () => world().server_name;
+  // Before the services start, or on a server with no hub, no agent is let in.
+  const no_hub = { close: () => undefined, admit: () => ({ error: "X-Nix is still starting", reason: "starting" }), hold_pending_login: () => null } as unknown as NixWorld["hub"];
+  await register_agent_route(app, lazy(() => {
+    try {
+      return world().hub ?? no_hub;
+    } catch {
+      return no_hub;
+    }
+  }));
+  // A push before the services started, or with no secret, is refused, and the forge sends it again.
+  await register_forge_route(app, {
+    receive: (address, headers, body) => world().webhook?.receive(address, headers, body) ?? { status: 404, body: { message: "The push webhook is off" } },
+    close: () => world().webhook?.close(),
   });
-  await register_auth(app, options.accounts, options.store.sql, options.sign_in);
-  if (options.hub !== undefined) await register_agent_route(app, options.hub);
-  if (options.webhook !== undefined) await register_webhook_route(app, options.webhook);
-  register_change_feed(app, store, options.hub);
-  const { backups } = options;
-  if (backups !== undefined) await app.register(async (api) => register_backup_routes(api, backups), { prefix: "/api" });
 
   const find = (id: string, reply: FastifyReply): Deployment | null => {
     const deployment = poller.deployments.get(id) ?? null;
@@ -472,7 +428,7 @@ export async function build_app(options: app_options): Promise<FastifyInstance> 
     return deployment;
   };
 
-  app.get("/api/health", async (): Promise<HealthAnswer> => ({ name: "X-Nix", version, server_name, started_epoch }));
+  app.get("/api/health", async (): Promise<HealthAnswer> => ({ name: "X-Nix", version, server_name: server_name(), started_epoch }));
 
   // Each host with a declared agent key, and whether its agent is connected.
   app.get("/api/agents", async () => (options.hub === undefined ? [] : agent_statuses(options.hub)));
@@ -485,7 +441,7 @@ export async function build_app(options: app_options): Promise<FastifyInstance> 
     return host;
   };
   // The server's own host counts as its own only when the server works on it itself rather than through its agent.
-  const view_of = (host: Host) => host_view(host, poller, options.hub, options.agents?.has_own_agent === false ? null : server_name);
+  const view_of = (host: Host) => host_view(host, poller, options.hub, options.agents?.has_own_agent === false ? null : server_name());
 
   app.get("/api/hosts", async (): Promise<HostView[]> => [...poller.hosts.values()].map(view_of));
 
@@ -762,9 +718,9 @@ export async function build_app(options: app_options): Promise<FastifyInstance> 
 
   // ── Provisioning ─────────────────────────────────────────────────────────
 
-  const provisioner = options.provisioner;
-  if (provisioner !== undefined) {
-    const server_key = server_key_view(options.hub);
+  const provisioner = lazy(() => world().provisioner);
+  {
+    const server_key = () => server_key_view(options.hub);
     app.get("/api/provisioning", async (): Promise<ProvisioningView> => ({
       own_host: provisioner.own_host,
       install_refusal: provisioner.install_refusal(),
@@ -772,8 +728,8 @@ export async function build_app(options: app_options): Promise<FastifyInstance> 
       ssh_key: provisioner.settings.ssh_key,
       agent_key_path: provisioner.settings.agent_key_path,
       media_root_dir: provisioner.media_root_dir,
-      agent_snippet: agent_snippet("<host>", provisioner.settings.agent_key_path, provisioner.settings.agent_url ?? "wss://x-nix.example/api/agent", server_key?.public_line ?? null),
-      server_key,
+      agent_snippet: agent_snippet("<host>", provisioner.settings.agent_key_path, provisioner.settings.agent_url ?? "wss://x-nix.example/api/agent", server_key()?.public_line ?? null),
+      server_key: server_key(),
       installs: provisioner.installs(),
       media: provisioner.media(),
       provisioned_agents: provisioner.provisioned_agents(),
@@ -907,15 +863,4 @@ export async function build_app(options: app_options): Promise<FastifyInstance> 
       .header("content-disposition", `attachment; filename="${file_name}"`)
       .send(product_stream(agent, located.path, located.size));
   });
-
-  await register_mcp(app, version);
-
-  // ── Page ─────────────────────────────────────────────────────────────────
-
-  // An API path the server does not know answers as JSON, never with the page.
-  if (options.serve_web) {
-    await register_web_folder(app, { folder: web_build_directory, when_missing: "throw", page_fallback: true, api_not_found: (_request, reply) => send_error(reply, 404, "Not found", "json") });
-  }
-
-  return app;
 }

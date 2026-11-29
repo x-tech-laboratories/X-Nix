@@ -1,7 +1,7 @@
 // The charts several pages share: jobs per hour or day by outcome, a timeline of each owner's jobs, and the samples kept over time.
 
-import { Donut, StackedBarChart, Timeline, type Stack, type TimelineRow } from "@x-tech-laboratories/x-libs/web/react/charts";
-import { duration } from "@x-tech-laboratories/x-libs/web/format";
+import { Donut, StackedBarChart, Timeline, type Stack, type TimelineRow } from "@x-tech-laboratories/x-app/web/react/charts";
+import { duration } from "@x-tech-laboratories/x-app/web/format";
 import { api, type Job, type JobState, type Metric, type Sample } from "../api.ts";
 import { job_owner_link } from "./shared.tsx";
 

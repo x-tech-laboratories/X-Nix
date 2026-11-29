@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { Notifier, type Notification } from "@x-tech-laboratories/x-libs/server/notify/channels";
+import { Notifier, type Notification } from "@x-tech-laboratories/x-app/server/notify/channels";
 import { allowance, OverdueJobs, overdue_text } from "../src/server/overdue.ts";
 import { Store, type JobKind } from "../src/server/store.ts";
 import { marker_token_of, with_marker_token } from "../src/shared/operations.ts";

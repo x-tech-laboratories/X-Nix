@@ -1,10 +1,8 @@
 // Calls the server's JSON API and names the shapes it answers with.
 
-import { create_api } from "@x-tech-laboratories/x-libs/web/api";
-import { create_accounts_client } from "@x-tech-laboratories/x-libs/web/accounts";
-import { backup_client } from "@x-tech-laboratories/x-libs/web/backups";
-import { LoginNeeded } from "@x-tech-laboratories/x-libs/web/states";
-import { create_watch } from "@x-tech-laboratories/x-libs/web/watch";
+import { create_api } from "@x-tech-laboratories/x-app/web/api";
+import { data_watch } from "@x-tech-laboratories/x-app/app/web/page";
+import { LoginNeeded } from "@x-tech-laboratories/x-app/web/states";
 import type { PlannedPath } from "../shared/build_plan.ts";
 
 // The session has lapsed or never began, so the page asks for the password.
@@ -571,11 +569,5 @@ export interface ActionOutcome {
 
 export const api = create_api({ open_paths: ["/api/login"] });
 
-// The state database's backups, for the Backups page.
-export const backups = backup_client(api);
-
-// Signing in and out, and the account pages.
-export const accounts = create_accounts_client();
-
-// Bumped whenever the server says something changed, so every open view loads again.
-export const changes = create_watch();
+// Bumped whenever the server says something changed, so every open view loads again; the base page follows the feed.
+export const changes = data_watch;

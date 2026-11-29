@@ -12,7 +12,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 
-import { generate_agent_key, key_fingerprint } from "@x-tech-laboratories/x-libs/agent/keys";
+import { generate_agent_key, key_fingerprint } from "@x-tech-laboratories/x-app/agent/keys";
 
 import { AgentError, type AgentPool } from "./agents/agent.ts";
 import { command_marker_token, with_marker_token, type Operation } from "../shared/operations.ts";

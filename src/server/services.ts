@@ -1,0 +1,222 @@
+// What X-Nix runs beside the base app's server: its deployments, flakes, caches and hosts from the config, the agents
+// that dial in, the poller, the fleet, provisioning, the push webhook and the pruning of old history. The base app
+// starts them once the database is open and stops them before it closes; X-Nix's routes reach them through `own`.
+
+// ── Imports ──────────────────────────────────────────────────────────────────
+
+import { rm } from "node:fs/promises";
+import { hostname } from "node:os";
+import { join, resolve } from "node:path";
+
+import type { HostContext, HostServices } from "@x-tech-laboratories/x-app/app/services";
+import { parse_duration } from "@x-tech-laboratories/x-app/durations";
+import { LocalAgent } from "@x-tech-laboratories/x-app/server/agents/local";
+import { Notifier } from "@x-tech-laboratories/x-app/server/notify/channels";
+
+import { operation_runner } from "../agent/tasks.ts";
+import { nix_string, switch_folders_variable } from "../shared/operations.ts";
+import { AgentPool } from "./agents/agent.ts";
+import { create_hub, read_server_key, ServerKeyError, server_key_view, type Hub } from "./agents/hub.ts";
+
+type ServerKey = ReturnType<typeof read_server_key>;
+import { Cache } from "./cache.ts";
+import { load_config, parse_config, type Config } from "./config.ts";
+import { Deployment } from "./deployment.ts";
+import { Fleet } from "./fleet.ts";
+import { Flake } from "./flake.ts";
+import { Host } from "./host.ts";
+import { target_attributes } from "./nixos/attic.ts";
+import { OverdueJobs } from "./overdue.ts";
+import { Poller } from "./poller.ts";
+import { Provisioner } from "./provisioning.ts";
+import { record_pulls } from "./pull_reports.ts";
+import { keep_pruning } from "./retention.ts";
+import { stop_job } from "./runs.ts";
+import { Store } from "./store.ts";
+import { load_webhook_secret, Webhook } from "./webhook.ts";
+
+// ── World ────────────────────────────────────────────────────────────────────
+
+// Everything X-Nix's routes act on.
+export interface NixWorld {
+  store: Store;
+  poller: Poller;
+  hub: Hub;
+  agents: AgentPool;
+  fleet: Fleet;
+  provisioner: Provisioner;
+  webhook?: Webhook;
+  // What the page calls this machine.
+  server_name: string;
+}
+
+// ── Settings ─────────────────────────────────────────────────────────────────
+
+// X-Nix's own settings, from the environment the NixOS module sets; signing in is the base app's, from the config file.
+export interface NixSettings {
+  server_name: string;
+  webhook_secret_file: string | null;
+  webhook_debounce_seconds: number;
+  server_key_file: string | null;
+  history_retention_seconds: number | null;
+  local_agent: boolean;
+}
+
+// The page announces changes at most once a second, as a running build writes its output many times a second.
+const announce_interval_in_milliseconds = 1000;
+
+function yes_or_no(value: string | undefined, fallback: string, variable: string): boolean {
+  const answer = (value || fallback).toLowerCase();
+  if (answer !== "yes" && answer !== "no") throw new Error(`${variable} must be yes or no`);
+  return answer === "yes";
+}
+
+export function read_nix_settings(variables: NodeJS.ProcessEnv = process.env): NixSettings {
+  const retention = variables.X_NIX_HISTORY_RETENTION || "180d";
+  return {
+    server_name: variables.X_NIX_SERVER_NAME || hostname(),
+    webhook_secret_file: variables.X_NIX_WEBHOOK_SECRET_FILE || null,
+    webhook_debounce_seconds: parse_duration(variables.X_NIX_WEBHOOK_DEBOUNCE || "10s", "X_NIX_WEBHOOK_DEBOUNCE"),
+    server_key_file: variables.X_NIX_SERVER_KEY_FILE || null,
+    history_retention_seconds: retention === "never" ? null : parse_duration(retention, "X_NIX_HISTORY_RETENTION"),
+    local_agent: yes_or_no(variables.X_NIX_LOCAL_AGENT, "no", "X_NIX_LOCAL_AGENT"),
+  };
+}
+
+// A server key file that is named but cannot be used stops the server before it starts, so agents are never left
+// checking nothing by mistake.
+export function read_named_server_key(file: string | null): ServerKey | null {
+  if (!file) return null;
+  try {
+    return read_server_key(file);
+  } catch (error) {
+    if (!(error instanceof ServerKeyError)) throw error;
+    console.error(error.message);
+    process.exit(2);
+  }
+}
+
+// ── Services ─────────────────────────────────────────────────────────────────
+
+export async function nix_services(context: HostContext, settings: NixSettings = read_nix_settings(), server_key: ServerKey | null = read_named_server_key(settings.server_key_file)): Promise<HostServices> {
+  const { server_name } = settings;
+  const state_directory = context.profile;
+  const config_path = context.config_file;
+  const config: Config = config_path ? load_config(config_path, server_name) : parse_config({}, server_name);
+  // The base app opened the same file first, restoring a backup picked in Settings before either did.
+  const store = new Store(String(context.config.database ?? join(state_directory, "x-nix.sqlite")));
+
+  // No feature keeps option lists under the state folder, so any left there go.
+  await rm(join(state_directory, "options"), { recursive: true, force: true });
+  // The server's own host is served by the built-in agent, whose long runs keep their output under the state folder, or
+  // by an agent of its own, so the server that answers the web needs no sudo.
+  if (settings.local_agent) process.env[switch_folders_variable] ||= join(resolve(state_directory), "agent", "switches");
+  const local_agent = settings.local_agent ? new LocalAgent(join(state_directory, "agent"), { runner: operation_runner }) : null;
+  const agents = new AgentPool(server_name, local_agent);
+  agents.set_wake(config.wake_on_lan, config.keep_awake);
+  // Every other host's agent dials in, and joins the pool once it proves its declared key.
+  const hub = create_hub(agents, local_agent, {
+    server_key,
+    // Switches an agent ran on its own while the server was away join its deployments' job history once it reconnects.
+    on_pulls: (host, pulls) => {
+      const kept = record_pulls(store, poller.deployments.values(), host, pulls, Math.floor(Date.now() / 1000));
+      for (const deployment of poller.deployments.values()) if (deployment.settings.host === host) poller.soon(deployment);
+      return kept;
+    },
+  });
+  // Hosts X-Nix installed are accepted with the keys it made for them, unless the config declares the host's key itself.
+  const accept_agent_keys = (provisioned: Map<string, string>) => hub.set_agent_keys(new Map([...provisioned, ...config.agents]));
+  const provisioner = new Provisioner(config.provisioning, {
+    store, agents, default_media_root_dir: resolve(state_directory, "media"),
+    declared_hosts: () => new Set(config.agents.keys()),
+    configured_flakes: () => [...config.flakes.map((flake) => flake.url), ...config.deployments.map((deployment) => deployment.flake), ...config.caches.map((cache) => cache.flake)],
+    on_agent_keys: accept_agent_keys, server_public_line: () => server_key_view(hub)?.public_line ?? null,
+  });
+  accept_agent_keys(provisioner.agent_keys());
+  // A host holds off its reboot and collection while a deployment on it switches, which the deployment refuses in turn while it collects.
+  const deployments_on = (host_name: string) => () => config.deployments.filter((deployment) => (deployment.host ?? server_name) === host_name);
+  const hosts = new Map(config.hosts.map((host_settings) => [host_settings.id, new Host(host_settings, { store, agents, deployments: deployments_on(host_settings.id) })]));
+  const caches = config.caches.map((cache_settings) => new Cache(cache_settings, { store, agents }));
+  const deployments = config.deployments.map((deployment_settings) => new Deployment(deployment_settings, {
+    store, agents, caches, host: hosts.get(deployment_settings.host ?? server_name), check_cache: (cache) => void poller.refresh(cache),
+    read_flake: (flake_id) => {
+      const flake = flakes.find((candidate) => candidate.id === flake_id);
+      if (flake !== undefined) void poller.refresh(flake);
+    },
+    // The fleet's stages order automatic switches, so a later stage waits for the earlier ones to switch and soak.
+    auto_switch_hold: (deployment, revision) => fleet.auto_switch_hold(deployment, revision),
+  }));
+  // An update or a push that changed a flake has every deployment and cache naming the flake evaluate afresh.
+  const on_updated = (flake: Flake) => {
+    for (const deployment of deployments.filter((candidate) => candidate.settings.flake_id === flake.id)) {
+      deployment.request_evaluation();
+      void poller.refresh(deployment);
+    }
+    for (const cache of caches.filter((candidate) => candidate.settings.flake_id === flake.id)) void poller.refresh(cache);
+  };
+  // An update checks the system of every deployment naming the flake whose attribute is known, and every target of its caches.
+  const checked_attributes = (flake: Flake) => [...new Set([
+    ...deployments.flatMap((deployment) => {
+      const attribute = deployment.settings.flake_id === flake.id ? deployment.attribute() : null;
+      return attribute === null ? [] : [`nixosConfigurations.${nix_string(attribute)}.config.system.build.toplevel`];
+    }),
+    ...caches.filter((cache) => cache.settings.flake_id === flake.id).flatMap((cache) => target_attributes(cache.settings)),
+  ])];
+  // A flake warns when the deployments switching to it by themselves would take an update nothing checked.
+  const auto_switched_by = (flake: Flake) => deployments.filter((deployment) => deployment.settings.flake_id === flake.id && deployment.settings.auto_switch).map((deployment) => deployment.settings.name);
+  const flakes = config.flakes.map((flake_settings) => new Flake(flake_settings, { store, agents, on_updated, checked_attributes, auto_switched_by }));
+  const poller = new Poller(deployments, null, caches, [provisioner], flakes, [...hosts.values()]);
+  poller.follow_new_jobs(store);
+  const fleet = new Fleet(poller.deployments, {
+    store, settings: config.fleet, poke: (deployment) => poller.soon(deployment),
+    stop_job: (job_id, by) => stop_job(store, agents, job_id, by, () => Math.floor(Date.now() / 1000)),
+  });
+  // A job running well past its time is noted in its owner's history and sent to the notification channels.
+  const overdue_jobs = new OverdueJobs(store, new Notifier(config.notifications));
+  const webhook = settings.webhook_secret_file ? new Webhook({
+    secret: load_webhook_secret(settings.webhook_secret_file), debounce_in_seconds: settings.webhook_debounce_seconds, deployments: poller.deployments, store,
+    evaluate: (deployment) => void poller.refresh(deployment), flakes: poller.flakes, read: (flake) => void poller.refresh(flake),
+    update: (flake, inputs) => void flake.update(`push to ${inputs}`).then((outcome) => outcome.ok && poller.soon(flake)),
+  }) : undefined;
+
+  // Every page hears of what changed, at most once a second.
+  let waiting: NodeJS.Timeout | null = null;
+  const announce = () => {
+    waiting ??= setTimeout(() => {
+      waiting = null;
+      context.announce();
+    }, announce_interval_in_milliseconds);
+  };
+  const stop_listening = store.on_change(announce);
+  hub.on("connect", announce);
+  hub.on("disconnect", announce);
+
+  // History older than the retention is pruned now and then, keeping what anything still names.
+  const stop_pruning = keep_pruning(store, settings.history_retention_seconds, (message) => console.info(message));
+
+  if (webhook !== undefined) console.info("The push webhook takes deliveries at /api/webhook");
+  if (!config_path) console.warn("X_NIX_CONFIG is not set, so there are no deployments to watch");
+  if (server_key === null) console.warn("X_NIX_SERVER_KEY_FILE is not set, so agents can tell this server only by its TLS certificate");
+  else console.info(`Agents that list this server's key check it by ${hub.server_key_fingerprint()}`);
+  console.info(`Watching ${hosts.size} hosts, ${flakes.length} flakes, ${deployments.length} deployments and ${caches.length} caches`);
+
+  poller.start();
+  fleet.start_timer();
+  overdue_jobs.start();
+
+  const world: NixWorld = { store, poller, hub, agents, fleet, provisioner, ...(webhook ? { webhook } : {}), server_name };
+  return {
+    own: world,
+    stop: () => {
+      stop_listening();
+      hub.off("connect", announce);
+      hub.off("disconnect", announce);
+      if (waiting !== null) clearTimeout(waiting);
+      stop_pruning();
+      poller.stop();
+      fleet.stop_timer();
+      overdue_jobs.stop();
+      store.close();
+    },
+  };
+}

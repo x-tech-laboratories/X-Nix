@@ -4,14 +4,14 @@ sidebar:
   order: 2
 ---
 
-X-Nix comes as a flake with two NixOS modules: `nixosModules.default` runs the server on one machine, and
+X-Nix comes as a flake in `nix/` with two NixOS modules: `nixosModules.default` runs the server on one machine, and
 `nixosModules.agent` runs the agent on every machine you want to manage, the server's own included.
 
 ## 1. Add the flake
 
 ```nix
 {
-  inputs.x-nix.url = "github:x-tech-laboratories/X-Nix";
+  inputs.x-nix.url = "github:x-tech-laboratories/X-Nix?dir=nix";
 
   outputs = { nixpkgs, x-nix, ... }: {
     nixosConfigurations.server = nixpkgs.lib.nixosSystem {

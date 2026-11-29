@@ -8,15 +8,15 @@
 import type { KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-import { AgentKeyError, parse_private_key } from "@x-tech-laboratories/x-libs/agent/keys";
-import { AgentHub, type AgentStatus, type HubOptions } from "@x-tech-laboratories/x-libs/server/agents/hub";
-import type { LocalAgent } from "@x-tech-laboratories/x-libs/server/agents/local";
+import { AgentKeyError, parse_private_key } from "@x-tech-laboratories/x-app/agent/keys";
+import { AgentHub, type AgentStatus, type HubOptions } from "@x-tech-laboratories/x-app/server/agents/hub";
+import type { LocalAgent } from "@x-tech-laboratories/x-app/server/agents/local";
 
 import { x_nix_app } from "../../shared/agent_protocol.ts";
 import type { Operation } from "../../shared/operations.ts";
 import type { AgentPool } from "./agent.ts";
 
-export { close_codes, type AgentStatus } from "@x-tech-laboratories/x-libs/server/agents/hub";
+export { close_codes, type AgentStatus } from "@x-tech-laboratories/x-app/server/agents/hub";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 

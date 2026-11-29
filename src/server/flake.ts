@@ -12,7 +12,7 @@
 
 import { randomBytes } from "node:crypto";
 
-import { format_age, format_duration } from "@x-tech-laboratories/x-libs/durations";
+import { format_age, format_duration } from "@x-tech-laboratories/x-app/durations";
 
 import { AgentError, type AgentPool } from "./agents/agent.ts";
 import { level_of_status, worse, type FlakeSettings, type Status } from "./config.ts";

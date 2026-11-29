@@ -1,24 +1,24 @@
 // The Hosts pages: every machine X-Nix reaches in one table to run actions across, and one host with the System it
 // runs, its Store, its Boot entries and the Machine itself as tabs under one header.
 
-import { Badge, Chip, Chips } from "@x-tech-laboratories/x-libs/web/react/badges";
-import { Meters, Sparkline } from "@x-tech-laboratories/x-libs/web/react/charts";
-import { confirm_dialog } from "@x-tech-laboratories/x-libs/web/react/dialog";
-import { SearchBox, Switch } from "@x-tech-laboratories/x-libs/web/react/controls";
-import { EventsList } from "@x-tech-laboratories/x-libs/web/react/events_list";
-import { Crumbs, Facts, PageHeading, Section, SelectionBar, Stack, Tabs, Toolbar, type Fact } from "@x-tech-laboratories/x-libs/web/react/layout";
-import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-libs/web/react/states";
-import { DataTable } from "@x-tech-laboratories/x-libs/web/react/table";
-import { toast } from "@x-tech-laboratories/x-libs/web/react/toasts";
-import { bytes, duration } from "@x-tech-laboratories/x-libs/web/format";
-import { current_route, link } from "@x-tech-laboratories/x-libs/web/router";
-import { toggled, with_range } from "@x-tech-laboratories/x-libs/web/selection";
+import { Badge, Chip, Chips } from "@x-tech-laboratories/x-app/web/react/badges";
+import { Meters, Sparkline } from "@x-tech-laboratories/x-app/web/react/charts";
+import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
+import { SearchBox, Switch } from "@x-tech-laboratories/x-app/web/react/controls";
+import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
+import { Crumbs, Facts, PageHeading, Section, SelectionBar, Stack, Tabs, Toolbar, type Fact } from "@x-tech-laboratories/x-app/web/react/layout";
+import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
+import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
+import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
+import { bytes, duration } from "@x-tech-laboratories/x-app/web/format";
+import { current_route, link } from "@x-tech-laboratories/x-app/web/router";
+import { toggled, with_range } from "@x-tech-laboratories/x-app/web/selection";
 import { useState } from "react";
 import {
   api, type ActionOutcome, type AgentRun, type Deployment, type EventRow, type Fleet, type FleetActionId, type FleetOutcome, type Host, type Job, type ProvisionedAgent, type Provisioning,
   type Sample, type Status,
 } from "../api.ts";
-import { Age } from "@x-tech-laboratories/x-libs/web/react/time";
+import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { StatusBadge } from "../ui.tsx";
 import { BootTab, load_boot } from "./boot.tsx";
 import { load_samples, points_of } from "./charts.tsx";

@@ -7,8 +7,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { LongRuns, type LongRunOptions, type LongRunUnit } from "@x-tech-laboratories/x-libs/agent/long_runs";
-import type { TaskRunner } from "@x-tech-laboratories/x-libs/agent/tasks";
+import { LongRuns, type LongRunOptions, type LongRunUnit } from "@x-tech-laboratories/x-app/agent/long_runs";
+import type { TaskRunner } from "@x-tech-laboratories/x-app/agent/tasks";
 
 import type { Operation } from "../shared/operations.ts";
 import { run_operation } from "./run.ts";
