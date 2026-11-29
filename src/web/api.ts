@@ -261,6 +261,8 @@ export interface Host {
   agent: { agent_version: string; connected_epoch: number; signed_messages: boolean } | null;
   // Since when its agent has not been connected, or null while it is or when that is not known.
   agent_gone_epoch: number | null;
+  // Whether its last wake failed and its agent has not dialled in since.
+  wake_failed: boolean;
   wake: { mac: string; broadcast: string; via: string | null; timeout: number } | null;
   keep_awake: boolean;
   interval: number;

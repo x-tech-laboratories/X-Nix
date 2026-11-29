@@ -12,6 +12,7 @@ version.
 
 ### 2026-11-29
 
+- feat(overview): show a wakeable host as offline once a wake of it has failed
 - feat(overview): show an agent as offline only after a few missed redials, and a wakeable host as asleep
 - fix(nix): write the fleet into the config file again, not onto its derivation
 - build: use x-app 0.124.0

@@ -121,6 +121,8 @@ export interface HostView {
   agent: { agent_version: string; connected_epoch: number; signed_messages: boolean } | null;
   // Since when its agent has not been connected, or null while it is or when that is not known.
   agent_gone_epoch: number | null;
+  // Whether its last wake failed and its agent has not dialled in since.
+  wake_failed: boolean;
   wake: { mac: string; broadcast: string; via: string | null; timeout: number } | null;
   keep_awake: boolean;
   interval: number;
@@ -323,7 +325,7 @@ const host_confirmations: Record<HostActionId, (name: string) => string | null> 
   wake: () => null,
 };
 
-function host_view(host: Host, poller: Poller, hub: Hub | undefined, own_host: string | null): HostView {
+function host_view(host: Host, poller: Poller, hub: Hub | undefined, own_host: string | null, wake_failed: boolean): HostView {
   const settings = host.settings;
   const deployments = [...poller.deployments.values()].filter((deployment) => deployment.host === host);
   const reading = deployments.map((deployment) => deployment.reading()).find((candidate) => candidate !== null) ?? null;
@@ -336,6 +338,7 @@ function host_view(host: Host, poller: Poller, hub: Hub | undefined, own_host: s
     agent_key: settings.agent_key !== null,
     agent: connection === null ? null : { agent_version: connection.agent_version, connected_epoch: connection.connected_epoch, signed_messages: connection.signed_messages },
     agent_gone_epoch: hub === undefined || connection !== null ? null : agent_gone_epoch(hub, host.name),
+    wake_failed,
     wake: settings.wake === null ? null : { mac: settings.wake.mac, broadcast: settings.wake.broadcast, via: settings.wake.via, timeout: settings.wake.timeout },
     keep_awake: settings.keep_awake,
     interval: settings.interval,
@@ -444,7 +447,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     return host;
   };
   // The server's own host counts as its own only when the server works on it itself rather than through its agent.
-  const view_of = (host: Host) => host_view(host, poller, options.hub, options.agents?.has_own_agent === false ? null : server_name());
+  const view_of = (host: Host) => host_view(host, poller, options.hub, options.agents?.has_own_agent === false ? null : server_name(), options.agents?.wake_failed_epoch(host.name) != null);
 
   app.get("/api/hosts", async (): Promise<HostView[]> => [...poller.hosts.values()].map(view_of));
 

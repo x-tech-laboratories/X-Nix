@@ -97,6 +97,12 @@ describe("waking a host through the pool", () => {
 
     await expect((await quiet.awake("thor")).start("run", plain)).rejects.toMatchObject({ unreachable: true, message: expect.stringMatching(/did not connect within 1 second/) });
     expect((await (await failing.awake("thor")).run(plain, { timeout_in_seconds: 5 })).stderr).toBe("Could not wake thor: no route");
+    expect(quiet.wake_failed_epoch("thor")).not.toBeNull();
+    expect(failing.wake_failed_epoch("thor")).not.toBeNull();
+    await expect(failing.wake("thor")).rejects.toThrow("no route");
+    failing.add("thor", fake_agent("thor"));
+    expect(failing.wake_failed_epoch("thor")).toBeNull();
+    expect(quiet.wake_failed_epoch("odin")).toBeNull();
   });
 });
 

@@ -52,7 +52,7 @@ export function row_status({ host, deployment }: Row): Status | null {
 
 // Whether the host's agent is connected, redialling after it went away, asleep until woken, or offline.
 export function host_presence(host: Host, now = Math.floor(Date.now() / 1000)): AgentPresence {
-  return agent_presence({ own: host.own, connected: host.agent !== null, gone_epoch: host.agent_gone_epoch, wakes: host.wake !== null }, now);
+  return agent_presence({ own: host.own, connected: host.agent !== null, gone_epoch: host.agent_gone_epoch, wakes: host.wake !== null, wake_failed: host.wake_failed }, now);
 }
 
 // Every host with the deployment it runs.

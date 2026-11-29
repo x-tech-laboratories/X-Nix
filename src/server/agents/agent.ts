@@ -79,6 +79,8 @@ export class AgentPool {
   private readonly starting = new Map<string, (by: string) => void>();
   // Who stopped each long run, until the job following it has finished.
   private readonly stopped = new Map<string, string>();
+  // When each host's last wake failed, until its agent next dials in: the packet could not be sent, or no agent came after it.
+  private readonly wake_failures = new Map<string, number>();
 
   constructor(own_host: string, own_agent: Agent | null, send_wake: SendWake = send_magic_packet) {
     this.own_host = own_host;
@@ -95,6 +97,7 @@ export class AgentPool {
 
   add(host: string, agent: Agent): void {
     this.agents.set(host, agent);
+    this.wake_failures.delete(host);
     for (const arrived of this.waiting.get(host) ?? []) arrived();
   }
 
@@ -130,18 +133,32 @@ export class AgentPool {
       await (settings.via === null ? this.send_wake(settings) : this.send_through(settings.via, settings));
     } catch (error) {
       stop_waiting();
+      this.wake_failures.set(name, Math.floor(Date.now() / 1000));
       return new MissingAgent(name, `Could not wake ${name}: ${(error as Error).message}`);
     }
 
-    if (!(await arrived)) return new MissingAgent(name, `${name} was sent a wake-on-LAN packet, but its agent did not connect within ${format_duration(settings.timeout)}`);
+    if (!(await arrived)) {
+      this.wake_failures.set(name, Math.floor(Date.now() / 1000));
+      return new MissingAgent(name, `${name} was sent a wake-on-LAN packet, but its agent did not connect within ${format_duration(settings.timeout)}`);
+    }
     return this.get(name);
+  }
+
+  // When the host's last wake failed and its agent has not dialled in since, in seconds, or null.
+  wake_failed_epoch(host: string): number | null {
+    return this.wake_failures.get(host) ?? null;
   }
 
   // Sends a host's wake packet now, without waiting for its agent to dial in; rejects with why it could not be sent.
   async wake(host: string): Promise<void> {
     const settings = this.wake_settings.get(host);
     if (settings === undefined) throw new Error(`${host} has no wake-on-LAN settings`);
-    await (settings.via === null ? this.send_wake(settings) : this.send_through(settings.via, settings));
+    try {
+      await (settings.via === null ? this.send_wake(settings) : this.send_through(settings.via, settings));
+    } catch (error) {
+      this.wake_failures.set(host, Math.floor(Date.now() / 1000));
+      throw error;
+    }
   }
 
   // Sends the packet from another host's agent on the sleeping host's network.
