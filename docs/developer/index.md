@@ -22,4 +22,5 @@ anything.
 | [HTTP API](/developer/api/)                  | Every route, who may call it, the change feed and MCP.                |
 | [Development](/developer/development/)       | Setting up, running, testing, packaging, and how to add features.     |
 
-The diagrams are written in [Mermaid](https://mermaid.js.org/), which GitHub draws when it shows these files.
+The diagrams are drawn in [draw.io](https://www.drawio.com/) and shown as PNG exports. Each source sits beside its image in
+`docs/public/assets/diagrams/` as a `.drawio` file; after editing one, export it again to the PNG of the same name.

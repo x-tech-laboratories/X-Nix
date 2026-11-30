@@ -8,52 +8,7 @@ sidebar:
 
 X-Nix is one server process, one agent process on every other managed machine, and a runner process per long run.
 
-```mermaid
-flowchart LR
-    subgraph clients[Clients]
-        browser[Browser page<br/>React + X-Libs widgets]
-        ai[AI client<br/>MCP over HTTP]
-        forge[Forge<br/>GitHub / Forgejo / GitLab]
-        monitor[Uptime check]
-    end
-
-    subgraph server_host[Server's own machine]
-        server[x-nix server<br/>Fastify, one Node process]
-        local[Built-in agent<br/>LocalAgent]
-        db[(SQLite<br/>x-nix.sqlite)]
-        server_runner[Runner processes<br/>one per long run]
-        server --> db
-        server --> local
-        local --> server_runner
-    end
-
-    subgraph host_a[Managed machine]
-        agent_a[x-nix-agent]
-        runner_a[Runner processes]
-        watchdog_a[Switch watchdog]
-        agent_a --> runner_a
-        runner_a --> watchdog_a
-    end
-
-    subgraph host_b[Managed machine]
-        agent_b[x-nix-agent]
-        runner_b[Runner processes]
-        agent_b --> runner_b
-    end
-
-    cache[(Attic cache)]
-    git[(Git remotes)]
-
-    browser -- "/api/*, /api/events (SSE)" --> server
-    ai -- "/api/mcp" --> server
-    forge -- "/api/webhook" --> server
-    monitor -- "/api/health" --> server
-    agent_a -- "WebSocket /api/agent<br/>dialled out" --> server
-    agent_b -- "WebSocket /api/agent<br/>dialled out" --> server
-    runner_a -. "nix build / copy" .-> cache
-    server_runner -. "attic push" .-> cache
-    agent_a -. "pull mode: git ls-remote" .-> git
-```
+![The processes: clients, the server's machine, managed machines, the Attic cache and Git remotes](/assets/diagrams/processes.png)
 
 | Process            | Runs as        | Lifetime                                   | Started by                       |
 | ------------------ | -------------- | ------------------------------------------ | -------------------------------- |
@@ -96,69 +51,7 @@ These hold everywhere in the code; a change that breaks one needs a good reason.
 
 ## Inside the server
 
-```mermaid
-flowchart TB
-    main[main.ts<br/>wires everything at start]
-
-    subgraph http[HTTP layer]
-        app[app.ts<br/>routes, views, change feed]
-        auth[auth.ts<br/>X-Libs accounts]
-        mcp[mcp.ts<br/>routes as MCP tools]
-        webhook[webhook.ts<br/>push deliveries]
-    end
-
-    subgraph domain[Owners: one class per thing in the config]
-        flake[Flake]
-        deployment[Deployment]
-        host[Host]
-        cache[Cache]
-        provisioner[Provisioner]
-    end
-
-    subgraph orchestration[Orchestration]
-        poller[Poller<br/>X-Libs CyclePoller]
-        fleet[Fleet<br/>fleet runs]
-        overdue[OverdueJobs]
-        notifier[Notifier]
-    end
-
-    subgraph nixos[nixos/: operations and parsers]
-        commands[commands.ts]
-        switch[switch.ts]
-        closure[closure.ts]
-        attic[attic.ts]
-        garbage[garbage.ts]
-        boot[boot.ts]
-        probe[probe.ts]
-        build_log[build_log.ts]
-        flake_ref[flake.ts]
-        provision[provision.ts]
-    end
-
-    subgraph agents_layer[agents/]
-        pool[AgentPool]
-        hub[Hub<br/>X-Libs AgentHub]
-        wake[wake.ts]
-    end
-
-    store[(Store<br/>store.ts)]
-    runs[runs.ts<br/>follow and start long runs]
-
-    main --> app & poller & fleet & overdue & hub
-    app --> auth & mcp & webhook
-    app --> poller & fleet
-    poller --> flake & deployment & host & cache & provisioner
-    fleet --> deployment
-    webhook --> deployment & flake
-    overdue --> notifier
-    flake & deployment & host & cache & provisioner --> nixos
-    flake & deployment & host & cache & provisioner --> runs
-    runs --> pool
-    deployment & host & cache --> pool
-    hub --> pool
-    pool --> wake
-    flake & deployment & host & cache & provisioner & fleet & overdue --> store
-```
+![Inside the server: the HTTP layer, orchestration, owners, nixos operations and agents](/assets/diagrams/inside-the-server.png)
 
 ### Start-up order
 

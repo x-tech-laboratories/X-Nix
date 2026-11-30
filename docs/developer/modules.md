@@ -26,23 +26,7 @@ Imports only point down this diagram. `shared` imports nothing of X-Nix's own; `
 The one cross-target import is the server's `main.ts` taking `operation_runner` from `agent/tasks.ts`, so the built-in
 agent performs operations exactly as a remote agent does.
 
-```mermaid
-flowchart TB
-    web["web/<br/>React page"]
-    server["server/<br/>Fastify server"]
-    agent["agent/<br/>agent + runner"]
-    shared["shared/<br/>operations, facts, protocol, build plan"]
-    xlibs["@x-tech-laboratories/x-libs<br/>+ halon"]
-
-    web --> shared
-    server --> shared
-    agent --> shared
-    server -- "main.ts → agent/tasks.ts<br/>(built-in agent)" --> agent
-    web --> xlibs
-    server --> xlibs
-    agent --> xlibs
-    shared --> xlibs
-```
+![Module layers: server, web and agent over shared and X-Libs](/assets/diagrams/module-layers.png)
 
 ## shared
 
@@ -55,71 +39,7 @@ flowchart TB
 
 ## server
 
-```mermaid
-flowchart TB
-    main[main.ts]
-    app[app.ts]
-    mcp[mcp.ts]
-    auth[auth.ts]
-    canonical_paths[canonical_paths.ts]
-    hash_password[hash_password.ts]
-    webhook[webhook.ts]
-    poller[poller.ts]
-    fleet[fleet.ts]
-    overdue[overdue.ts]
-    provisioning[provisioning.ts]
-    pull_reports[pull_reports.ts]
-    flake[flake.ts]
-    deployment[deployment.ts]
-    host[host.ts]
-    cache[cache.ts]
-    cache_server[cache_server.ts]
-    builds[builds.ts]
-    live_builds[live_builds.ts]
-    runs[runs.ts]
-    config[config.ts]
-    store[store.ts]
-
-    subgraph agents_dir[agents/]
-        pool[agent.ts]
-        hub[hub.ts]
-        wake[wake.ts]
-    end
-
-    subgraph nixos_dir[nixos/]
-        commands[commands.ts]
-        switch[switch.ts]
-        closure[closure.ts]
-        attic[attic.ts]
-        garbage[garbage.ts]
-        boot[boot.ts]
-        probe[probe.ts]
-        build_log[build_log.ts]
-        nix_flake[flake.ts]
-        nix_provision[provision.ts]
-    end
-
-    main --> app & poller & fleet & overdue & provisioning & pull_reports & webhook & hub & config & store
-    hash_password --> auth
-    app --> mcp & auth & canonical_paths & webhook & poller & fleet & provisioning & builds & cache_server
-    mcp --> deployment & cache & host & fleet
-    webhook --> deployment & flake
-    poller --> flake & deployment & host & cache
-    fleet --> deployment
-    pull_reports --> deployment
-    flake --> runs & commands & nix_flake
-    deployment --> host & cache & builds & live_builds & runs & overdue & commands & switch & closure & probe & attic
-    host --> runs & boot & garbage & commands
-    cache --> builds & cache_server & live_builds & runs & attic & commands
-    provisioning --> runs & nix_provision
-    live_builds --> build_log & runs
-    runs --> pool & wake
-    hub --> pool
-    pool --> wake
-    commands --> pool & nix_flake
-    switch & closure & attic & garbage & nix_provision --> commands
-    config --> wake & notifications & nix_flake
-```
+![Imports between the server's modules](/assets/diagrams/server-modules.png)
 
 `store.ts` and `config.ts` are imported by nearly every module; their edges are left out above to keep it readable.
 
@@ -163,43 +83,7 @@ flowchart TB
 
 ## agent
 
-```mermaid
-flowchart TB
-    main[main.ts<br/>reads the environment]
-    agent[agent.ts<br/>X-Libs agent client + session]
-    pull[pull.ts<br/>pull mode]
-    tasks[tasks.ts<br/>run now, or launch a runner]
-    run[run.ts<br/>perform within the agent]
-    runner[runner.ts<br/>separate process per long run]
-    stalls[stalls.ts<br/>Nix locks named]
-    programs[programs.ts<br/>spawn argv, never a shell]
-    watchdog[watchdog.ts<br/>separate process per guarded switch]
-
-    subgraph ops[operations/]
-        index[index.ts<br/>dispatch by kind]
-        reads[reads.ts]
-        deploy[deploy.ts]
-        switch[switch.ts]
-        cache[cache.ts]
-        boot[boot.ts]
-        derivations[derivations.ts]
-        provision[provision.ts]
-    end
-
-    main --> agent & pull
-    agent --> tasks & pull
-    pull --> run
-    tasks --> run
-    tasks -. "spawns" .-> runner
-    run --> index
-    runner --> index & stalls
-    index --> reads & deploy & switch & cache & boot & derivations & provision
-    switch --> watchdog & stalls & reads
-    switch -. "spawns" .-> watchdog
-    watchdog --> reads & stalls
-    provision --> reads
-    reads & deploy & switch & cache & boot & derivations & provision & watchdog --> programs
-```
+![Imports between the agent's modules](/assets/diagrams/agent-modules.png)
 
 | Module                     | Role                                                                             |
 | -------------------------- | -------------------------------------------------------------------------------- |
@@ -223,42 +107,7 @@ flowchart TB
 
 ## web
 
-```mermaid
-flowchart TB
-    main[main.tsx<br/>Shell, routes, sign-in, change feed]
-    api[api.ts<br/>typed client for /api]
-    sidebar[sidebar.tsx]
-    ui[ui.tsx<br/>status badges]
-
-    subgraph views[views/]
-        overview[overview.tsx]
-        map[map.tsx]
-        hosts[hosts.tsx]
-        system[system.tsx]
-        store_view[store.tsx]
-        boot[boot.tsx]
-        fleet[fleet.tsx]
-        flakes[flakes.tsx]
-        cache[cache.tsx]
-        jobs[jobs.tsx]
-        builds[builds.tsx]
-        closure[closure.tsx]
-        provision[provision.tsx]
-        settings[settings.tsx]
-        charts[charts.tsx]
-        shared_view[shared.tsx]
-    end
-
-    main --> api & sidebar & overview & hosts & flakes & cache & jobs & builds & closure & fleet & provision & settings
-    overview --> map & hosts & store_view & charts
-    map --> hosts
-    hosts --> system & store_view & boot & fleet & charts
-    builds --> jobs
-    provision --> hosts
-    cache & store_view --> charts
-    sidebar & hosts & system & store_view & boot & fleet & flakes & cache & jobs & builds & provision & overview & map & charts --> shared_view
-    shared_view --> ui & api
-```
+![Imports between the web page's modules](/assets/diagrams/web-modules.png)
 
 | View             | Route                               | Shows                                                    |
 | ---------------- | ----------------------------------- | -------------------------------------------------------- |
