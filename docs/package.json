@@ -14,7 +14,6 @@
     "@shikijs/rehype": "^4.6.0",
     "@x-tech-laboratories/halon": "^0.24.0",
     "@x-tech-laboratories/x-libs": "^0.56.0",
-    "mermaid": "^11.17.2",
     "pagefind": "^1.6.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
