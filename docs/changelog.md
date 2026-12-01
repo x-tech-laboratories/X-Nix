@@ -18,6 +18,7 @@ version.
 - feat(overview): declare the Overview's dashboard on its page for the base app to draw, on X-App 0.132.0
 - test: raise the coverage floor to what the dashboard tests reach
 - docs(overview): show the dashboard Overview, with each store's fullness as meters
+- fix(overview): chart text stays one size in every card, and a card's resize corner shows only while arranging, on X-App 0.133.0 and Halon 0.35.2
 
 ### 2026-11-29
 
