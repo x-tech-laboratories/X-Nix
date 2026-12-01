@@ -3,7 +3,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { watch_for_stalls as watch, type KnownLock, type StallWatch, type StallWatchOptions } from "@x-tech-laboratories/x-app/agent/stalls";
+import { watch_for_stalls as watch, type KnownLock, type StallWatch, type StallWatchOptions } from "@x-tech-laboratories/x-app-agent/stalls";
 
 import { mark_prefix, stall_mark } from "../shared/operations.ts";
 

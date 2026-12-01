@@ -5,7 +5,7 @@
 import { spawn } from "node:child_process";
 
 import { timed_out_exit_code, type KeptAwakeOperation, type NixConfigOperation, type Operation, type TimedOperation } from "../../shared/operations.ts";
-import { send_magic_packet } from "@x-tech-laboratories/x-app/agent/wake";
+import { send_magic_packet } from "@x-tech-laboratories/x-app-agent/wake";
 import { declares_unit, start_host_unit } from "../host_commands.ts";
 import { run_steps, step_argv, type Context } from "../programs.ts";
 import { boot_probe } from "./boot.ts";

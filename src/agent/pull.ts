@@ -11,8 +11,8 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { LongRuns } from "@x-tech-laboratories/x-app/agent/long_runs";
-import { parse_duration } from "@x-tech-laboratories/x-app/durations";
+import type { LongRuns } from "@x-tech-laboratories/x-app-agent/long_runs";
+import { parse_duration } from "@x-tech-laboratories/x-app-agent/durations";
 
 import type { PullReport, RunResult } from "../shared/agent_protocol.ts";
 import type { Operation, ProgramsOperation } from "../shared/operations.ts";

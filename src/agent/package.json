@@ -1,0 +1,13 @@
+{
+  "name": "x-nix-agent",
+  "private": true,
+  "description": "What the X-Nix agent installs on each host: the X-App agent package alone, so the host gets none of the server's or the pages' dependencies",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@x-tech-laboratories/x-app-agent": "^0.130.0"
+  }
+}

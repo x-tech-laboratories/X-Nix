@@ -21,6 +21,13 @@ updates:
     # Revisit once X-Libs stabilizes and releases slow down.
     cooldown:
       exclude: ["@x-tech-laboratories/*"]
+  # The agent's own package.json, which a host installs: the X-App agent package alone.
+  - package-ecosystem: npm
+    directory: /src/agent
+    schedule:
+      interval: weekly
+    cooldown:
+      exclude: ["@x-tech-laboratories/*"]
   # Keeps the workflows' actions, pinned by commit, on their latest releases, each for a person to merge.
   - package-ecosystem: github-actions
     directory: /
