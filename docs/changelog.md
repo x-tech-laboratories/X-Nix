@@ -13,6 +13,7 @@ version.
 ### 2026-12-01
 
 - feat(overview): make the Overview dashboards each person arranges, with chart cards over hosts, deployments, flakes, caches, jobs, builds and history
+- feat(overview): declare the Overview's dashboard on its page for the base app to draw, on X-App 0.132.0
 
 ### 2026-11-29
 

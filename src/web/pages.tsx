@@ -17,7 +17,10 @@ import { FlakesView, FlakeView } from "./views/flakes.tsx";
 import { FleetRunView } from "./views/fleet.tsx";
 import { DeploymentRedirect, host_tabs, HostsView, HostView, tab_labels, type HostTab } from "./views/hosts.tsx";
 import { JobsView, JobView } from "./views/jobs.tsx";
+import { data_sources } from "./dashboard_sources.ts";
+import { default_dashboard } from "./default_dashboard.ts";
 import { OverviewView } from "./views/overview.tsx";
+import { ready_cards } from "./views/overview_cards.tsx";
 import { ProvisionView } from "./views/provision.tsx";
 import { general_sections } from "./views/settings.tsx";
 import { live } from "./views/shared.tsx";
@@ -72,7 +75,7 @@ export const nix_pages: AppPages & { app: App } = {
   app,
   brand_icon: "icon.svg",
   pages: [
-    { id: "overview", label: "Overview", view: () => <OverviewView /> },
+    { id: "overview", label: "Overview", view: () => <OverviewView />, dashboard: { data_sources, ready_cards, initial: default_dashboard, place: "only" } },
     { id: "flakes", label: "Flakes", view: (parts) => (parts[0] ? <FlakeView id={parts[0]} /> : <FlakesView />), use_items: use_flake_rows, title: (parts) => (parts[0] ? `Flake · ${parts[0]}` : null) },
     { id: "cache", label: "Cache", view: (parts) => (parts[0] ? <CacheView id={parts[0]} /> : <CachesView />), use_items: use_cache_rows, title: (parts) => (parts[0] ? `Cache · ${parts[0]}` : null) },
     { id: "hosts", label: "Hosts", view: (parts) => <HostPage parts={parts} />, use_items: use_host_rows, title: host_title },
