@@ -28,7 +28,7 @@
     "@fastify/static": "^11.0.0",
     "@fastify/websocket": "^11.3.7",
     "@modelcontextprotocol/server": "^2.4.0",
-    "@x-tech-laboratories/halon": "^0.35.0",
+    "@x-tech-laboratories/halon": "^0.35.1",
     "@x-tech-laboratories/x-app": "^0.132.0",
     "@x-tech-laboratories/x-app-agent": "^0.130.0",
     "fastify": "^5.12.8",
