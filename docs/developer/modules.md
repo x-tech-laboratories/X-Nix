@@ -111,7 +111,8 @@ agent performs operations exactly as a remote agent does.
 
 | View             | Route                               | Shows                                                    |
 | ---------------- | ----------------------------------- | -------------------------------------------------------- |
-| `overview.tsx`   | `#/`                                | Status donuts, needs attention, the flow map, job charts. |
+| `overview.tsx`   | `#/`                                | Its heading; the page's dashboard, declared in `pages.tsx` from `dashboard_sources.ts`, `overview_cards.tsx` and `default_dashboard.ts`, is drawn by the base app. |
+| `overview_cards.tsx` |                                 | The ready-made cards: needs attention, running now, latest job of each, the job timeline, the flow map. |
 | `map.tsx`        | inside the Overview                 | Flakes → caches → hosts, through X-Libs' `flow_map`.     |
 | `hosts.tsx`      | `#/hosts`, `#/hosts/<name>/<tab>`   | The hosts table, fleet selection, one host's header and tabs. |
 | `system.tsx`     | `#/hosts/<name>/system`             | Drift, details, the diff, pin, jobs, events, generations. |

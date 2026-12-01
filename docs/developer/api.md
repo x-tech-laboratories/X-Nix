@@ -133,6 +133,7 @@ Registered only when the server has a provisioner.
 | ---------------- | -------------------------------------------------------------------------------------------- |
 | `/api/login`, `/api/logout`, `/api/me` | Signing in and out, and who is signed in.                              |
 | `/api/account/…` | Password, second factor, sessions and tokens of the signed-in user.                           |
+| `/api/account/prefs/dashboards` | `GET` and `PUT { value }`: the signed-in user's dashboards of every page, kept by the base app. |
 | `/api/users/…`   | Adding, changing and removing users (admins).                                                 |
 | `/api/backups/…` | Listing, making, restoring and deleting backups, and the schedule.                            |
 | `/api/agent`     | The agents' WebSocket.                                                                        |
