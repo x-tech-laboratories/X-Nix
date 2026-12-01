@@ -12,8 +12,12 @@ shows up without a reload.
 
 ![The Overview](/assets/screenshots/overview.png)
 
-The Overview opens with a donut each for the hosts, flakes and caches by status, how the latest job of each went with
-the number running now, the deployments in sync, those that need a reboot, and the agents connected.
+The Overview is made of dashboards you arrange yourself, kept with your account so they follow you to every device.
+It starts with one, **Overview**: a donut each for the hosts, flakes and caches by status, how the latest job of each
+went with the number running now, the deployments in sync, those that need a reboot, the agents connected and the
+flakes whose inputs need an update; the last 7 days of jobs by how they ended and by day; each owner's jobs on a
+timeline over the **Last 24 hours** or the **Last 7 days**; and how full each host's store is, now and over the last
+30 days.
 
 An agent that has just gone away reads as **Reconnecting** for three minutes while it redials, which takes it a few
 tries at its longest wait of a minute. A host with `wake_on_lan` whose agent is away reads as **Asleep**, since it is
@@ -21,15 +25,45 @@ woken on demand, until a wake of it fails, because the packet could not be sent 
 reads as **Offline** until its agent connects. An agent away longer on a host that cannot be woken reads as **Offline**
 too, and only that counts as agent offline below.
 
-Below them, the jobs of the **Last 24 hours** or the **Last 7 days**, whichever you pick, show how they ended, how many
-started each hour or day, and each owner's jobs on a timeline; the page remembers the choice.
-
 **Needs attention** lists each host that is not well with why: drifting, agent offline, evaluation failed, reboot
-needed, a job overdue.
+needed, a job overdue. **What builds what** maps the fleet from left to right: each flake, the caches that build from
+it, and the hosts they deploy to, each with its status. A line from a flake straight to a host means the host builds
+for itself. **Running now** lists the jobs still running.
 
-**What builds what** maps the fleet from left to right: each flake, the caches that build from it, and the hosts they
-deploy to, each with its status. A line from a flake straight to a host means the host builds for itself. **Running
-now** lists the jobs still running.
+### Arranging a dashboard
+
+**Arrange** lets you drag a card by its handle and resize it from its corner, or move it with the arrow keys and
+resize it with Shift and the arrows; the others move out of the way. While arranging, **Add card** adds a chart of
+your own or one of the ready-made cards above, and each card's menu edits, duplicates or removes it. On a phone the
+cards sit in one column, and the menu moves a card up or down. The **⋮** menu beside Arrange adds a dashboard, renames,
+duplicates or deletes the one shown, and **Reset…** puts the first one's cards back.
+
+### A chart of your own
+
+A chart card takes one kind of data and works it into a number, bars, stacked bars, a line, a donut, meters, a treemap
+or a table:
+
+| Data          | What each row is                                         |
+| ------------- | -------------------------------------------------------- |
+| Hosts         | A host as it is now: status, agent, store use, version.  |
+| Deployments   | A deployment as it is now: in sync, reboot, pin.         |
+| Flakes        | A flake as it is now: status, whether its inputs need an update, how old the oldest is. |
+| Caches        | A cache as it is now: targets built, paths missing, size. |
+| Jobs          | A job that ran: owner, kind, outcome, how long it took.  |
+| Builds        | A build that ran: target, outcome, how long it took.     |
+| Store history | A host's store use, paths and space freed, kept for 180 days. |
+| Cache history | A cache's size, kept for 180 days.                       |
+
+- **Period** keeps only the last so many hours, days, weeks or months, for data that has a time.
+- **Only rows where** keeps the rows that match all or any of your conditions, such as *Inputs is Needs update*.
+- **Group by** makes a bar, slice or row per value of a field, or per hour, day, week or month of a time.
+- **Split by** divides each group by a second field, such as jobs per day by outcome.
+- **Measure** counts the rows, or takes the sum, average, lowest, highest or latest of a number, or how many different
+  values a field has.
+- **Order**, **Show at most** and **Show as** sort the groups, keep the first few and pick the drawing.
+
+The number of flakes needing an update, for one, is Data *Flakes*, the condition *Inputs is Needs update*, and Show as
+*Number*.
 
 ## Flakes
 

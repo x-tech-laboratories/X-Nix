@@ -4,7 +4,6 @@
 
 import { age } from "@x-tech-laboratories/x-app/web/format";
 import { FlowMap, FlowMapZoom, use_flow_map, type FlowColumn, type FlowLink, type FlowNode, type FlowTone } from "@x-tech-laboratories/x-app/web/react/flow_map";
-import { Section } from "@x-tech-laboratories/x-app/web/react/layout";
 import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { api, type Cache, type Deployment, type Flake, type Host, type Status } from "../api.ts";
@@ -108,9 +107,9 @@ export function fleet_map({ flakes, caches, hosts, deployments }: Fleet): { colu
   };
 }
 
-// ── Section ──────────────────────────────────────────────────────────────────
+// ── Card ─────────────────────────────────────────────────────────────────────
 
-export function MapSection() {
+export function MapCard() {
   const fleet = use_resource(async (): Promise<Fleet> => {
     const [flakes, caches, hosts, deployments] = await Promise.all([
       api<Flake[]>("/api/flakes"), api<Cache[]>("/api/caches"), api<Host[]>("/api/hosts"), api<Deployment[]>("/api/deployments"),
@@ -120,16 +119,15 @@ export function MapSection() {
   const handle = use_flow_map();
 
   return (
-    <Section title="What builds what" tools={<FlowMapZoom handle={handle} />}>
-      <div>
-        <Loaded resource={fleet} lines={6}>
-          {(found) => {
-            if (found.flakes.length === 0 && found.hosts.length === 0) return <Empty title="Nothing to map yet." hint="Flakes, caches and hosts appear here once they are configured." />;
-            const { columns, links } = fleet_map(found);
-            return <FlowMap label="Which flakes build which caches, and the hosts they deploy to" columns={columns} links={links} handle={handle} legend={["ok", "warning", "critical", "running", "unknown"]} />;
-          }}
-        </Loaded>
-      </div>
-    </Section>
+    <>
+      <FlowMapZoom handle={handle} />
+      <Loaded resource={fleet} lines={6}>
+        {(found) => {
+          if (found.flakes.length === 0 && found.hosts.length === 0) return <Empty title="Nothing to map yet." hint="Flakes, caches and hosts appear here once they are configured." />;
+          const { columns, links } = fleet_map(found);
+          return <FlowMap label="Which flakes build which caches, and the hosts they deploy to" columns={columns} links={links} handle={handle} legend={["ok", "warning", "critical", "running", "unknown"]} />;
+        }}
+      </Loaded>
+    </>
   );
 }

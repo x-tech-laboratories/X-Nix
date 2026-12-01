@@ -1,5 +1,6 @@
 // Calls the server's JSON API and names the shapes it answers with.
 
+import { create_accounts_client } from "@x-tech-laboratories/x-app/web/accounts";
 import { create_api } from "@x-tech-laboratories/x-app/web/api";
 import { data_watch } from "@x-tech-laboratories/x-app/app/web/page";
 import { LoginNeeded } from "@x-tech-laboratories/x-app/web/states";
@@ -572,6 +573,9 @@ export interface ActionOutcome {
 // ── Requests ─────────────────────────────────────────────────────────────────
 
 export const api = create_api({ open_paths: ["/api/login"] });
+
+// The signed-in person's account calls, such as their own dashboards; relative, so a server under a folder keeps it.
+export const accounts = create_accounts_client({ base: "api" });
 
 // Bumped whenever the server says something changed, so every open view loads again; the base page follows the feed.
 export const changes = data_watch;

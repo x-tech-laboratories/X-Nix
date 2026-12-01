@@ -1,12 +1,11 @@
-// The charts several pages share: jobs per hour or day by outcome, a timeline of each owner's jobs, and the samples kept over time.
+// The charts several pages share: a timeline of each owner's jobs and the samples kept over time.
 
-import { Donut, StackedBarChart, Timeline, type Stack, type TimelineRow } from "@x-tech-laboratories/x-app/web/react/charts";
+import { Timeline, type TimelineRow } from "@x-tech-laboratories/x-app/web/react/charts";
 import { duration } from "@x-tech-laboratories/x-app/web/format";
 import { api, type Job, type JobState, type Metric, type Sample } from "../api.ts";
 import { job_owner_link } from "./shared.tsx";
 
 export const day_in_seconds = 86400;
-const hour_in_seconds = 3600;
 
 // The spans the job charts can cover, each cut into hours or days.
 export type Period = "day" | "week";
@@ -51,37 +50,6 @@ const outcome_legend = outcome_parts.map(([, label, color]): [string, string] =>
 
 function outcome_color(state: JobState): string {
   return outcome_parts.find(([candidate]) => candidate === state)![2];
-}
-
-// How the finished jobs ended, with the share that succeeded in the middle.
-export function OutcomeDonut({ jobs, title }: { jobs: Job[]; title: string }) {
-  const finished = jobs.filter((job) => job.state !== "running");
-  const parts = outcome_parts.filter(([state]) => state !== "running").map(([state, label, color]) => ({ label, color, value: finished.filter((job) => job.state === state).length }));
-  return (
-    <Donut title={title} parts={parts} center={finished.length ? `${Math.round((parts[0].value / finished.length) * 100)}%` : "—"} center_label="succeeded"
-      message="No job finished in this period." />
-  );
-}
-
-// The jobs started each hour or day of the period, stacked by outcome.
-export function JobsOverTime({ jobs, period }: { jobs: Job[]; period: Period }) {
-  const { seconds, bucket } = periods[period];
-  const start = new Date();
-  start.setMinutes(0, 0, 0);
-  if (bucket === "day") start.setHours(0);
-  const size = bucket === "day" ? day_in_seconds : hour_in_seconds;
-  const count = seconds / size;
-  const first = start.getTime() / 1000 - (count - 1) * size;
-  const stacks: Stack[] = Array.from({ length: count }, (_, index) => {
-    const from = first + index * size;
-    const inside = jobs.filter((job) => job.started_epoch >= from && job.started_epoch < from + size);
-    const date = new Date(from * 1000);
-    return {
-      label: bucket === "day" ? date.toLocaleDateString(undefined, { weekday: "short" }) : date.toLocaleTimeString(undefined, { hour: "2-digit" }),
-      parts: outcome_parts.map(([state, label, color]) => ({ label, color, value: inside.filter((job) => job.state === state).length })),
-    };
-  });
-  return <StackedBarChart title={`Jobs per ${bucket}`} stacks={stacks} legend={outcome_legend} format={(value) => String(Math.round(value))} />;
 }
 
 // ── Timeline ─────────────────────────────────────────────────────────────────

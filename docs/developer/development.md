@@ -132,7 +132,16 @@ style already in the code:
 ### A metric
 
 Add its name to `metric_names` in `store.ts`, record it with `store.add_sample()` from the owner's cycle, and chart it
-in the view with X-Libs' charts.
+in the view with X-Libs' charts. To offer it to dashboard cards, add its field to `store_history_set` or
+`cache_history_set` in `src/web/dashboard_data.ts` and its name to the metrics `dashboard_sources.ts` asks for.
+
+### Data for dashboards
+
+A data set is a `DataSet` in `src/web/dashboard_data.ts` with a function that turns the server's answer into plain
+rows, and an entry in `data_sources` in `dashboard_sources.ts` that loads it. Give a text field its values' `order`
+and `colors`, and a number field its `format`. A card X-Nix draws itself goes in `ready_cards` in
+`views/overview_cards.tsx`. The dashboard a new account starts with is `default_dashboard.ts`; a test checks every
+card in it can be worked out.
 
 ## The documentation
 

@@ -661,3 +661,21 @@ describe("/api/events", () => {
     expect(seen).toContain("event: changed");
   });
 });
+
+describe("a person's dashboards", () => {
+  it("are kept with their account, a viewer's too, cleaned of what is not a dashboard", async () => {
+    const { server, inject } = await start_app();
+    await inject("POST", "/api/users", { name: "vera", role: "viewer", access: null, password: "a long viewer password" });
+    const login = await server.inject({ method: "POST", url: "/api/login", payload: { name: "vera", password: "a long viewer password" } });
+    const headers = { cookie: String(login.headers["set-cookie"]).split(";")[0] };
+    const dashboard = { id: "main", name: "Main", cards: [{ id: "map", kind: "ready", name: "map" }], places: [{ id: "map", x: 0, y: 0, w: 12, h: 10 }] };
+    const address = "/api/account/prefs/dashboards";
+
+    expect((await server.inject({ method: "GET", url: address, headers })).json().value).toBeNull();
+    const saved = await server.inject({ method: "PUT", url: address, headers, payload: { value: [dashboard, "nonsense"] } });
+    expect(saved.statusCode).toBe(200);
+    expect((await server.inject({ method: "GET", url: address, headers })).json().value).toEqual([dashboard]);
+    expect((await inject("GET", address)).json().value).toBeNull();
+    expect((await server.inject({ method: "PUT", url: "/api/account/prefs/theme", headers, payload: { value: "dark" } })).statusCode).toBe(404);
+  });
+});

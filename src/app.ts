@@ -4,6 +4,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { define_app } from "@x-tech-laboratories/x-app/app/define";
+import { clean_dashboards } from "@x-tech-laboratories/x-app/dashboard";
 
 import package_json from "../package.json" with { type: "json" };
 import { instructions, nix_api } from "./shared/nix_api.ts";
@@ -31,5 +32,7 @@ export const app = define_app({
   token_prefix: "xn",
   history_days: 0,
   security_headers: true,
+  // Each person's own dashboards on the Overview, kept with their account.
+  account_prefs: { keys: { dashboards: clean_dashboards } },
   host_tables: { nix: { hosts: ["server"], network: "any", routes: true, api: nix_api } },
 });

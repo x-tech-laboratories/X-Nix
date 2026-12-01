@@ -10,6 +10,10 @@ version.
 
 ## Unreleased
 
+### 2026-12-01
+
+- feat(overview): make the Overview dashboards each person arranges, with chart cards over hosts, deployments, flakes, caches, jobs, builds and history
+
 ### 2026-11-29
 
 - feat(overview): show a wakeable host as offline once a wake of it has failed
