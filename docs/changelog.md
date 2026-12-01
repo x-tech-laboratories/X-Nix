@@ -10,6 +10,10 @@ version.
 
 ## Unreleased
 
+### 2026-12-01
+
+- feat(jobs): stop evaluations and builds a newer flake revision superseded, with cancel_superseded and max_supersede_delay
+
 ### 2026-11-29
 
 - feat(overview): show a wakeable host as offline once a wake of it has failed

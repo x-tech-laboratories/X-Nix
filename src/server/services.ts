@@ -147,12 +147,18 @@ export async function nix_services(context: HostContext, settings: NixSettings =
     auto_switch_hold: (deployment, revision) => fleet.auto_switch_hold(deployment, revision),
   }));
   // An update or a push that changed a flake has every deployment and cache naming the flake evaluate afresh.
+  // A newer revision first stops the jobs it made stale, as each deployment's and cache's cancel_superseded allows.
   const on_updated = (flake: Flake) => {
+    const revision = flake.reading()?.revision ?? null;
     for (const deployment of deployments.filter((candidate) => candidate.settings.flake_id === flake.id)) {
       deployment.request_evaluation();
-      void poller.refresh(deployment);
+      const superseding = revision === null ? Promise.resolve() : deployment.supersede(revision);
+      void superseding.then(() => poller.refresh(deployment));
     }
-    for (const cache of caches.filter((candidate) => candidate.settings.flake_id === flake.id)) void poller.refresh(cache);
+    for (const cache of caches.filter((candidate) => candidate.settings.flake_id === flake.id)) {
+      const superseding = revision === null ? Promise.resolve() : cache.supersede(revision);
+      void superseding.then(() => poller.refresh(cache));
+    }
   };
   // An update checks the system of every deployment naming the flake whose attribute is known, and every target of its caches.
   const checked_attributes = (flake: Flake) => [...new Set([

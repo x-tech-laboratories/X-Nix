@@ -184,6 +184,10 @@ export interface DeploymentSettings {
   tags: string[];
   // The commit or tag evaluation, build and switch use instead of the branch head; null follows the head.
   pin: string | null;
+  // Whether a newer revision of the flake stops a running evaluation, build or automatic switch still building, never an activation.
+  cancel_superseded: boolean;
+  // How long jobs may keep being superseded before the next one runs to its end.
+  max_supersede_delay: number;
 }
 
 // How fleet runs act on many deployments at once.
@@ -235,6 +239,10 @@ export interface CacheSettings {
   push_command: string | null;
   // Whether a check that finds a target built here but not fully pushed pushes it again.
   retry_push: boolean;
+  // Whether a newer revision of the flake stops a running check, Build all or build, never a push.
+  cancel_superseded: boolean;
+  // How long jobs may keep being superseded before the next one runs to its end.
+  max_supersede_delay: number;
   // Targets kept only in the cache once fully pushed.
   drop_pushed: string[];
   // The nix-eval-jobs program Build all evaluates with, and how many workers it evaluates on.
@@ -549,6 +557,8 @@ export function cache_settings(entry: unknown, index = 0, flakes = new Map<strin
     build_at: read.time_of_day("build_at"),
     push_command: read.text("push_command"),
     retry_push: read.flag("retry_push", true),
+    cancel_superseded: read.flag("cancel_superseded", true),
+    max_supersede_delay: read.duration("max_supersede_delay", "30m"),
     drop_pushed: read.list("drop_pushed", []),
     eval_jobs_bin: read.text("eval_jobs_bin") ?? "nix-eval-jobs",
     eval_workers: Math.max(1, Math.trunc(read.limit("eval_workers", 4) ?? 4)),
@@ -657,6 +667,8 @@ export function deployment_settings(
     build_progress: read.flag("build_progress", true),
     tags,
     pin,
+    cancel_superseded: read.flag("cancel_superseded", true),
+    max_supersede_delay: read.duration("max_supersede_delay", "30m"),
   };
   // A guarded switch's checks and watchdog run inside the agent on the host it activates, so there is no remote host to name.
   const guarded = settings.pre_switch_checks.length > 0 || settings.health_commands.length > 0 || settings.health_urls.length > 0 || settings.magic_rollback
