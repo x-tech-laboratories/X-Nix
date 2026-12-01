@@ -26,6 +26,11 @@ Each target is:
 With `retry_push`, after each check X-Nix pushes again the first target built here whose closure the cache still lacks
 paths of, so a failed upload is retried every `interval`.
 
+With `cancel_superseded`, on by default, a cache whose declared flake moves to a newer revision stops the check,
+Build all or build still running at the older one, then starts Build all or that build again from the new revision; a
+push always runs to its end. When jobs keep being superseded for `max_supersede_delay`, the next one runs to its end so
+a flake that changes faster than it builds still gets built.
+
 ## Build, Push and Build all
 
 Each target can be built or pushed by hand; the job checks that target again once it ends. Pushing a target not built
@@ -87,6 +92,8 @@ read with one, so it shows the status it answered with.
 | `build_at`       | none                              | Run Build all daily at this local time, such as `04:00`.                |
 | `push_command`   | none                              | Run with a store path appended to push it; Build also pushes with it.   |
 | `retry_push`     | `true`                            | Push again a target whose closure the cache still lacks paths of.       |
+| `cancel_superseded` | `true`                         | Stop a check, Build all or build a newer revision of the flake made stale. |
+| `max_supersede_delay` | `30m`                        | How long jobs may keep being superseded before one runs to its end.     |
 | `drop_pushed`    | none                              | Targets kept only in the cache once fully pushed.                       |
 | `eval_jobs_bin`  | `nix-eval-jobs`                   | The program Build all evaluates every target with.                      |
 | `eval_workers`   | `4`                               | How many targets Build all evaluates at once.                           |

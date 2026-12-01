@@ -53,6 +53,7 @@ import { parse_probe, probe_operation, reboot_required, type ProbeFields } from 
 import { overdue_text } from "./overdue.ts";
 import { build_translation, tend_build } from "./live_builds.ts";
 import { follow, start_run, stop_job, track_wake, type Followed } from "./runs.ts";
+import { note_kept, stop_superseded, superseded_reason, Supersessions } from "./supersede.ts";
 import { output_cut_line, type EventLevel, type Job, type JobKind, type JobWithOutput, type Store } from "./store.ts";
 import {
   command_marker_token, marker_token_of, one_line, operation_of, quote_markers, unfetchable_exit_code, with_marker_token, type Operation,
@@ -95,6 +96,8 @@ export interface Evaluation {
   switch_wait?: SwitchWait;
   // The Build job held until no other system builds on its host; absent when none is held.
   held_build?: number;
+  // A Build a newer revision stopped, started again once that revision is evaluated; absent when none waits.
+  superseded_build?: { trigger: string; revision: string; since_epoch: number };
   // A switch set for the next boot, and the system running when it was, until the host runs another; absent when none waits.
   deferred_switch?: { reason: string; running: string | null };
   // The units that failed to start in the system a switch kept, until the host runs another; running is that system once read.
@@ -238,6 +241,7 @@ export class Deployment {
   private revision_mismatch_asked: string | null = null;
   // Switch jobs this server has confirmed or told to roll back, which need nothing more from it.
   private readonly tended_switches = new Set<number>();
+  private readonly supersessions = new Supersessions();
   // When each switch first waited for its HTTP checks.
   private readonly http_checks_started = new Map<number, number>();
 
@@ -420,6 +424,7 @@ export class Deployment {
         return;
       }
       if (this.auto_switch_due !== null) return this.launch_auto_switch(this.auto_switch_due);
+      if (this.rebuild_due()) return this.rebuild_superseded();
       const due = this.scheduled_due();
       if (due !== null) return this.launch_scheduled(due.kind, due.slot);
       return this.probe_cycle();
@@ -815,6 +820,76 @@ export class Deployment {
     this.store.save_evaluation(this.id, evaluation);
     if (launched.job_id === null) this.record_failed_launch(kind, operation, "schedule", launched.error);
     else this.store.add_event(this.id, this.now(), "info", `Scheduled ${kind} started`);
+  }
+
+  // ── Superseding ──────────────────────────────────────────────────────────
+
+  // Stops the evaluation, Build, or automatic switch still building, that a newer revision of the flake made stale,
+  // and evaluates the new revision; a stopped Build starts again once that evaluation is in, and a stopped automatic
+  // switch is found due again by it. A switch's activation, a push, a switch someone asked for and a fleet run's Build
+  // are never stopped.
+  supersede(revision: string): Promise<void> {
+    return this.serial(async () => {
+      if (!this.settings.cancel_superseded || this.pin() !== null) return;
+      const evaluating = this.store.running_job(this.id, ["eval"]);
+      if (evaluating !== null && await this.stop_if_superseded(evaluating, revision)) this.request_evaluation();
+      const waiting = this.evaluation().switch_wait;
+      if (waiting !== undefined) return this.supersede_wait(waiting, revision);
+      const job = this.running_job();
+      // A fleet run follows its own job to judge its stage, so a Build it started runs to its end.
+      if (job === null || job.kind !== "build" || this.evaluation().held_build === job.id || job.trigger.startsWith("fleet ")) return;
+      if (!(await this.stop_if_superseded(job, revision))) return;
+      const evaluation = this.evaluation();
+      evaluation.superseded_build = { trigger: job.trigger, revision, since_epoch: this.now() };
+      this.store.save_evaluation(this.id, evaluation);
+      this.request_evaluation();
+    });
+  }
+
+  // Ends an automatic switch still building first together with its build, so the new revision's evaluation switches.
+  private async supersede_wait(waiting: SwitchWait, revision: string): Promise<void> {
+    const switching = this.store.job(waiting.job_id);
+    const building = this.waiting_build();
+    if (switching?.state !== "running" || switching.trigger !== "automatic" || building === null) return;
+    if (!(await this.stop_if_superseded(this.store.job(building)!, revision))) return;
+    this.save_wait(null);
+    const reason = `${superseded_reason(revision)} before its build finished`;
+    this.store.append_output(switching.id, `${reason}\n`);
+    this.store.finish_job(switching.id, "failed", null, reason, this.now());
+    this.store.add_event(this.id, this.now(), "info", `Automatic switch #${switching.id} ended: ${reason.toLowerCase()}`);
+    const evaluation = this.evaluation();
+    evaluation.auto_switch_target = null;
+    this.store.save_evaluation(this.id, evaluation);
+    this.request_evaluation();
+  }
+
+  private async stop_if_superseded(job: Job, revision: string): Promise<boolean> {
+    const verdict = this.supersessions.verdict(job, revision, this.settings.max_supersede_delay, this.now());
+    if (verdict === "limit") note_kept(this.store, job, this.now(), format_duration(this.settings.max_supersede_delay));
+    if (verdict !== "stop" || !(await stop_superseded(this.store, this.agents, job, revision, this.now))) return false;
+    this.supersessions.stopped(job, this.now());
+    return true;
+  }
+
+  // Whether a superseded Build may start again: the evaluation has read its revision, or ended since it was stopped.
+  private rebuild_due(): boolean {
+    const evaluation = this.evaluation();
+    const rebuild = evaluation.superseded_build;
+    if (rebuild === undefined || this.sync_pending()) return false;
+    return evaluation.flake_revision === rebuild.revision || (evaluation.evaluated_epoch ?? 0) > rebuild.since_epoch;
+  }
+
+  private async rebuild_superseded(): Promise<void> {
+    const evaluation = this.evaluation();
+    const { trigger } = evaluation.superseded_build!;
+    delete evaluation.superseded_build;
+    this.store.save_evaluation(this.id, evaluation);
+    const held = this.hold_build(trigger);
+    if (held !== null) return this.store.add_event(this.id, this.now(), "info", `Build of the new revision waits: ${held.blocker}`);
+    const operation = this.operation_for("build");
+    const launched = await this.launch_guarded("build", operation, trigger, false);
+    if (launched.job_id === null) this.record_failed_launch("build", operation, trigger, launched.error);
+    else this.store.add_event(this.id, this.now(), "info", `Build started again at ${short_revision(this.evaluation().flake_revision)}`);
   }
 
   // ── Actions ──────────────────────────────────────────────────────────────
