@@ -32,7 +32,7 @@ const cards: [card: DashboardCard, width: number, height: number][] = [
   [ready("attention"), 6, 7],
   [ready("running"), 6, 7],
   [ready("map"), 12, 10],
-  [chart("store_now", "Store used by host", hosts_set, { group_by: "name", measure: "max", measure_field: "store_used_percent", sort: "value", descending: true, view: "bars" }), 4, 6],
+  [chart("store_now", "Store used by host", hosts_set, { group_by: "name", measure: "max", measure_field: "store_used_percent", sort: "value", descending: true, view: "meters" }), 4, 6],
   [chart("store_history", "Store used, last 30 days", store_history_set, {
     group_by: "time", bucket: "day", split_by: "host", period: { count: 30, unit: "day" }, measure: "average", measure_field: "store_used_percent", view: "line",
   }), 8, 6],
