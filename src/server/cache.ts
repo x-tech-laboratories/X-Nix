@@ -24,10 +24,11 @@ import {
   build_all_operation, build_operation, check_operation, parse_report, push_operation, report_mark, rows_status, target_row, targets, type Report, type TargetRow,
 } from "./nixos/attic.ts";
 import { timed_out_exit_code } from "./nixos/commands.ts";
-import { command_marker_token, with_marker_token, type Operation } from "../shared/operations.ts";
+import { command_marker_token, innermost, operation_of, with_marker_token, type Operation } from "../shared/operations.ts";
 import { parse_metadata } from "./nixos/flake.ts";
 import { latest_slot } from "./deployment.ts";
 import { build_translation, tend_build } from "./live_builds.ts";
+import { note_kept, stop_superseded, Supersessions } from "./supersede.ts";
 import { follow, start_run, track_wake } from "./runs.ts";
 import type { Job, JobKind, JobWithOutput, Store } from "./store.ts";
 
@@ -96,6 +97,7 @@ export class Cache {
   private readonly fetcher: Fetcher;
   // Cycles and actions run one at a time.
   private queue: Promise<unknown> = Promise.resolve();
+  private readonly supersessions = new Supersessions();
 
   constructor(settings: CacheSettings, options: CacheOptions) {
     this.settings = settings;
@@ -357,6 +359,31 @@ export class Cache {
       }
       this.store.add_event(this.id, this.now(), "info", "Build all started");
       return { ok: true, message: "Build all started", job_id: launched.job_id };
+    });
+  }
+
+  // ── Superseding ──────────────────────────────────────────────────────────
+
+  // Stops the running check, Build all or build when the flake moved to a newer revision, and starts a Build all or
+  // build again at once from the new revision; a stopped check is followed by the check the flake's change asks for.
+  supersede(revision: string): Promise<void> {
+    return this.serial(async () => {
+      if (!this.settings.cancel_superseded) return;
+      const job = this.running_job();
+      if (job === null || job.kind === "push") return;
+      const verdict = this.supersessions.verdict(job, revision, this.settings.max_supersede_delay, this.now());
+      if (verdict === "limit") note_kept(this.store, job, this.now(), format_duration(this.settings.max_supersede_delay));
+      if (verdict !== "stop" || !(await stop_superseded(this.store, this.agents, job, revision, this.now))) return;
+      this.supersessions.stopped(job, this.now());
+      if (job.kind === "check") return;
+      const operation = operation_of(job.command);
+      const target = operation === null ? undefined : (innermost(operation) as { target?: { name?: string } }).target?.name;
+      if (job.kind === "build-target" && target === undefined) return;
+      const again = job.kind === "build-all" ? build_all_operation(this.settings) : build_operation(this.settings, target!);
+      const what = job.kind === "build-all" ? "Build all" : `Build of ${target}`;
+      const launched = await this.launch(job.kind, again, job.trigger, job.agent);
+      if (launched.job_id === null) this.store.add_event(this.id, this.now(), "error", `Could not start the ${what.toLowerCase()} again: ${launched.error}`);
+      else this.store.add_event(this.id, this.now(), "info", `${what} started again from the new revision`);
     });
   }
 

@@ -12,9 +12,12 @@ version.
 
 ### 2026-12-01
 
+- test: raise the coverage floor to 76% lines and 68% branches
+- feat(jobs): stop evaluations and builds a newer flake revision superseded, with cancel_superseded and max_supersede_delay
 - feat(overview): make the Overview dashboards each person arranges, with chart cards over hosts, deployments, flakes, caches, jobs, builds and history
 - feat(overview): declare the Overview's dashboard on its page for the base app to draw, on X-App 0.132.0
 - test: raise the coverage floor to what the dashboard tests reach
+- docs(overview): show the dashboard Overview, with each store's fullness as meters
 
 ### 2026-11-29
 

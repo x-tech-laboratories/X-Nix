@@ -54,6 +54,19 @@ With the fleet's `stages`, an automatic switch of a later stage waits for the ea
 With `auto_switch_max_input_age`, a deployment does not switch by itself while the oldest locked input changed longer
 ago than that, and says so on its page; a person can still switch it.
 
+## Superseded jobs
+
+With `cancel_superseded`, on by default, a deployment whose declared flake moves to a newer revision stops what is
+still running at the older one, so the new revision lands without waiting for it:
+
+- a running evaluation, which starts again at once;
+- a Build, which starts again once the new revision is evaluated;
+- an automatic switch still building first, together with its build; the new evaluation finds the switch due again.
+
+A switch that has started activating, a push, a switch someone asked for and a fleet run's jobs always run to their end, and a pinned
+deployment is never superseded. A stopped job ends as superseded, not as a failure. When jobs keep being superseded for
+`max_supersede_delay`, the next one runs to its end so a flake that changes faster than it builds still lands.
+
 ## Build
 
 Build builds the deployment's system without activating it. With `build_at` it also runs daily. Build, and any switch,
@@ -275,6 +288,8 @@ named `configuration`; a switch to a `target_host` always switches.
 | `auto_switch`       | `false`                           | Switch by itself once drift lasts `auto_switch_after`.               |
 | `auto_switch_after` | `30m`                             | How long drift lasts before an automatic switch.                     |
 | `auto_switch_max_input_age` | none                      | Do not switch by itself while the oldest locked input is older than this. |
+| `cancel_superseded` | `true`                            | Stop an evaluation, Build or automatic switch still building that a newer revision made stale. |
+| `max_supersede_delay` | `30m`                           | How long jobs may keep being superseded before one runs to its end.  |
 | `build_at`          | none                              | Build daily at this local time.                                      |
 | `switch_wrapper`    | none                              | A command each program of the switch runs inside, outside sudo.      |
 | `host_post_switch`  | none                              | The host's own `switchCommands.postSwitch` run after the switch, by name. |
