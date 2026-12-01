@@ -3,14 +3,14 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { run_program, type ProgramOptions as SharedProgramOptions, type ProgramResult, type Sink, type StreamUse } from "@x-tech-laboratories/x-app/agent/programs";
+import { run_program, type ProgramOptions as SharedProgramOptions, type ProgramResult, type Sink, type StreamUse } from "@x-tech-laboratories/x-app-agent/programs";
 
 import { mark_prefix, markers_mark, show_argv, type Argv, type Step } from "../shared/operations.ts";
 import { sudo_refusal } from "./sudo_groups.ts";
 
 export {
   BoundedBuffer, on_path, stderr_limit_in_bytes, stdout_limit_in_bytes, type ProgramResult, type Sink, type StreamUse,
-} from "@x-tech-laboratories/x-app/agent/programs";
+} from "@x-tech-laboratories/x-app-agent/programs";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 

@@ -11,18 +11,18 @@ buildNpmPackage {
   version = (lib.importJSON ../package.json).version;
 
   src = lib.fileset.toSource {
-    root = ../.;
+    root = ../src;
     fileset = lib.fileset.unions [
-      ../package.json
-      ../package-lock.json
       ../src/agent
       ../src/shared
     ];
   };
 
   nodejs = nodejs_24;
-  # Read from package-lock.json, so there is no deps hash to keep in step with it.
-  npmDeps = importNpmLock { npmRoot = ../.; };
+  # The agent has its own package.json in src/agent, on the X-App agent package alone, so a host gets none of the
+  # server's or the pages' dependencies. Read from its package-lock.json, so there is no deps hash to keep in step.
+  npmRoot = "agent";
+  npmDeps = importNpmLock { npmRoot = ../src/agent; };
   npmConfigHook = importNpmLock.npmConfigHook;
 
   nativeBuildInputs = [ makeWrapper ];
@@ -34,11 +34,10 @@ buildNpmPackage {
   installPhase = ''
     runHook preInstall
 
-    npm prune --omit=dev --no-save
-
     mkdir -p $out/lib/x-nix-agent/src
-    cp -r package.json node_modules $out/lib/x-nix-agent/
-    cp -r src/agent src/shared $out/lib/x-nix-agent/src/
+    cp -r agent/package.json agent/node_modules $out/lib/x-nix-agent/
+    cp -r agent shared $out/lib/x-nix-agent/src/
+    rm -rf $out/lib/x-nix-agent/src/agent/node_modules
 
     makeWrapper ${lib.getExe nodejs_24} $out/bin/x-nix-agent \
       --add-flags $out/lib/x-nix-agent/src/agent/main.ts
