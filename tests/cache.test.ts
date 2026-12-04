@@ -200,12 +200,12 @@ describe("rows", () => {
   });
 
   it("run on the most preferred of their hosts that is connected", async () => {
-    const harness = make_cache({ host: ["odin", "host"] });
+    const harness = make_cache({ host: ["orbit", "host"] });
     await harness.cache.cycle();
     expect(harness.store.jobs({ include_evaluations: true })[0].agent).toBe("host");
 
-    harness.agents.add("odin", new FakeAgent());
-    expect(harness.cache.host()).toBe("odin");
+    harness.agents.add("orbit", new FakeAgent());
+    expect(harness.cache.host()).toBe("orbit");
   });
 
   it("count a target another host built and pushed as kept only in the cache", async () => {
@@ -361,9 +361,9 @@ describe("actions", () => {
   });
 
   it("push from the host that read the row, even once a more preferred host is up", async () => {
-    const harness = await checked({ push_command: "attic push fleet", retry_push: false, host: ["odin", "host"] });
+    const harness = await checked({ push_command: "attic push fleet", retry_push: false, host: ["orbit", "host"] });
     expect(rows(harness).Alpha.host).toBe("host");
-    harness.agents.add("odin", new FakeAgent());
+    harness.agents.add("orbit", new FakeAgent());
 
     await harness.cache.act("push", "Alpha");
 
@@ -464,9 +464,9 @@ describe("config", () => {
 
   it("takes one host or a list of them, most preferred first", () => {
     expect(settings().hosts).toEqual([]);
-    expect(settings({ host: "odin" }).hosts).toEqual(["odin"]);
-    expect(settings({ host: ["odin", "heimdall"] }).hosts).toEqual(["odin", "heimdall"]);
-    expect(() => settings({ host: ["odin", 3] })).toThrow("must be a host name or a list of host names");
+    expect(settings({ host: "orbit" }).hosts).toEqual(["orbit"]);
+    expect(settings({ host: ["orbit", "hearth"] }).hosts).toEqual(["orbit", "hearth"]);
+    expect(() => settings({ host: ["orbit", 3] })).toThrow("must be a host name or a list of host names");
   });
 
   it("shares one id space with deployments", () => {

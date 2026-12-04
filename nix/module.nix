@@ -269,12 +269,12 @@ in
       default = { };
       example = lib.literalExpression ''
         {
-          odin = {
-            agent_key = "ssh-ed25519 AAAA... x-nix-agent-odin";
+          orbit = {
+            agent_key = "ssh-ed25519 AAAA... x-nix-agent-orbit";
             gc.max_generation_age = "30d";
           };
-          thor = {
-            agent_key = "ssh-ed25519 AAAA... x-nix-agent-thor";
+          tide = {
+            agent_key = "ssh-ed25519 AAAA... x-nix-agent-tide";
             wake_on_lan = "aa:bb:cc:dd:ee:ff";
           };
         }

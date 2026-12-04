@@ -50,7 +50,7 @@ describe("the poller", () => {
     poller.start();
     await vi.advanceTimersByTimeAsync(0);
 
-    start_job(store, "odin");
+    start_job(store, "orbit");
     stop_following();
     start_job(store, "cache");
     await vi.advanceTimersByTimeAsync(2000);

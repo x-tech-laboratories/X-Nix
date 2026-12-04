@@ -114,7 +114,7 @@ describe("the agent's server keys file", () => {
     const keys_file = write("cut.json", JSON.stringify(["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5"]));
 
     const ended = await run_to_end(agent_main, {
-      X_NIX_AGENT_URL: "ws://127.0.0.1:9/api/agent", X_NIX_AGENT_KEY_FILE: key.private_file, X_NIX_AGENT_HOST: "odin",
+      X_NIX_AGENT_URL: "ws://127.0.0.1:9/api/agent", X_NIX_AGENT_KEY_FILE: key.private_file, X_NIX_AGENT_HOST: "orbit",
       X_NIX_AGENT_STATE_DIR: join(folder, "state"), X_NIX_AGENT_SERVER_KEYS_FILE: keys_file,
     });
 
@@ -157,16 +157,16 @@ describe("a server with a key", () => {
 
   async function start_server(with_key: boolean) {
     const store = new Store(":memory:");
-    const pool = new AgentPool("heimdall", null);
+    const pool = new AgentPool("hearth", null);
     hub = create_hub(pool, null, { server_key: with_key ? read_server_key(server_key.private_file) : null });
-    hub.set_agent_keys(new Map([["odin", agent_key.public_line]]));
-    const host = new Host(host_settings({ id: "odin" }), { store, agents: pool });
+    hub.set_agent_keys(new Map([["orbit", agent_key.public_line]]));
+    const host = new Host(host_settings({ id: "orbit" }), { store, agents: pool });
     const provisioner = new Provisioner(provisioning_settings({ agent_url: "wss://nix.example/api/agent" }), {
-      store, agents: new AgentPool("heimdall", new FakeAgent()), default_media_root_dir: join(folder, "media"), declared_hosts: () => new Set(["odin"]),
+      store, agents: new AgentPool("hearth", new FakeAgent()), default_media_root_dir: join(folder, "media"), declared_hosts: () => new Set(["orbit"]),
       server_public_line: () => server_key_view(hub)?.public_line ?? null,
     });
     app = await build_app({
-      serve_web: false, logger: false, server_name: "heimdall", accounts: new Map([["admin", hash_password(password)]]), store,
+      serve_web: false, logger: false, server_name: "hearth", accounts: new Map([["admin", hash_password(password)]]), store,
       poller: new Poller([], null, [], [provisioner], [], [host]), hub, agents: pool, provisioner,
     });
     const address = new URL(await app.listen({ host: "127.0.0.1", port: 0 }));
@@ -177,7 +177,7 @@ describe("a server with a key", () => {
 
   function start_test_agent(server_keys?: string[]): RunningAgent {
     const agent = start_agent({
-      url, key_file: agent_key.private_file, state_directory: join(folder, `agent-${agents.length}`), host: "odin", agent_version: "test", server_keys,
+      url, key_file: agent_key.private_file, state_directory: join(folder, `agent-${agents.length}`), host: "orbit", agent_version: "test", server_keys,
       backoff_initial_in_milliseconds: 50, backoff_longest_in_milliseconds: 200, log: (line) => agent_log.push(line),
     });
     agents.push(agent);
@@ -185,8 +185,8 @@ describe("a server with a key", () => {
   }
 
   const connected = () => new Promise<void>((resolve) => {
-    if (hub.is_connected("odin")) resolve();
-    hub.on("connect", (status) => status.host === "odin" && resolve());
+    if (hub.is_connected("orbit")) resolve();
+    hub.on("connect", (status) => status.host === "orbit" && resolve());
   });
 
   // Resolves once the agent has logged a line holding the text.
@@ -194,12 +194,12 @@ describe("a server with a key", () => {
     while (!agent_log.some((line) => line.includes(text))) await new Promise((resolve) => setTimeout(resolve, 20));
   };
 
-  const host_view = async () => (await app.inject({ method: "GET", url: "/api/hosts/odin", headers: { cookie } })).json<HostView>();
+  const host_view = async () => (await app.inject({ method: "GET", url: "/api/hosts/orbit", headers: { cookie } })).json<HostView>();
 
   beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), "x-nix-signed-"));
     server_key = make_key(folder, "server");
-    agent_key = make_key(folder, "odin");
+    agent_key = make_key(folder, "orbit");
     agents = [];
     agent_log = [];
   });
@@ -214,11 +214,11 @@ describe("a server with a key", () => {
     start_test_agent([server_key.public_line]);
     await connected();
 
-    const ran = await hub.agent("odin")!.run({ kind: "programs", steps: [{ argv: ["echo", "signed"] }] }, { timeout_in_seconds: 5 });
+    const ran = await hub.agent("orbit")!.run({ kind: "programs", steps: [{ argv: ["echo", "signed"] }] }, { timeout_in_seconds: 5 });
 
     expect(ran.stdout).toBe("signed");
     expect((await host_view()).agent).toMatchObject({ agent_version: "test", signed_messages: true });
-    expect(hub.status("odin")?.signed_messages).toBe(true);
+    expect(hub.status("orbit")?.signed_messages).toBe(true);
   });
 
   it("is refused by an agent listing another key", async () => {
@@ -238,7 +238,7 @@ describe("a server with a key", () => {
     start_test_agent();
     await connected();
 
-    const ran = await hub.agent("odin")!.run({ kind: "programs", steps: [{ argv: ["echo", "unsigned"] }] }, { timeout_in_seconds: 5 });
+    const ran = await hub.agent("orbit")!.run({ kind: "programs", steps: [{ argv: ["echo", "unsigned"] }] }, { timeout_in_seconds: 5 });
 
     expect(ran.stdout).toBe("unsigned");
     expect((await host_view()).agent).toMatchObject({ signed_messages: false });

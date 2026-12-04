@@ -27,7 +27,7 @@ jobs:
       - run: git diff --exit-code config/vitest.config.ts
       - run: npm run lint
 
-  # Builds the package TechNet deploys, so a dependency bump that breaks it fails here.
+  # Builds the deployed package, so a dependency bump that breaks it fails here.
   nix:
     runs-on: ubuntu-latest
     steps:

@@ -13,7 +13,7 @@ import { current_closure, target_closure } from "./fake_agent.ts";
 // ── Setup ────────────────────────────────────────────────────────────────────
 
 function settings(values: Record<string, unknown> = {}) {
-  return deployment_settings({ id: "odin-deploy", flake: "/etc/nixos", ...values });
+  return deployment_settings({ id: "orbit-deploy", flake: "/etc/nixos", ...values });
 }
 
 // Stand-in programs answering by their arguments, printing what the operation shows.

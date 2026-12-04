@@ -12,7 +12,7 @@ import { Host } from "../src/server/host.ts";
 import { Store } from "../src/server/store.ts";
 import type { Operation } from "../src/shared/operations.ts";
 
-const thor: WakeSettings = { mac: "aa:bb:cc:dd:ee:ff", broadcast: "127.0.0.1", port: 9, timeout: 1, via: null, screen_off: null };
+const tide: WakeSettings = { mac: "aa:bb:cc:dd:ee:ff", broadcast: "127.0.0.1", port: 9, timeout: 1, via: null, screen_off: null };
 
 const plain: Operation = { kind: "probe" };
 
@@ -49,9 +49,9 @@ describe("the magic packet", () => {
     await new Promise<void>((resolve) => listener.bind(0, "127.0.0.1", () => resolve()));
     const received = new Promise<Buffer>((resolve) => listener.once("message", resolve));
 
-    await send_magic_packet({ ...thor, port: listener.address().port });
+    await send_magic_packet({ ...tide, port: listener.address().port });
 
-    expect(await received).toEqual(magic_packet(thor.mac));
+    expect(await received).toEqual(magic_packet(tide.mac));
     listener.close();
   });
 });
@@ -63,78 +63,78 @@ describe("waking a host through the pool", () => {
     const sent: WakeSettings[] = [];
     const pool = new AgentPool("server", fake_agent("server"), async (settings) => {
       sent.push(settings);
-      setTimeout(() => pool.add("thor", fake_agent("thor")), 20);
+      setTimeout(() => pool.add("tide", fake_agent("tide")), 20);
     });
-    pool.set_wake(new Map([["thor", thor]]));
+    pool.set_wake(new Map([["tide", tide]]));
 
-    const agent = await pool.awake("thor");
+    const agent = await pool.awake("tide");
 
-    expect(sent).toEqual([thor]);
-    expect((await agent.run(plain, { timeout_in_seconds: 5 })).stdout).toBe("thor");
+    expect(sent).toEqual([tide]);
+    expect((await agent.run(plain, { timeout_in_seconds: 5 })).stdout).toBe("tide");
   });
 
   it("sends nothing to a host already connected, one it cannot wake, or the server's own", async () => {
     let sent = 0;
     const pool = new AgentPool("server", fake_agent("server"), async () => void sent++);
-    pool.set_wake(new Map([["thor", thor]]));
-    pool.add("thor", fake_agent("thor"));
+    pool.set_wake(new Map([["tide", tide]]));
+    pool.add("tide", fake_agent("tide"));
 
-    await pool.awake("thor");
+    await pool.awake("tide");
     await pool.awake(null);
-    const missing = await pool.awake("odin");
+    const missing = await pool.awake("orbit");
 
     expect(sent).toBe(0);
-    expect((await missing.run(plain, { timeout_in_seconds: 5 })).stderr).toMatch(/No agent named 'odin'/);
+    expect((await missing.run(plain, { timeout_in_seconds: 5 })).stderr).toMatch(/No agent named 'orbit'/);
   });
 
   it("says so when the agent does not dial in in time, or the packet cannot be sent", async () => {
     const quiet = new AgentPool("server", fake_agent("server"), async () => {});
-    quiet.set_wake(new Map([["thor", thor]]));
+    quiet.set_wake(new Map([["tide", tide]]));
     const failing = new AgentPool("server", fake_agent("server"), async () => {
       throw new Error("no route");
     });
-    failing.set_wake(new Map([["thor", thor]]));
+    failing.set_wake(new Map([["tide", tide]]));
 
-    await expect((await quiet.awake("thor")).start("run", plain)).rejects.toMatchObject({ unreachable: true, message: expect.stringMatching(/did not connect within 1 second/) });
-    expect((await (await failing.awake("thor")).run(plain, { timeout_in_seconds: 5 })).stderr).toBe("Could not wake thor: no route");
-    expect(quiet.wake_failed_epoch("thor")).not.toBeNull();
-    expect(failing.wake_failed_epoch("thor")).not.toBeNull();
-    await expect(failing.wake("thor")).rejects.toThrow("no route");
-    failing.add("thor", fake_agent("thor"));
-    expect(failing.wake_failed_epoch("thor")).toBeNull();
-    expect(quiet.wake_failed_epoch("odin")).toBeNull();
+    await expect((await quiet.awake("tide")).start("run", plain)).rejects.toMatchObject({ unreachable: true, message: expect.stringMatching(/did not connect within 1 second/) });
+    expect((await (await failing.awake("tide")).run(plain, { timeout_in_seconds: 5 })).stderr).toBe("Could not wake tide: no route");
+    expect(quiet.wake_failed_epoch("tide")).not.toBeNull();
+    expect(failing.wake_failed_epoch("tide")).not.toBeNull();
+    await expect(failing.wake("tide")).rejects.toThrow("no route");
+    failing.add("tide", fake_agent("tide"));
+    expect(failing.wake_failed_epoch("tide")).toBeNull();
+    expect(quiet.wake_failed_epoch("orbit")).toBeNull();
   });
 });
 
 describe("the Wake action", () => {
-  function make_thor(send: () => Promise<void>) {
+  function make_tide(send: () => Promise<void>) {
     const pool = new AgentPool("server", fake_agent("server"), send);
-    pool.set_wake(new Map([["thor", thor]]));
+    pool.set_wake(new Map([["tide", tide]]));
     const store = new Store(":memory:");
-    const host = new Host(host_settings({ id: "thor", wake_on_lan: thor.mac }), { store, agents: pool, now: () => 100 });
+    const host = new Host(host_settings({ id: "tide", wake_on_lan: tide.mac }), { store, agents: pool, now: () => 100 });
     return { pool, store, host };
   }
 
   it("sends the packet and answers at once, then is refused once the agent is connected", async () => {
     let sent = 0;
-    const { pool, store, host } = make_thor(async () => void sent++);
+    const { pool, store, host } = make_tide(async () => void sent++);
 
     const outcome = await host.act("wake", "admin");
-    pool.add("thor", fake_agent("thor"));
+    pool.add("tide", fake_agent("tide"));
 
     expect(outcome).toMatchObject({ ok: true, job_id: null });
     expect(sent).toBe(1);
-    expect(store.events("host:thor").map((event) => event.message)).toEqual(["admin sent a wake-on-LAN packet"]);
+    expect(store.events("host:tide").map((event) => event.message)).toEqual(["admin sent a wake-on-LAN packet"]);
     expect(host.action_refusal("wake")).toBe("The host's agent is already connected");
   });
 
   it("says why the packet could not be sent, and is refused on a host with no wake_on_lan", async () => {
-    const { host } = make_thor(async () => {
+    const { host } = make_tide(async () => {
       throw new Error("no route");
     });
-    const plain_host = new Host(host_settings({ id: "odin" }), { store: new Store(":memory:"), agents: new AgentPool("server", fake_agent("server")), now: () => 100 });
+    const plain_host = new Host(host_settings({ id: "orbit" }), { store: new Store(":memory:"), agents: new AgentPool("server", fake_agent("server")), now: () => 100 });
 
-    expect(await host.act("wake")).toMatchObject({ ok: false, message: "Could not wake thor: no route" });
+    expect(await host.act("wake")).toMatchObject({ ok: false, message: "Could not wake tide: no route" });
     expect(await plain_host.act("wake")).toMatchObject({ ok: false, message: expect.stringContaining("wake_on_lan is unset") });
   });
 });
@@ -143,19 +143,19 @@ describe("stopping a job that waits on its host to wake", () => {
   it("calls the run off, so it never starts, and fails the job as stopped", async () => {
     const operations: Operation[] = [];
     const pool = new AgentPool("server", fake_agent("server"), async () => {});
-    pool.set_wake(new Map([["thor", { ...thor, timeout: 5 }]]));
+    pool.set_wake(new Map([["tide", { ...tide, timeout: 5 }]]));
     const store = new Store(":memory:");
-    const job_id = store.create_job({ deployment_id: "thor-deploy", kind: "build", command: "{}", agent: "thor", run_id: "run-1", trigger: "admin", started_epoch: 100 });
-    const { waking } = await start_run(pool, "thor", "run-1", plain);
-    track_wake(store, job_id, "thor", waking!, () => 200);
+    const job_id = store.create_job({ deployment_id: "tide-deploy", kind: "build", command: "{}", agent: "tide", run_id: "run-1", trigger: "admin", started_epoch: 100 });
+    const { waking } = await start_run(pool, "tide", "run-1", plain);
+    track_wake(store, job_id, "tide", waking!, () => 200);
 
     const outcome = await stop_job(store, pool, job_id, "admin", () => 150);
     await waking!.catch(() => {});
-    pool.add("thor", fake_agent("thor", operations));
+    pool.add("tide", fake_agent("tide", operations));
 
     expect(outcome).toEqual({ ok: true, message: `Stopped job #${job_id} before it started`, job_id });
     expect(store.job(job_id)).toMatchObject({ state: "failed", error: "Stopped by admin", finished_epoch: 200 });
-    expect(store.events("thor-deploy").map((event) => event.message)).toEqual([`admin stopped job #${job_id} (build) before its host woke`]);
+    expect(store.events("tide-deploy").map((event) => event.message)).toEqual([`admin stopped job #${job_id} (build) before its host woke`]);
     expect(pool.is_starting("run-1")).toBe(false);
     expect(operations).toEqual([]);
   });
@@ -167,18 +167,18 @@ describe("waking through another host's agent", () => {
     const pool = new AgentPool("server", fake_agent("server"), async () => {
       throw new Error("the server sent it");
     });
-    pool.add("heimdall", fake_agent("heimdall", sent));
-    pool.set_wake(new Map([["thor", { ...thor, broadcast: "192.168.0.255", via: "heimdall" }]]));
-    setTimeout(() => pool.add("thor", fake_agent("thor")), 20);
+    pool.add("hearth", fake_agent("hearth", sent));
+    pool.set_wake(new Map([["tide", { ...tide, broadcast: "192.168.0.255", via: "hearth" }]]));
+    setTimeout(() => pool.add("tide", fake_agent("tide")), 20);
 
-    await pool.awake("thor");
+    await pool.awake("tide");
     const failing = new AgentPool("server", fake_agent("server"));
-    failing.add("heimdall", fake_agent("heimdall", [], 127));
-    failing.set_wake(new Map([["thor", { ...thor, via: "heimdall" }]]));
+    failing.add("hearth", fake_agent("hearth", [], 127));
+    failing.set_wake(new Map([["tide", { ...tide, via: "hearth" }]]));
 
     expect(sent).toEqual([{ kind: "wake", mac: "aa:bb:cc:dd:ee:ff", broadcast: "192.168.0.255", port: 9 }]);
-    expect(wake_operation(thor)).toEqual({ kind: "wake", mac: thor.mac, broadcast: thor.broadcast, port: thor.port });
-    expect((await (await failing.awake("thor")).run(plain, { timeout_in_seconds: 5 })).stderr).toMatch(/^Could not wake thor: heimdall could not send the packet/);
+    expect(wake_operation(tide)).toEqual({ kind: "wake", mac: tide.mac, broadcast: tide.broadcast, port: tide.port });
+    expect((await (await failing.awake("tide")).run(plain, { timeout_in_seconds: 5 })).stderr).toMatch(/^Could not wake tide: hearth could not send the packet/);
   });
 });
 
@@ -186,30 +186,30 @@ describe("waking through another host's agent", () => {
 
 describe("a job on a host that sleeps", () => {
   it("holds a sleep inhibitor for as long as the job runs, unless keep_awake is off", async () => {
-    const thor_operations: Operation[] = [];
-    const odin_operations: Operation[] = [];
+    const tide_operations: Operation[] = [];
+    const orbit_operations: Operation[] = [];
     const pool = new AgentPool("server", fake_agent("server"));
-    pool.add("thor", fake_agent("thor", thor_operations));
-    pool.add("odin", fake_agent("odin", odin_operations));
-    pool.set_wake(new Map([["thor", thor], ["odin", thor]]), new Set(["thor"]));
+    pool.add("tide", fake_agent("tide", tide_operations));
+    pool.add("orbit", fake_agent("orbit", orbit_operations));
+    pool.set_wake(new Map([["tide", tide], ["orbit", tide]]), new Set(["tide"]));
 
-    await start_run(pool, "thor", "run-1", plain);
-    await start_run(pool, "odin", "run-2", plain);
+    await start_run(pool, "tide", "run-1", plain);
+    await start_run(pool, "orbit", "run-2", plain);
 
-    expect(thor_operations).toEqual([kept_awake_job(plain)]);
+    expect(tide_operations).toEqual([kept_awake_job(plain)]);
     expect(job_inhibitor).toEqual(["sudo", "-n", "systemd-inhibit", "--what=sleep", "--mode=block", "--who=X-Nix", "--why=job", "cat"]);
-    expect(odin_operations).toEqual([plain]);
+    expect(orbit_operations).toEqual([plain]);
   });
 
   it("turns the screen back off only on a host the job woke, never on one already awake", async () => {
     const operations: Operation[] = [];
-    const screen = { ...thor, screen_off: "screen-off" };
-    const pool = new AgentPool("server", fake_agent("server"), async () => void setTimeout(() => pool.add("thor", fake_agent("thor", operations)), 20));
-    pool.set_wake(new Map([["thor", screen]]));
+    const screen = { ...tide, screen_off: "screen-off" };
+    const pool = new AgentPool("server", fake_agent("server"), async () => void setTimeout(() => pool.add("tide", fake_agent("tide", operations)), 20));
+    pool.set_wake(new Map([["tide", screen]]));
 
-    const { waking } = await start_run(pool, "thor", "run-1", plain);
+    const { waking } = await start_run(pool, "tide", "run-1", plain);
     await waking;
-    await start_run(pool, "thor", "run-2", plain);
+    await start_run(pool, "tide", "run-2", plain);
 
     expect(operations).toEqual([kept_awake_job(plain, "screen-off"), kept_awake_job(plain)]);
     expect((operations[0] as { after_wake?: unknown }).after_wake).toEqual({ argv: ["/bin/sh", "-c", "screen-off"] });
@@ -256,24 +256,24 @@ describe("wake-on-LAN settings", () => {
     parse_config({ hosts: Object.entries(wake).map(([id, wake_on_lan]) => ({ id, wake_on_lan, ...extra })) });
 
   it("take a bare MAC address or an object, with defaults, and keep the host awake unless told not to", () => {
-    const config = hosts({ thor: "aa:bb:cc:dd:ee:ff", odin: { mac: "AA-BB-CC-DD-EE-01", broadcast: "192.168.1.255", port: 7, timeout: "5m" } });
+    const config = hosts({ tide: "aa:bb:cc:dd:ee:ff", orbit: { mac: "AA-BB-CC-DD-EE-01", broadcast: "192.168.1.255", port: 7, timeout: "5m" } });
 
-    expect(config.wake_on_lan.get("thor")).toEqual({ mac: "aa:bb:cc:dd:ee:ff", broadcast: "255.255.255.255", port: 9, timeout: 180, via: null, screen_off: null });
-    expect(config.wake_on_lan.get("odin")).toEqual({ mac: "AA-BB-CC-DD-EE-01", broadcast: "192.168.1.255", port: 7, timeout: 300, via: null, screen_off: null });
-    expect(hosts({ thor: { mac: "aa:bb:cc:dd:ee:ff", screen_off: "thor-screen-off" } }).wake_on_lan.get("thor")).toMatchObject({ screen_off: "thor-screen-off" });
-    expect([...config.keep_awake].sort()).toEqual(["odin", "thor"]);
-    const quiet = hosts({ thor: { mac: "aa:bb:cc:dd:ee:ff", via: "heimdall" } }, { keep_awake: false });
-    expect(quiet.wake_on_lan.get("thor")).toMatchObject({ via: "heimdall" });
+    expect(config.wake_on_lan.get("tide")).toEqual({ mac: "aa:bb:cc:dd:ee:ff", broadcast: "255.255.255.255", port: 9, timeout: 180, via: null, screen_off: null });
+    expect(config.wake_on_lan.get("orbit")).toEqual({ mac: "AA-BB-CC-DD-EE-01", broadcast: "192.168.1.255", port: 7, timeout: 300, via: null, screen_off: null });
+    expect(hosts({ tide: { mac: "aa:bb:cc:dd:ee:ff", screen_off: "tide-screen-off" } }).wake_on_lan.get("tide")).toMatchObject({ screen_off: "tide-screen-off" });
+    expect([...config.keep_awake].sort()).toEqual(["orbit", "tide"]);
+    const quiet = hosts({ tide: { mac: "aa:bb:cc:dd:ee:ff", via: "hearth" } }, { keep_awake: false });
+    expect(quiet.wake_on_lan.get("tide")).toMatchObject({ via: "hearth" });
     expect(quiet.keep_awake.size).toBe(0);
   });
 
   it("belong to each host, not a top-level map", () => {
-    expect(() => parse_config({ wake_on_lan: { thor: "aa:bb:cc:dd:ee:ff" } })).toThrow(/belongs to each host/);
+    expect(() => parse_config({ wake_on_lan: { tide: "aa:bb:cc:dd:ee:ff" } })).toThrow(/belongs to each host/);
   });
 
   it("refuse a bad MAC address, port or shape", () => {
-    expect(() => hosts({ thor: "aa:bb:cc" })).toThrow(ConfigError);
-    expect(() => hosts({ thor: { mac: "aa:bb:cc:dd:ee:ff", port: 70000 } })).toThrow(ConfigError);
-    expect(() => hosts({ thor: ["thor"] })).toThrow(ConfigError);
+    expect(() => hosts({ tide: "aa:bb:cc" })).toThrow(ConfigError);
+    expect(() => hosts({ tide: { mac: "aa:bb:cc:dd:ee:ff", port: 70000 } })).toThrow(ConfigError);
+    expect(() => hosts({ tide: ["tide"] })).toThrow(ConfigError);
   });
 });

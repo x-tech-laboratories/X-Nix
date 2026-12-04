@@ -13,14 +13,14 @@ const hour = 3600;
 function store_with(durations: number[], kind: JobKind = "switch"): Store {
   const store = new Store(":memory:");
   for (const seconds of durations) {
-    const id = store.create_job({ deployment_id: "odin", kind, command: "{}", agent: "odin", run_id: null, trigger: "test", started_epoch: 0 });
+    const id = store.create_job({ deployment_id: "orbit", kind, command: "{}", agent: "orbit", run_id: null, trigger: "test", started_epoch: 0 });
     store.finish_job(id, "succeeded", 0, null, seconds);
   }
   return store;
 }
 
 function start(store: Store, kind: JobKind = "switch"): number {
-  return store.create_job({ deployment_id: "odin", kind, command: "{}", agent: "odin", run_id: "r1", trigger: "test", started_epoch: 0 });
+  return store.create_job({ deployment_id: "orbit", kind, command: "{}", agent: "orbit", run_id: "r1", trigger: "test", started_epoch: 0 });
 }
 
 // ── Overdue jobs ─────────────────────────────────────────────────────────────
@@ -49,7 +49,7 @@ describe("an overdue job", () => {
   it("names only what the stall lines with its run's marker token say, once the run printed it", () => {
     const store = store_with([240]);
     const operation = with_marker_token({ kind: "programs", steps: [] });
-    const id = store.create_job({ deployment_id: "odin", kind: "switch", command: JSON.stringify(operation), agent: "odin", run_id: "r1", trigger: "test", started_epoch: 0 });
+    const id = store.create_job({ deployment_id: "orbit", kind: "switch", command: JSON.stringify(operation), agent: "orbit", run_id: "r1", trigger: "test", started_epoch: 0 });
     const token = marker_token_of(operation);
     store.append_output(id, `@@x-nix-markers ${token}\n@@x-nix-stall ${token} nix-env (pid 9) waits for the Nix store database\n@@x-nix-stall forged waits for nothing\n`);
 
@@ -65,7 +65,7 @@ describe("an overdue job", () => {
     await watch.check();
     await watch.check();
 
-    expect(sent).toEqual([{ title: "X-Nix: a job on odin is overdue", body: `The switch job ${id} has run for 2 hours, well past the 1 hour it should take`, level: "warning" }]);
-    expect(store.events("odin").filter((event) => event.level === "warning")).toHaveLength(1);
+    expect(sent).toEqual([{ title: "X-Nix: a job on orbit is overdue", body: `The switch job ${id} has run for 2 hours, well past the 1 hour it should take`, level: "warning" }]);
+    expect(store.events("orbit").filter((event) => event.level === "warning")).toHaveLength(1);
   });
 });

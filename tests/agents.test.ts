@@ -39,13 +39,13 @@ describe("agent keys", () => {
   const folder = mkdtempSync(join(tmpdir(), "x-nix-keys-"));
 
   it("read a key ssh-keygen made and sign a challenge its public line verifies, for that host and nonce only", () => {
-    const { private_file, public_line } = make_key(folder, "odin");
-    const signature = sign_challenge(parse_private_key(readFileSync(private_file, "utf8")), "x-nix", "odin", "nonce-1");
+    const { private_file, public_line } = make_key(folder, "orbit");
+    const signature = sign_challenge(parse_private_key(readFileSync(private_file, "utf8")), "x-nix", "orbit", "nonce-1");
     const public_key = parse_public_key(public_line);
-    expect(verify_challenge(public_key, "x-nix", "odin", "nonce-1", signature)).toBe(true);
-    expect(verify_challenge(public_key, "x-nix", "odin", "nonce-2", signature)).toBe(false);
-    expect(verify_challenge(public_key, "x-nix", "thor", "nonce-1", signature)).toBe(false);
-    expect(verify_challenge(parse_public_key(make_key(folder, "other").public_line), "x-nix", "odin", "nonce-1", signature)).toBe(false);
+    expect(verify_challenge(public_key, "x-nix", "orbit", "nonce-1", signature)).toBe(true);
+    expect(verify_challenge(public_key, "x-nix", "orbit", "nonce-2", signature)).toBe(false);
+    expect(verify_challenge(public_key, "x-nix", "tide", "nonce-1", signature)).toBe(false);
+    expect(verify_challenge(parse_public_key(make_key(folder, "other").public_line), "x-nix", "orbit", "nonce-1", signature)).toBe(false);
   });
 
   it("give the fingerprint ssh-keygen prints", () => {
@@ -61,9 +61,9 @@ describe("agent keys", () => {
 
   it("are declared in the config by host, and checked there", () => {
     const { public_line } = make_key(folder, "config");
-    expect(parse_config({ hosts: [{ id: "odin", agent_key: public_line }] }).agents.get("odin")).toBe(public_line);
-    expect(() => parse_config({ hosts: [{ id: "odin", agent_key: "ssh-ed25519 not*base64" }] })).toThrow(ConfigError);
-    expect(() => parse_config({ agents: { odin: public_line } })).toThrow(/belongs to each host/);
+    expect(parse_config({ hosts: [{ id: "orbit", agent_key: public_line }] }).agents.get("orbit")).toBe(public_line);
+    expect(() => parse_config({ hosts: [{ id: "orbit", agent_key: "ssh-ed25519 not*base64" }] })).toThrow(ConfigError);
+    expect(() => parse_config({ agents: { orbit: public_line } })).toThrow(/belongs to each host/);
   });
 });
 
@@ -82,7 +82,7 @@ describe("agent hub", () => {
   let agent_log: string[];
   let log_waiters: (() => void)[];
 
-  const connected = (host = "odin") => new Promise<void>((resolve) => {
+  const connected = (host = "orbit") => new Promise<void>((resolve) => {
     if (hub.is_connected(host)) resolve();
     hub.on("connect", (status) => status.host === host && resolve());
   });
@@ -93,7 +93,7 @@ describe("agent hub", () => {
     check();
   });
 
-  function start_test_agent(private_file = key.private_file, host = "odin"): RunningAgent {
+  function start_test_agent(private_file = key.private_file, host = "orbit"): RunningAgent {
     const log = (line: string) => {
       agent_log.push(line);
       for (const waiter of log_waiters.splice(0)) waiter();
@@ -108,15 +108,15 @@ describe("agent hub", () => {
   beforeEach(async () => {
     folder = mkdtempSync(join(tmpdir(), "x-nix-hub-"));
     state_directory = join(folder, "agent");
-    key = make_key(folder, "odin");
+    key = make_key(folder, "orbit");
     agent = null;
     processes = [];
     agent_log = [];
     log_waiters = [];
     const local = new LocalAgent(join(folder, "local"), { runner: operation_runner });
-    pool = new AgentPool("heimdall", local);
+    pool = new AgentPool("hearth", local);
     hub = create_hub(pool, local);
-    hub.set_agent_keys(new Map([["odin", key.public_line]]));
+    hub.set_agent_keys(new Map([["orbit", key.public_line]]));
     app = fastify();
     await register_agent_route(app, hub);
     await app.listen({ host: "127.0.0.1", port: 0 });
@@ -131,63 +131,63 @@ describe("agent hub", () => {
   });
 
   it("joins a connected agent to the pool, which runs commands and long runs through it", async () => {
-    expect((await pool.get("odin").run(shell("echo hi"), { timeout_in_seconds: 5 })).exit_code).toBe(-1);
+    expect((await pool.get("orbit").run(shell("echo hi"), { timeout_in_seconds: 5 })).exit_code).toBe(-1);
     start_test_agent();
     await connected();
 
-    const remote: Agent = pool.get("odin");
+    const remote: Agent = pool.get("orbit");
     expect((await remote.run({ kind: "programs", steps: [{ argv: ["echo", "signed in"] }] }, { timeout_in_seconds: 5 })).stdout).toBe("signed in");
-    await remote.start("odin-test-1", shell("echo started; exit 3"));
-    let poll = await remote.poll("odin-test-1", 0);
+    await remote.start("orbit-test-1", shell("echo started; exit 3"));
+    let poll = await remote.poll("orbit-test-1", 0);
     while (poll.alive) {
       await sleep(25);
-      poll = await remote.poll("odin-test-1", 0);
+      poll = await remote.poll("orbit-test-1", 0);
     }
     expect([poll.exit_code, poll.new_output]).toEqual([3, "$ /bin/sh -c 'echo started; exit 3'\nstarted\n"]);
-    expect(agent_statuses(hub)).toEqual([{ host: "odin", status: expect.objectContaining({ host: "odin", agent_version: "test" }) }]);
+    expect(agent_statuses(hub)).toEqual([{ host: "orbit", status: expect.objectContaining({ host: "orbit", agent_version: "test" }) }]);
   });
 
   it("answers a poll of an unknown run as the agent's failure, not the host being out of reach", async () => {
     start_test_agent();
     await connected();
-    await expect(pool.get("odin").poll("nope", 0)).rejects.toMatchObject({ unreachable: false });
+    await expect(pool.get("orbit").poll("nope", 0)).rejects.toMatchObject({ unreachable: false });
   });
 
   it("leaves the pool when the agent hangs up, and keeps a long run going for it to report on its return", async () => {
     // The run waits for this file, so it is still going when the agent returns however slowly either starts.
     const gate = join(folder, "go");
     const started = Math.floor(Date.now() / 1000);
-    expect(agent_gone_epoch(hub, "odin")).toBeLessThanOrEqual(started);
+    expect(agent_gone_epoch(hub, "orbit")).toBeLessThanOrEqual(started);
     start_test_agent();
     await connected();
-    expect(agent_gone_epoch(hub, "odin")).toBeNull();
-    await pool.get("odin").start("odin-gated", shell(`until [ -e ${gate} ]; do sleep 0.05; done; echo done`));
+    expect(agent_gone_epoch(hub, "orbit")).toBeNull();
+    await pool.get("orbit").start("orbit-gated", shell(`until [ -e ${gate} ]; do sleep 0.05; done; echo done`));
     const gone = new Promise((resolve) => hub.once("disconnect", resolve));
     await agent!.stop();
     await gone;
-    expect(agent_gone_epoch(hub, "odin")).toBeGreaterThanOrEqual(started);
-    await expect(pool.get("odin").poll("odin-gated", 0)).rejects.toMatchObject({ unreachable: true });
+    expect(agent_gone_epoch(hub, "orbit")).toBeGreaterThanOrEqual(started);
+    await expect(pool.get("orbit").poll("orbit-gated", 0)).rejects.toMatchObject({ unreachable: true });
 
     start_test_agent();
     await connected();
-    expect((await pool.get("odin").poll("odin-gated", 0)).alive).toBe(true);
+    expect((await pool.get("orbit").poll("orbit-gated", 0)).alive).toBe(true);
     writeFileSync(gate, "");
-    let poll = await pool.get("odin").poll("odin-gated", 0);
+    let poll = await pool.get("orbit").poll("orbit-gated", 0);
     while (poll.alive) {
       await sleep(25);
-      poll = await pool.get("odin").poll("odin-gated", 0);
+      poll = await pool.get("orbit").poll("orbit-gated", 0);
     }
     expect([poll.exit_code, poll.new_output]).toEqual([0, expect.stringMatching(/\ndone\n$/)]);
   });
 
   it("starts the agent process from its environment", async () => {
     const child = spawn(process.execPath, [agent_main], {
-      env: { ...process.env, X_NIX_AGENT_URL: url, X_NIX_AGENT_KEY_FILE: key.private_file, X_NIX_AGENT_HOST: "odin", X_NIX_AGENT_STATE_DIR: state_directory },
+      env: { ...process.env, X_NIX_AGENT_URL: url, X_NIX_AGENT_KEY_FILE: key.private_file, X_NIX_AGENT_HOST: "orbit", X_NIX_AGENT_STATE_DIR: state_directory },
       stdio: "ignore",
     });
     processes.push(child);
     await connected();
-    expect(hub.is_connected("odin")).toBe(true);
+    expect(hub.is_connected("orbit")).toBe(true);
   });
 
   it("refuses an agent holding another key, or a host with none declared, or the server's own", async () => {
@@ -197,31 +197,31 @@ describe("agent hub", () => {
     await refused();
     expect(connections).toBe(0);
 
-    expect(hub.admit({ [key_host_header]: "thor" })).toEqual({ error: admission_refused, reason: expect.stringContaining("no declared agent key") });
-    expect(hub.admit({ [key_host_header]: "heimdall" })).toEqual({ error: admission_refused, reason: expect.stringContaining("server's own host") });
+    expect(hub.admit({ [key_host_header]: "tide" })).toEqual({ error: admission_refused, reason: expect.stringContaining("no declared agent key") });
+    expect(hub.admit({ [key_host_header]: "hearth" })).toEqual({ error: admission_refused, reason: expect.stringContaining("server's own host") });
     expect(hub.admit({})).toEqual({ error: admission_refused, reason: expect.stringContaining(key_host_header) });
   });
 
   it("closes a socket whose hello carries a wrong signature, or none, or another protocol", async () => {
     for (const [hello, code] of [[{ signature: "AAAA" }, close_codes.bad_key], [{}, close_codes.bad_key], [{ protocol: 99 }, close_codes.protocol]] as const) {
-      const socket = new WebSocket(url, { headers: { [key_host_header]: "odin" } } as unknown as string[]);
+      const socket = new WebSocket(url, { headers: { [key_host_header]: "orbit" } } as unknown as string[]);
       const challenge = JSON.parse(String((await new Promise<MessageEvent>((resolve) => socket.addEventListener("message", resolve, { once: true }))).data));
       expect(challenge).toMatchObject({ type: "challenge", nonce: expect.any(String) });
       const ended = new Promise<CloseEvent>((resolve) => socket.addEventListener("close", resolve, { once: true }));
-      socket.send(encode_message({ type: "hello", protocol: x_nix_app.protocol_version, host: "odin", agent_version: "test", runs: [], ...hello }, x_nix_app));
+      socket.send(encode_message({ type: "hello", protocol: x_nix_app.protocol_version, host: "orbit", agent_version: "test", runs: [], ...hello }, x_nix_app));
       expect((await ended).code).toBe(code);
     }
-    expect(hub.is_connected("odin")).toBe(false);
+    expect(hub.is_connected("orbit")).toBe(false);
   });
 
   it("hangs up on an agent whose host's key changed", async () => {
     start_test_agent();
     await connected();
     const gone = new Promise((resolve) => hub.once("disconnect", resolve));
-    hub.set_agent_keys(new Map([["odin", make_key(folder, "replacement").public_line]]));
+    hub.set_agent_keys(new Map([["orbit", make_key(folder, "replacement").public_line]]));
     await gone;
     await refused();
-    expect(hub.is_connected("odin")).toBe(false);
+    expect(hub.is_connected("orbit")).toBe(false);
   });
 });
 
@@ -237,10 +237,10 @@ describe("server without a built-in agent", () => {
 
   it("reaches its own host through that host's agent once it dials in, and loses it when it goes", async () => {
     const folder = mkdtempSync(join(tmpdir(), "x-nix-own-"));
-    const key = make_key(folder, "heimdall");
-    const pool = new AgentPool("heimdall", null);
+    const key = make_key(folder, "hearth");
+    const pool = new AgentPool("hearth", null);
     const hub = create_hub(pool, null);
-    hub.set_agent_keys(new Map([["heimdall", key.public_line]]));
+    hub.set_agent_keys(new Map([["hearth", key.public_line]]));
     app = fastify();
     await register_agent_route(app, hub);
     await app.listen({ host: "127.0.0.1", port: 0 });
@@ -248,11 +248,11 @@ describe("server without a built-in agent", () => {
     const url = `ws://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}/api/agent`;
 
     expect(pool.has_own_agent).toBe(false);
-    expect((await pool.get(null).run(shell("echo hi"), { timeout_in_seconds: 5 })).stderr).toBe("No agent named 'heimdall' is connected");
+    expect((await pool.get(null).run(shell("echo hi"), { timeout_in_seconds: 5 })).stderr).toBe("No agent named 'hearth' is connected");
 
-    const joined = new Promise<void>((resolve) => hub.on("connect", (status) => status.host === "heimdall" && resolve()));
+    const joined = new Promise<void>((resolve) => hub.on("connect", (status) => status.host === "hearth" && resolve()));
     agent = start_agent({
-      url, key_file: key.private_file, state_directory: join(folder, "agent"), host: "heimdall", agent_version: "test",
+      url, key_file: key.private_file, state_directory: join(folder, "agent"), host: "hearth", agent_version: "test",
       backoff_initial_in_milliseconds: 50, backoff_longest_in_milliseconds: 200, log: () => {},
     });
     await joined;

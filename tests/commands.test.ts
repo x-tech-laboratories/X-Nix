@@ -22,7 +22,7 @@ import { current_closure, host_values } from "./fake_agent.ts";
 
 function settings(values: Record<string, unknown> = {}) {
   const [own, of_host] = host_values(values);
-  return deployment_settings({ id: "odin-deploy", flake: "/etc/nixos", ...own }, 0, undefined, () => host_settings({ id: "odin", ...of_host }));
+  return deployment_settings({ id: "orbit-deploy", flake: "/etc/nixos", ...own }, 0, undefined, () => host_settings({ id: "orbit", ...of_host }));
 }
 
 function flake(values: Record<string, unknown> = {}) {
@@ -72,10 +72,10 @@ describe("the evaluation", () => {
   it("never writes the lock file and evaluates the configured attribute", async () => {
     const { context, ran } = fake_context();
 
-    await evaluate(context, inner<EvaluateOperation>(eval_operation(settings(), "ragnarok")));
+    await evaluate(context, inner<EvaluateOperation>(eval_operation(settings(), "ridge")));
 
     expect(ran.every((argv) => argv.includes("--no-write-lock-file"))).toBe(true);
-    expect(ran[0].at(-1)).toBe('/etc/nixos#nixosConfigurations."ragnarok".config.system.build.toplevel');
+    expect(ran[0].at(-1)).toBe('/etc/nixos#nixosConfigurations."ridge".config.system.build.toplevel');
   });
 
   it("splits back into the toplevel and the metadata when run", async () => {
@@ -126,7 +126,7 @@ describe("the switch", () => {
 
   it("switches to the flake, naming the configuration when set", () => {
     expect(argv()).toEqual(["sudo", "-n", "nixos-rebuild", "switch", "--flake", "/etc/nixos"]);
-    expect(argv({ configuration: "ragnarok" })).toContain("/etc/nixos#ragnarok");
+    expect(argv({ configuration: "ridge" })).toContain("/etc/nixos#ridge");
     expect(argv({}, "boot")).toEqual(["sudo", "-n", "nixos-rebuild", "boot", "--flake", "/etc/nixos"]);
   });
 
@@ -136,8 +136,8 @@ describe("the switch", () => {
   });
 
   it("sends compilation to build_host before rebuild_args, and activates on target_host", () => {
-    expect(argv({ build_host: "root@builder", target_host: "root@odin", rebuild_args: ["--show-trace"] }).slice(-5))
-      .toEqual(["--build-host", "root@builder", "--target-host", "root@odin", "--show-trace"]);
+    expect(argv({ build_host: "root@builder", target_host: "root@orbit", rebuild_args: ["--show-trace"] }).slice(-5))
+      .toEqual(["--build-host", "root@builder", "--target-host", "root@orbit", "--show-trace"]);
     expect(argv()).not.toContain("--build-host");
     expect(argv()).not.toContain("--target-host");
   });
@@ -224,12 +224,12 @@ describe("the build", () => {
   };
 
   it("realises this host's closure without activating it, going on past failures", async () => {
-    const { ran } = await run_build(build_operation(settings({ flake: "github:owner/config", configuration: "ragnarok" }), "ragnarok"));
+    const { ran } = await run_build(build_operation(settings({ flake: "github:owner/config", configuration: "ridge" }), "ridge"));
 
     expect(ran[0]).toContain("--no-link");
     expect(ran[0]).toContain("--keep-going");
     expect(ran[0]).toContain("--refresh");
-    expect(ran[0].at(-1)).toBe('github:owner/config#nixosConfigurations."ragnarok".config.system.build.toplevel');
+    expect(ran[0].at(-1)).toBe('github:owner/config#nixosConfigurations."ridge".config.system.build.toplevel');
   });
 
   it("takes its arguments from build_args", () => {
@@ -239,7 +239,7 @@ describe("the build", () => {
   });
 
   it("keeps one replaceable root per deployment under build_root_dir", () => {
-    expect(build_operation(settings({ build_root_dir: "/var/lib/agent/build roots/" }), "host").root_link).toBe("/var/lib/agent/build roots/odin-deploy");
+    expect(build_operation(settings({ build_root_dir: "/var/lib/agent/build roots/" }), "host").root_link).toBe("/var/lib/agent/build roots/orbit-deploy");
     expect(build_operation(settings(), "host").root_link).toBeNull();
   });
 
@@ -266,7 +266,7 @@ describe("the build", () => {
 describe("the update", () => {
   const github = { url: "github:owner/config", push_ssh_key: "/run/secrets/deploy_key" };
 
-  const attributes = ['nixosConfigurations."odin".config.system.build.toplevel'];
+  const attributes = ['nixosConfigurations."orbit".config.system.build.toplevel'];
 
   it("updates a local flake in place, unchecked when nothing names it or checks are off", () => {
     const in_place = { kind: "programs", steps: [{ argv: ["sudo", "-n", ...nix, "flake", "update", "--flake", "/etc/nixos", "--refresh"] }] };
@@ -546,8 +546,8 @@ describe("a flake in the config", () => {
   it("is named by id from deployments and caches, which take its reference", () => {
     const config = parse_config({
       flakes: [{ id: "fleet", url: "github:owner/config" }],
-      deployments: [{ id: "odin", host: "odin", flake: "fleet", pin: "v1" }, { id: "own", flake: "github:owner/own" }],
-      caches: [{ id: "cache", flake: "fleet", configurations: ["odin"], cache_url: "https://attic.example/fleet" }],
+      deployments: [{ id: "orbit", host: "orbit", flake: "fleet", pin: "v1" }, { id: "own", flake: "github:owner/own" }],
+      caches: [{ id: "cache", flake: "fleet", configurations: ["orbit"], cache_url: "https://attic.example/fleet" }],
     });
 
     expect(config.deployments.map(({ flake, flake_id }) => [flake, flake_id])).toEqual([["github:owner/config", "fleet"], ["github:owner/own", null]]);
@@ -556,7 +556,7 @@ describe("a flake in the config", () => {
 
   it("needs a url and an id no deployment or cache takes", () => {
     expect(() => flake_settings({ id: "fleet" })).toThrow(ConfigError);
-    expect(() => parse_config({ flakes: [{ id: "odin", url: "/etc/nixos" }], deployments: [{ id: "odin" }] })).toThrow(/Two flakes, deployments or caches/);
+    expect(() => parse_config({ flakes: [{ id: "orbit", url: "/etc/nixos" }], deployments: [{ id: "orbit" }] })).toThrow(/Two flakes, deployments or caches/);
   });
 
   it("checks every input each minute unless told otherwise", () => {
@@ -571,7 +571,7 @@ describe("a flake in the config", () => {
   });
 
   it.each(["update_at", "push_ssh_key", "commit_author", "commit_message", "max_input_age"])("takes %s, which a deployment refuses", (key) => {
-    expect(() => deployment_settings({ id: "odin", [key]: key === "update_at" ? "02:00" : "7d" })).toThrow(/belongs to its flake/);
+    expect(() => deployment_settings({ id: "orbit", [key]: key === "update_at" ? "02:00" : "7d" })).toThrow(/belongs to its flake/);
   });
 });
 
@@ -579,46 +579,46 @@ describe("a flake in the config", () => {
 
 describe("a host in the config", () => {
   it.each(["gc", "boot", "require_sudo", "inhibit_sleep"])("takes %s, which a deployment refuses", (key) => {
-    expect(() => deployment_settings({ id: "odin", [key]: false })).toThrow(/belongs to its host/);
+    expect(() => deployment_settings({ id: "orbit", [key]: false })).toThrow(/belongs to its host/);
   });
 
   it("gives its deployments its sudo and keep_awake, and is made for any host a deployment names", () => {
-    const config = parse_config({ hosts: [{ id: "thor", require_sudo: false, wake_on_lan: "aa:bb:cc:dd:ee:ff" }], deployments: [{ id: "thor", host: "thor" }, { id: "own" }] }, "heimdall");
+    const config = parse_config({ hosts: [{ id: "tide", require_sudo: false, wake_on_lan: "aa:bb:cc:dd:ee:ff" }], deployments: [{ id: "tide", host: "tide" }, { id: "own" }] }, "hearth");
 
     expect(config.deployments.map(({ require_sudo, inhibit_sleep }) => [require_sudo, inhibit_sleep])).toEqual([[false, true], [true, false]]);
-    expect(config.hosts.map((host) => host.id)).toEqual(["thor", "heimdall"]);
+    expect(config.hosts.map((host) => host.id)).toEqual(["tide", "hearth"]);
   });
 
   it("rolls back unconfirmed switches by default, waiting longer on the server's own host, unless the deployment says otherwise", () => {
     const config = parse_config({
       deployments: [
-        { id: "own" }, { id: "thor", host: "thor" }, { id: "loki", host: "loki", target_host: "root@loki" }, { id: "odin", host: "odin", magic_rollback: false },
-        { id: "heimdall", host: "heimdall", magic_rollback: true },
+        { id: "own" }, { id: "tide", host: "tide" }, { id: "loki", host: "loki", target_host: "root@loki" }, { id: "orbit", host: "orbit", magic_rollback: false },
+        { id: "hearth", host: "hearth", magic_rollback: true },
       ],
-    }, "heimdall-server");
+    }, "hearth-server");
 
     expect(config.deployments.map(({ id, magic_rollback, confirm_timeout }) => [id, magic_rollback, confirm_timeout])).toEqual([
-      ["own", true, 120], ["thor", true, 30], ["loki", false, 30], ["odin", false, 30], ["heimdall", true, 30],
+      ["own", true, 120], ["tide", true, 30], ["loki", false, 30], ["orbit", false, 30], ["hearth", true, 30],
     ]);
-    expect(parse_config({ deployments: [{ id: "own", host: "heimdall" }] }, "heimdall").deployments[0].confirm_timeout).toBe(120);
+    expect(parse_config({ deployments: [{ id: "own", host: "hearth" }] }, "hearth").deployments[0].confirm_timeout).toBe(120);
   });
 
   it("runs one deployment, counting a deployment that names no host as the server's own", () => {
-    expect(() => parse_config({ deployments: [{ id: "odin", host: "thor" }, { id: "loki", host: "thor" }] })).toThrow(/both run on host 'thor'/);
-    expect(() => parse_config({ deployments: [{ id: "odin", host: "heimdall" }, { id: "own" }] }, "heimdall")).toThrow(/both run on host 'heimdall'/);
+    expect(() => parse_config({ deployments: [{ id: "orbit", host: "tide" }, { id: "loki", host: "tide" }] })).toThrow(/both run on host 'tide'/);
+    expect(() => parse_config({ deployments: [{ id: "orbit", host: "hearth" }, { id: "own" }] }, "hearth")).toThrow(/both run on host 'hearth'/);
   });
 });
 
 // ── Caches in the config ─────────────────────────────────────────────────────
 
 describe("a cache a deployment names", () => {
-  const cache = { id: "fleet", flake: "/etc/nixos", configurations: ["odin"], cache_url: "https://attic.example/fleet" };
+  const cache = { id: "fleet", flake: "/etc/nixos", configurations: ["orbit"], cache_url: "https://attic.example/fleet" };
 
   it("gives the deployment its URL, and takes over its own build settings", () => {
-    const config = parse_config({ caches: [cache], deployments: [{ id: "odin", cache: "fleet", switch_from_cache: true }] });
+    const config = parse_config({ caches: [cache], deployments: [{ id: "orbit", cache: "fleet", switch_from_cache: true }] });
     expect(config.deployments[0]).toMatchObject({ cache_id: "fleet", cache_url: "https://attic.example/fleet" });
-    expect(() => parse_config({ caches: [cache], deployments: [{ id: "odin", cache: "fleet", build_at: "04:00" }] })).toThrow(/belongs to its cache/);
-    expect(() => parse_config({ deployments: [{ id: "odin", cache: "fleet" }] })).toThrow(/names no cache/);
+    expect(() => parse_config({ caches: [cache], deployments: [{ id: "orbit", cache: "fleet", build_at: "04:00" }] })).toThrow(/belongs to its cache/);
+    expect(() => parse_config({ deployments: [{ id: "orbit", cache: "fleet" }] })).toThrow(/names no cache/);
   });
 });
 

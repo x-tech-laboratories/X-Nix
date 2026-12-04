@@ -95,8 +95,8 @@ agent is away. It answers at once rather than waiting for the agent, and notes t
 
 ```json
 { "hosts": [
-  { "id": "thor", "wake_on_lan": "aa:bb:cc:dd:ee:ff" },
-  { "id": "odin", "wake_on_lan": { "mac": "aa:bb:cc:dd:ee:01", "broadcast": "192.168.1.255" } }
+  { "id": "tide", "wake_on_lan": "aa:bb:cc:dd:ee:ff" },
+  { "id": "orbit", "wake_on_lan": { "mac": "aa:bb:cc:dd:ee:01", "broadcast": "192.168.1.255" } }
 ] }
 ```
 
