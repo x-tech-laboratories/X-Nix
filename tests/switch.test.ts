@@ -22,7 +22,7 @@ import { host_values, target_closure } from "./fake_agent.ts";
 
 function settings(values: Record<string, unknown> = {}) {
   const [own, of_host] = host_values(values);
-  return deployment_settings({ id: "odin-deploy", flake: "/etc/nixos", ...own }, 0, undefined, () => host_settings({ id: "odin", ...of_host }));
+  return deployment_settings({ id: "orbit-deploy", flake: "/etc/nixos", ...own }, 0, undefined, () => host_settings({ id: "orbit", ...of_host }));
 }
 
 // The switch inside any inhibitor.
@@ -50,7 +50,7 @@ describe("switch settings", () => {
   });
 
   it("keep magic_rollback off by default for a target_host, which a guarded switch cannot reach", () => {
-    const remote = settings({ target_host: "root@odin" });
+    const remote = settings({ target_host: "root@orbit" });
 
     expect(remote.magic_rollback).toBe(false);
     expect(switch_of(switch_job_operation(remote, "switch", "ab12")).watch).toBeNull();
@@ -66,12 +66,12 @@ describe("switch settings", () => {
   });
 
   it("give the default rollback two minutes to confirm a switch of the server's own host, and thirty seconds elsewhere", () => {
-    const own = (values: Record<string, unknown>) => deployment_settings({ id: "odin-deploy", ...values }, 0, undefined, (name) => host_settings({ id: name ?? "odin" }), undefined, "odin");
+    const own = (values: Record<string, unknown>) => deployment_settings({ id: "orbit-deploy", ...values }, 0, undefined, (name) => host_settings({ id: name ?? "orbit" }), undefined, "orbit");
 
     expect(own({}).confirm_timeout).toBe(120);
-    expect(own({ host: "odin" }).confirm_timeout).toBe(120);
-    expect(own({ host: "thor" }).confirm_timeout).toBe(30);
-    expect(own({ host: "thor", switch_agent: "odin" }).confirm_timeout).toBe(120);
+    expect(own({ host: "orbit" }).confirm_timeout).toBe(120);
+    expect(own({ host: "tide" }).confirm_timeout).toBe(30);
+    expect(own({ host: "tide", switch_agent: "orbit" }).confirm_timeout).toBe(120);
     expect(own({ magic_rollback: true }).confirm_timeout).toBe(30);
     expect(own({ confirm_timeout: "45s" }).confirm_timeout).toBe(45);
   });
@@ -82,7 +82,7 @@ describe("switch settings", () => {
 
   it("have a switch stop what holds the Nix store database open only when asked, and never for a target_host", () => {
     const asked = switch_of(switch_job_operation(settings({ close_nix_lock_holders: true }), "switch", "ab12"));
-    const remote = switch_of(switch_job_operation(settings({ close_nix_lock_holders: true, target_host: "root@odin" }), "switch", "ab12"));
+    const remote = switch_of(switch_job_operation(settings({ close_nix_lock_holders: true, target_host: "root@orbit" }), "switch", "ab12"));
 
     expect(switch_of(switch_job_operation(settings(), "switch", "ab12")).close_nix_lock_holders).toBeUndefined();
     expect(asked.close_nix_lock_holders).toEqual({ sudo: true });
@@ -91,15 +91,15 @@ describe("switch settings", () => {
 
   it("set a switch for the next boot only when defer_switch_on names parts and the host's own new system is known", () => {
     const cached = switch_of(switch_job_operation(settings({ defer_switch_on: ["kernel", "systemd"] }), "switch", "ab12", target_closure));
-    const built = switch_of(switch_job_operation(settings({ defer_switch_on: ["kernel"], configuration: "odin" }), "switch", "ab12"));
+    const built = switch_of(switch_job_operation(settings({ defer_switch_on: ["kernel"], configuration: "orbit" }), "switch", "ab12"));
 
     expect(cached.defer).toMatchObject({ parts: ["kernel", "systemd"], system: target_closure });
     expect(cached.defer!.boot_steps.at(-1)!.argv).toEqual(["sudo", "-n", `${target_closure}/bin/switch-to-configuration`, "boot"]);
-    expect(built.defer!.system).toBe('/etc/nixos#nixosConfigurations."odin".config.system.build.toplevel');
+    expect(built.defer!.system).toBe('/etc/nixos#nixosConfigurations."orbit".config.system.build.toplevel');
     expect(built.fetch_steps).toHaveLength(1);
     expect(switch_of(switch_job_operation(settings(), "switch", "ab12", target_closure)).defer).toBeNull();
     expect(switch_of(switch_job_operation(settings({ defer_switch_on: ["kernel"] }), "boot", "ab12", target_closure)).defer).toBeNull();
-    expect(switch_of(switch_job_operation(settings({ defer_switch_on: ["kernel"], target_host: "root@odin" }), "switch", "ab12", target_closure)).defer).toBeNull();
+    expect(switch_of(switch_job_operation(settings({ defer_switch_on: ["kernel"], target_host: "root@orbit" }), "switch", "ab12", target_closure)).defer).toBeNull();
     expect(() => settings({ defer_switch_on: ["firmware"] })).toThrow(ConfigError);
   });
 
@@ -119,14 +119,14 @@ describe("switch settings", () => {
   });
 
   it("accept only http and https health URLs", () => {
-    expect(settings({ health_urls: ["https://odin.example/health"] }).health_urls).toEqual(["https://odin.example/health"]);
-    expect(() => settings({ health_urls: ["odin:22"] })).toThrow(ConfigError);
+    expect(settings({ health_urls: ["https://orbit.example/health"] }).health_urls).toEqual(["https://orbit.example/health"]);
+    expect(() => settings({ health_urls: ["orbit:22"] })).toThrow(ConfigError);
   });
 
   it("refuse a target_host for a guarded switch, whose checks and watchdog run in the activated host's agent", () => {
-    expect(() => settings({ target_host: "root@odin" })).not.toThrow();
-    for (const guard of [{ magic_rollback: true }, { pre_switch_checks: ["true"] }, { health_commands: ["true"] }, { health_urls: ["https://odin.example/health"] }]) {
-      expect(() => settings({ target_host: "root@odin", ...guard })).toThrow(/target_host/);
+    expect(() => settings({ target_host: "root@orbit" })).not.toThrow();
+    for (const guard of [{ magic_rollback: true }, { pre_switch_checks: ["true"] }, { health_commands: ["true"] }, { health_urls: ["https://orbit.example/health"] }]) {
+      expect(() => settings({ target_host: "root@orbit", ...guard })).toThrow(/target_host/);
     }
   });
 });
@@ -135,26 +135,26 @@ describe("switch settings", () => {
 
 describe("switch operations", () => {
   it("builds the system before the watchdog starts for a guarded nixos-rebuild, so the build never uses up the activation's time", () => {
-    const guarded = switch_of(switch_job_operation(settings({ magic_rollback: true, configuration: "Odin", build_progress: false }), "switch", "ab12"));
+    const guarded = switch_of(switch_job_operation(settings({ magic_rollback: true, configuration: "Orbit", build_progress: false }), "switch", "ab12"));
 
     expect(guarded.fetch_steps).toEqual([{
       argv: ["nix", "--extra-experimental-features", "nix-command flakes", "build", "--no-link", "--keep-going", "--print-build-logs",
-        '/etc/nixos#nixosConfigurations."Odin".config.system.build.toplevel'],
+        '/etc/nixos#nixosConfigurations."Orbit".config.system.build.toplevel'],
     }]);
-    expect(switch_of(switch_job_operation(settings({ configuration: "Odin", build_progress: false, magic_rollback: false }), "switch", "ab12")).fetch_steps).toEqual([]);
+    expect(switch_of(switch_job_operation(settings({ configuration: "Orbit", build_progress: false, magic_rollback: false }), "switch", "ab12")).fetch_steps).toEqual([]);
     expect(switch_of(switch_job_operation(settings({ magic_rollback: true }), "switch", "ab12")).fetch_steps).toEqual([]);
-    expect(switch_of(switch_job_operation(settings({ magic_rollback: true, configuration: "Odin", build_host: "root@thor" }), "switch", "ab12")).fetch_steps).toEqual([]);
+    expect(switch_of(switch_job_operation(settings({ magic_rollback: true, configuration: "Orbit", build_host: "root@tide" }), "switch", "ab12")).fetch_steps).toEqual([]);
   });
 
   it("with build_progress, builds a guarded system first printing nix's structured log, and leaves an unguarded one to nixos-rebuild", () => {
-    const guarded = switch_of(switch_job_operation(settings({ magic_rollback: true, configuration: "Odin" }), "switch", "ab12"));
-    const plain = switch_of(switch_job_operation(settings({ configuration: "Odin", magic_rollback: false }), "switch", "ab12"));
+    const guarded = switch_of(switch_job_operation(settings({ magic_rollback: true, configuration: "Orbit" }), "switch", "ab12"));
+    const plain = switch_of(switch_job_operation(settings({ configuration: "Orbit", magic_rollback: false }), "switch", "ab12"));
 
     expect(guarded.fetch_steps!.map((step) => step.argv.join(" "))).toEqual([
-      'nix --extra-experimental-features nix-command flakes build --no-link --log-format internal-json -v --keep-going --print-build-logs /etc/nixos#nixosConfigurations."Odin".config.system.build.toplevel',
+      'nix --extra-experimental-features nix-command flakes build --no-link --log-format internal-json -v --keep-going --print-build-logs /etc/nixos#nixosConfigurations."Orbit".config.system.build.toplevel',
     ]);
     expect(plain.fetch_steps).toEqual([]);
-    expect(plain.steps[0].argv.join(" ")).toContain("nixos-rebuild switch --flake /etc/nixos#Odin --log-format internal-json");
+    expect(plain.steps[0].argv.join(" ")).toContain("nixos-rebuild switch --flake /etc/nixos#Orbit --log-format internal-json");
   });
 
   it("runs nixos-rebuild alone in each mode when nothing guards it", () => {
@@ -188,11 +188,11 @@ describe("switch operations", () => {
   });
 
   it("rolls back on target_host over SSH as nixos-rebuild does, and here under sudo", () => {
-    const remote = rollback_operation(settings({ target_host: "root@odin" }), 7, "asked") as ProgramsOperation;
+    const remote = rollback_operation(settings({ target_host: "root@orbit" }), 7, "asked") as ProgramsOperation;
     const local = rollback_operation(settings(), 7, "asked") as ProgramsOperation;
 
     expect(remote.note).toBe("Rolling back to generation 7: asked");
-    expect(remote.steps[0]).toEqual({ argv: ["nix-env", "-p", "/nix/var/nix/profiles/system", "--switch-generation", "7"], ssh: { host: "root@odin", sudo: true } });
+    expect(remote.steps[0]).toEqual({ argv: ["nix-env", "-p", "/nix/var/nix/profiles/system", "--switch-generation", "7"], ssh: { host: "root@orbit", sudo: true } });
     expect(local.steps.map((step) => step.argv)).toEqual([
       ["sudo", "-n", "nix-env", "-p", "/nix/var/nix/profiles/system", "--switch-generation", "7"],
       ["sudo", "-n", "/nix/var/nix/profiles/system/bin/switch-to-configuration", "switch"],
@@ -215,8 +215,8 @@ describe("switch operations", () => {
     const here = switch_job_operation(settings({ inhibit_sleep: true }), "switch", "ab12") as KeptAwakeOperation;
     expect(here.kind).toBe("kept_awake");
     expect(here.inhibitor).toEqual({ argv: ["sudo", "-n", "systemd-inhibit", "--what=sleep", "--mode=block", "--who=X-Nix", "--why=switching", "cat"] });
-    const there = switch_job_operation(settings({ inhibit_sleep: true, target_host: "root@odin" }), "switch", "ab12") as KeptAwakeOperation;
-    expect(there.inhibitor.ssh).toEqual({ host: "root@odin", sudo: true });
+    const there = switch_job_operation(settings({ inhibit_sleep: true, target_host: "root@orbit" }), "switch", "ab12") as KeptAwakeOperation;
+    expect(there.inhibitor.ssh).toEqual({ host: "root@orbit", sudo: true });
     expect(there.inhibitor.argv[0]).toBe("systemd-inhibit");
     expect((kept_awake(settings({ inhibit_sleep: true }), rollback_operation(settings(), 3, "asked")) as KeptAwakeOperation).warning)
       .toBe("Could not keep the host awake during the switch; switching anyway");

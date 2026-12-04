@@ -102,7 +102,7 @@ version.
 - feat(server)!: sign-in limits, required second factor for admins, security headers and webhook replay guard
 - test: raise the coverage floor to what main's tests reach
 - ci: keep @types/node on the Node 24 runtime's major
-- docs(todo): the wake-on-LAN test on Thor passed
+- docs(todo): the wake-on-LAN test on a real host passed
 - feat(web): move Users and every user's tokens onto Settings through the X-Libs users_settings
 - build(deps): use X-Libs 0.71.0
 - build(deps): use X-Libs 0.71.0 for route_openapi_document

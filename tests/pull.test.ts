@@ -33,32 +33,32 @@ function sleep(milliseconds: number) {
 
 describe("pull settings", () => {
   it("fill in their defaults, with the host's own name as the configuration", () => {
-    expect(parse_pull_settings({ remotes: ["https://git.example/config"], allowed_signers: "/etc/x-nix/allowed_signers" }, "odin")).toEqual({
-      remotes: [{ url: "https://git.example/config", branch: "main" }], after: 900, interval: 300, configuration: "odin", rebuild_bin: "nixos-rebuild",
+    expect(parse_pull_settings({ remotes: ["https://git.example/config"], allowed_signers: "/etc/x-nix/allowed_signers" }, "orbit")).toEqual({
+      remotes: [{ url: "https://git.example/config", branch: "main" }], after: 900, interval: 300, configuration: "orbit", rebuild_bin: "nixos-rebuild",
       rebuild_args: [], require_sudo: true, git_bin: "git", allowed_signers: "/etc/x-nix/allowed_signers", allow_unsigned: false, allow_rewind: false,
     });
   });
 
   it("need allowed signers unless unsigned commits are allowed outright", () => {
-    expect(() => parse_pull_settings({ remotes: ["https://git.example/config"] }, "odin")).toThrow(/allowed_signers/);
-    expect(() => parse_pull_settings({ remotes: ["https://git.example/config"], allowed_signers: "signers" }, "odin")).toThrow(/absolute path/);
-    expect(() => parse_pull_settings({ remotes: ["https://git.example/config"], allow_unsigned: "yes" }, "odin")).toThrow(/true or false/);
-    expect(parse_pull_settings({ remotes: ["https://git.example/config"], allow_unsigned: true }, "odin")).toMatchObject({ allowed_signers: null, allow_unsigned: true });
+    expect(() => parse_pull_settings({ remotes: ["https://git.example/config"] }, "orbit")).toThrow(/allowed_signers/);
+    expect(() => parse_pull_settings({ remotes: ["https://git.example/config"], allowed_signers: "signers" }, "orbit")).toThrow(/absolute path/);
+    expect(() => parse_pull_settings({ remotes: ["https://git.example/config"], allow_unsigned: "yes" }, "orbit")).toThrow(/true or false/);
+    expect(parse_pull_settings({ remotes: ["https://git.example/config"], allow_unsigned: true }, "orbit")).toMatchObject({ allowed_signers: null, allow_unsigned: true });
   });
 
   it("take allow_rewind only as true or false", () => {
-    expect(parse_pull_settings({ remotes: ["https://git.example/config"], allow_unsigned: true, allow_rewind: true }, "odin")).toMatchObject({ allow_rewind: true });
-    expect(() => parse_pull_settings({ remotes: ["https://git.example/config"], allow_unsigned: true, allow_rewind: "yes" }, "odin")).toThrow(/allow_rewind/);
+    expect(parse_pull_settings({ remotes: ["https://git.example/config"], allow_unsigned: true, allow_rewind: true }, "orbit")).toMatchObject({ allow_rewind: true });
+    expect(() => parse_pull_settings({ remotes: ["https://git.example/config"], allow_unsigned: true, allow_rewind: "yes" }, "orbit")).toThrow(/allow_rewind/);
   });
 
   it("refuse remotes that can be tampered with on the way", () => {
     for (const url of ["http://git.example/config", "git://git.example/config", "git+http://git.example/config"]) {
-      expect(() => parse_pull_settings({ remotes: [url], allow_unsigned: true }, "odin")).toThrow(/https:\/\/, ssh:\/\/ or file:\/\//);
+      expect(() => parse_pull_settings({ remotes: [url], allow_unsigned: true }, "orbit")).toThrow(/https:\/\/, ssh:\/\/ or file:\/\//);
     }
   });
 
   it("fetch the revision with its history into the agent's own repository, and check its ancestry and signature there", () => {
-    const settings = parse_pull_settings({ remotes: ["git+https://git.example/config"], allowed_signers: "/etc/signers" }, "odin");
+    const settings = parse_pull_settings({ remotes: ["git+https://git.example/config"], allowed_signers: "/etc/signers" }, "orbit");
     const repository = "/var/lib/x-nix-agent/pull.git";
     const git = ["git", "-C", repository];
     const fetch = [...git, "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--quiet", "--no-tags"];
@@ -77,21 +77,21 @@ describe("pull settings", () => {
 
   it("refuse no remotes, a remote that is not a URL, or a branch that is not a name", () => {
     const unsigned = { allow_unsigned: true };
-    expect(() => parse_pull_settings({ remotes: [], ...unsigned }, "odin")).toThrow(PullConfigError);
-    expect(() => parse_pull_settings({ remotes: [{ url: "git@github.com:owner/config.git" }], ...unsigned }, "odin")).toThrow(/https:\/\//);
-    expect(() => parse_pull_settings({ remotes: [{ url: "https://git.example/config", branch: "--evil" }], ...unsigned }, "odin")).toThrow(PullConfigError);
-    expect(() => parse_pull_settings({ remotes: ["https://git.example/config"], after: "soon", ...unsigned }, "odin")).toThrow(PullConfigError);
+    expect(() => parse_pull_settings({ remotes: [], ...unsigned }, "orbit")).toThrow(PullConfigError);
+    expect(() => parse_pull_settings({ remotes: [{ url: "git@github.com:owner/config.git" }], ...unsigned }, "orbit")).toThrow(/https:\/\//);
+    expect(() => parse_pull_settings({ remotes: [{ url: "https://git.example/config", branch: "--evil" }], ...unsigned }, "orbit")).toThrow(PullConfigError);
+    expect(() => parse_pull_settings({ remotes: ["https://git.example/config"], after: "soon", ...unsigned }, "orbit")).toThrow(PullConfigError);
   });
 
   it("switch to the branch fixed at the revision, and read the head ls-remote prints", () => {
-    const settings = parse_pull_settings({ remotes: ["https://git.example/config"], rebuild_args: ["--option", "x y"], allow_unsigned: true }, "odin");
+    const settings = parse_pull_settings({ remotes: ["https://git.example/config"], rebuild_args: ["--option", "x y"], allow_unsigned: true }, "orbit");
     expect(pull_switch_operation(settings, settings.remotes[0], first_revision)).toEqual({
       kind: "programs",
-      steps: [{ argv: ["sudo", "-n", "nixos-rebuild", "switch", "--flake", `git+https://git.example/config?ref=refs%2Fheads%2Fmain&rev=${first_revision}#odin`, "--no-update-lock-file", "--option", "x y"] }],
+      steps: [{ argv: ["sudo", "-n", "nixos-rebuild", "switch", "--flake", `git+https://git.example/config?ref=refs%2Fheads%2Fmain&rev=${first_revision}#orbit`, "--no-update-lock-file", "--option", "x y"] }],
     });
-    const locked = parse_pull_settings({ remotes: ["https://git.example/config"], rebuild_args: ["--no-update-lock-file"], require_sudo: false, allow_unsigned: true }, "odin");
+    const locked = parse_pull_settings({ remotes: ["https://git.example/config"], rebuild_args: ["--no-update-lock-file"], require_sudo: false, allow_unsigned: true }, "orbit");
     expect(pull_switch_operation(locked, locked.remotes[0], first_revision)).toMatchObject({
-      steps: [{ argv: ["nixos-rebuild", "switch", "--flake", `git+https://git.example/config?ref=refs%2Fheads%2Fmain&rev=${first_revision}#odin`, "--no-update-lock-file"] }],
+      steps: [{ argv: ["nixos-rebuild", "switch", "--flake", `git+https://git.example/config?ref=refs%2Fheads%2Fmain&rev=${first_revision}#orbit`, "--no-update-lock-file"] }],
     });
     expect(parse_ls_remote(`${first_revision}\trefs/heads/main\n`, "main")).toBe(first_revision);
     expect(parse_ls_remote(`${first_revision}\trefs/heads/mainline\n`, "main")).toBeNull();
@@ -107,7 +107,7 @@ describe("pull mode", () => {
     const runs = operation_runs(folder, { tail_interval_in_milliseconds: 10 });
     const settings: PullSettings = parse_pull_settings({
       remotes: ["https://primary.example/config", { url: "https://mirror.example/config", branch: "main" }], after, rebuild_bin: "echo", require_sudo: false, allow_unsigned: true, ...values,
-    }, "odin");
+    }, "orbit");
     const remote_answers = new Map<string, RunResult>();
     // The exit code of `merge-base --is-ancestor` for a deployed and a new revision, 0 unless set.
     const ancestry = new Map<string, number>();
@@ -159,7 +159,7 @@ describe("pull mode", () => {
     await puller.tick();
     const [report] = await puller.pending();
     expect(report).toMatchObject({ revision: second_revision, branch: "main", remote: "https://primary.example/config", exit_code: 0 });
-    expect(report.output).toContain(`rev=${second_revision}#odin`);
+    expect(report.output).toContain(`rev=${second_revision}#orbit`);
   });
 
   it("refuses a revision that does not descend from the deployed one only once, and reports the refusal", async () => {
@@ -311,7 +311,7 @@ describe("pull mode with signed commits", () => {
 
   function make_puller(remote_url: string, allowed_signers: string, folder: string) {
     const runs = operation_runs(join(folder, "agent"), { tail_interval_in_milliseconds: 10 });
-    const settings = parse_pull_settings({ remotes: [remote_url], after: "0s", rebuild_bin: "echo", require_sudo: false, allowed_signers }, "odin");
+    const settings = parse_pull_settings({ remotes: [remote_url], after: "0s", rebuild_bin: "echo", require_sudo: false, allowed_signers }, "orbit");
     const lines: string[] = [];
     const puller = new Puller(settings, runs, join(folder, "agent"), { connected: () => false, report: () => {}, log: (line) => lines.push(line) });
     return { puller, runs, lines };
@@ -393,15 +393,15 @@ describe("a pull report", () => {
   };
 
   it("joins the job history of the host's deployments once, and asks for a fresh evaluation", () => {
-    const harness = make_deployment({ host: "odin" });
-    const elsewhere = make_deployment({ id: "elsewhere", host: "thor" }, { store: harness.store });
+    const harness = make_deployment({ host: "orbit" });
+    const elsewhere = make_deployment({ id: "elsewhere", host: "tide" }, { store: harness.store });
 
-    const kept = record_pulls(harness.store, [harness.deployment, elsewhere.deployment], "odin", [report, { nonsense: true }], clock.now);
-    record_pulls(harness.store, [harness.deployment], "odin", [report], clock.now);
+    const kept = record_pulls(harness.store, [harness.deployment, elsewhere.deployment], "orbit", [report, { nonsense: true }], clock.now);
+    record_pulls(harness.store, [harness.deployment], "orbit", [report], clock.now);
 
     expect(kept).toEqual(["pull-1-abc"]);
     const jobs = harness.store.jobs({ deployment_id: "host-deploy" });
-    expect(jobs.map((job) => [job.kind, job.trigger, job.state, job.agent])).toEqual([["switch", "agent pull", "succeeded", "odin"]]);
+    expect(jobs.map((job) => [job.kind, job.trigger, job.state, job.agent])).toEqual([["switch", "agent pull", "succeeded", "orbit"]]);
     expect(harness.store.job(jobs[0].id)!.output).toContain("activating");
     expect(harness.store.jobs({ deployment_id: "elsewhere" })).toEqual([]);
     expect(harness.store.events("host-deploy")[0].message).toContain("While X-Nix was unreachable, the agent switched to 222222222222 of main");
@@ -409,10 +409,10 @@ describe("a pull report", () => {
   });
 
   it("adds a refusal to the host's deployments as an event, with no job", () => {
-    const harness = make_deployment({ host: "odin" });
+    const harness = make_deployment({ host: "orbit" });
     const refusal = { ...report, run_id: "pull-refused-1-abc", command: "", exit_code: null, refused: "it does not descend from the deployed revision" };
 
-    expect(record_pulls(harness.store, [harness.deployment], "odin", [refusal], clock.now)).toEqual(["pull-refused-1-abc"]);
+    expect(record_pulls(harness.store, [harness.deployment], "orbit", [refusal], clock.now)).toEqual(["pull-refused-1-abc"]);
 
     expect(harness.store.jobs({ deployment_id: "host-deploy" })).toEqual([]);
     expect(harness.store.events("host-deploy")[0]).toMatchObject({
@@ -421,20 +421,20 @@ describe("a pull report", () => {
   });
 
   it("records a failed switch as failed", () => {
-    const harness = make_deployment({ host: "odin" });
-    record_pulls(harness.store, [harness.deployment], "odin", [{ ...report, exit_code: 1 }], clock.now);
+    const harness = make_deployment({ host: "orbit" });
+    record_pulls(harness.store, [harness.deployment], "orbit", [{ ...report, exit_code: 1 }], clock.now);
     expect(harness.store.jobs({ deployment_id: "host-deploy" })[0]).toMatchObject({ state: "failed", error: "Exited with status 1" });
   });
 });
 
 describe("a pull report's limits", () => {
   it("reads only so many reports from one message and cuts every text field to its limit", () => {
-    const harness = make_deployment({ host: "odin" });
+    const harness = make_deployment({ host: "orbit" });
     const many = Array.from({ length: max_reports_per_message + 5 }, (_, index) => ({
       run_id: `pull-${index}`, started_epoch: clock.now, exit_code: 0, remote: "r".repeat(max_report_field_length * 4), output: "o".repeat(400 * 1024),
     }));
 
-    const kept = record_pulls(harness.store, [harness.deployment], "odin", many, clock.now);
+    const kept = record_pulls(harness.store, [harness.deployment], "orbit", many, clock.now);
 
     expect(kept).toHaveLength(max_reports_per_message);
     expect(read_report(many[0])!.remote).toHaveLength(max_report_field_length);
@@ -457,8 +457,8 @@ describe("a reconnecting agent", () => {
 
   it("reports the switches it ran on its own, and drops each the server kept", async () => {
     const folder = mkdtempSync(join(tmpdir(), "x-nix-pull-agent-"));
-    const key_file = join(folder, "odin");
-    execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "x-nix-agent-odin", "-f", key_file], { stdio: "ignore" });
+    const key_file = join(folder, "orbit");
+    execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "x-nix-agent-orbit", "-f", key_file], { stdio: "ignore" });
     const state_directory = join(folder, "agent");
     // A switch an earlier run of the agent finished while the server was away.
     const runs = operation_runs(state_directory);
@@ -471,14 +471,14 @@ describe("a reconnecting agent", () => {
 
     const received: PullReport[] = [];
     const local = new LocalAgent(join(folder, "local"), { runner: operation_runner });
-    const hub = create_hub(new AgentPool("heimdall", local), local, {
+    const hub = create_hub(new AgentPool("hearth", local), local, {
       on_pulls: (host, pulls) => {
         const reports = pulls as PullReport[];
         received.push(...reports.map((pull) => ({ ...pull, remote: `${host}:${pull.remote}` })));
         return reports.map((pull) => pull.run_id);
       },
     });
-    hub.set_agent_keys(new Map([["odin", readFileSync(`${key_file}.pub`, "utf8").trim()]]));
+    hub.set_agent_keys(new Map([["orbit", readFileSync(`${key_file}.pub`, "utf8").trim()]]));
     app = fastify();
     await register_agent_route(app, hub);
     await app.listen({ host: "127.0.0.1", port: 0 });
@@ -486,12 +486,12 @@ describe("a reconnecting agent", () => {
     const url = `ws://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}/api/agent`;
 
     agent = start_agent({
-      url, key_file, state_directory, host: "odin", agent_version: "test", log: () => {},
-      pull: parse_pull_settings({ remotes: ["https://git.example/config"], interval: "1h", allow_unsigned: true }, "odin"),
+      url, key_file, state_directory, host: "orbit", agent_version: "test", log: () => {},
+      pull: parse_pull_settings({ remotes: ["https://git.example/config"], interval: "1h", allow_unsigned: true }, "orbit"),
     });
     for (let tries = 0; tries < 100 && (received.length === 0 || JSON.parse(readFileSync(join(state_directory, "pull.json"), "utf8")).records.length > 0); tries++) await sleep(20);
 
-    expect(received).toMatchObject([{ run_id: "pull-1-abc", remote: "odin:https://git.example/config", exit_code: 0, output: "$ echo switched\nswitched\n" }]);
+    expect(received).toMatchObject([{ run_id: "pull-1-abc", remote: "orbit:https://git.example/config", exit_code: 0, output: "$ echo switched\nswitched\n" }]);
     expect(JSON.parse(readFileSync(join(state_directory, "pull.json"), "utf8")).records).toEqual([]);
   });
 });

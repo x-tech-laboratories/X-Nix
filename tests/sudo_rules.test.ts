@@ -40,10 +40,10 @@ function allowed(name: string, argv: string[], run_unit_properties?: Record<stri
 }
 
 function settings(values: Record<string, unknown> = {}) {
-  return deployment_settings({ id: "odin-deploy", flake: "/etc/nixos", ...values }, 0, undefined, () => host_settings({ id: "odin" }));
+  return deployment_settings({ id: "orbit-deploy", flake: "/etc/nixos", ...values }, 0, undefined, () => host_settings({ id: "orbit" }));
 }
 
-const system = "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-odin-26.05.20261120.abcdef0";
+const system = "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-orbit-26.05.20261120.abcdef0";
 
 // ── Code and rules agree ─────────────────────────────────────────────────────
 

@@ -403,17 +403,17 @@ describe("actions", () => {
 
   it("runs the build on the most preferred build agent that is connected, else one that can be woken", () => {
     const agents = new AgentPool("server", new FakeAgent());
-    const settings = deployment_settings({ id: "pi", host: "pi", build_agent: ["odin", "thor", "server"] });
+    const settings = deployment_settings({ id: "pi", host: "pi", build_agent: ["orbit", "tide", "server"] });
     const deployment = new Deployment(settings, { store: new Store(":memory:"), agents, now: () => clock.now });
     expect(deployment.agent_for("build")).toBe("server");
 
-    agents.add("odin", new FakeAgent());
-    expect(deployment.agent_for("build")).toBe("odin");
+    agents.add("orbit", new FakeAgent());
+    expect(deployment.agent_for("build")).toBe("orbit");
 
-    agents.set_wake(new Map([["thor", { mac: "aa:bb:cc:dd:ee:ff", broadcast: "127.0.0.1", port: 9, timeout: 60, via: null, screen_off: null }]]));
-    agents.remove("odin");
-    expect(agents.pick(["odin", "thor"])).toBe("thor");
-    expect(agents.pick(["odin", "thor"], false)).toBe("odin");
+    agents.set_wake(new Map([["tide", { mac: "aa:bb:cc:dd:ee:ff", broadcast: "127.0.0.1", port: 9, timeout: 60, via: null, screen_off: null }]]));
+    agents.remove("orbit");
+    expect(agents.pick(["orbit", "tide"])).toBe("tide");
+    expect(agents.pick(["orbit", "tide"], false)).toBe("orbit");
   });
 });
 
@@ -481,7 +481,7 @@ describe("job polling", () => {
 // ── Building elsewhere ───────────────────────────────────────────────────────
 
 describe("building elsewhere", () => {
-  // A deployment whose cache builds on another host, as Odin builds for the fleet.
+  // A deployment whose cache builds on another host, as Orbit builds for the fleet.
   function with_builder(values: Record<string, unknown> = {}) {
     const store = new Store(":memory:");
     const agent = new FakeAgent();
