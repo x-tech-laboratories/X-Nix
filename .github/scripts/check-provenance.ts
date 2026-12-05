@@ -20,8 +20,14 @@ export interface ExpectedBuild {
 
 // Where each of our packages is published from; any other package in the scope is refused until it is added here.
 export const expected_builds: Record<string, ExpectedBuild> = {
-  "@x-tech-laboratories/x-libs": {
-    repository: "https://github.com/x-tech-laboratories/X-Libs",
+  "@x-tech-laboratories/x-app": {
+    repository: "https://github.com/x-tech-laboratories/X-App",
+    repository_id: "1446167563",
+    workflow_path: ".github/workflows/publish.yml",
+    workflow_ref: "refs/heads/main",
+  },
+  "@x-tech-laboratories/x-app-agent": {
+    repository: "https://github.com/x-tech-laboratories/X-App",
     repository_id: "1446167563",
     workflow_path: ".github/workflows/publish.yml",
     workflow_ref: "refs/heads/main",
