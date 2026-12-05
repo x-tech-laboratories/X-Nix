@@ -8,6 +8,6 @@
     "node": ">=24"
   },
   "dependencies": {
-    "@x-tech-laboratories/x-app-agent": "^0.130.0"
+    "@x-tech-laboratories/x-app-agent": "^0.135.1"
   }
 }
