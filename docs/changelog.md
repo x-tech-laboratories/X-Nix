@@ -12,6 +12,8 @@ version.
 
 ### 2026-12-12
 
+- test: raise the coverage floor to 77% lines
+- fix(jobs): finish a job whose run has ended once its output stays unreadable, instead of leaving it running
 - fix(agent): clear stale Nix fetcher locks, collapse repeated output lines, cap a run's output, and time out updates and builds
 
 ### 2026-12-01
