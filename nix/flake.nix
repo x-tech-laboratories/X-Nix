@@ -20,6 +20,10 @@
         packages.agent = pkgs.callPackage ./agent-package.nix { };
         devShells.default = x-app.lib.shell pkgs app;
       }
+      # The NixOS VM tests, on x86_64 only, where CI runs them with KVM.
+      // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+        checks = import ./tests { inherit pkgs self; };
+      }
     ) // {
       # X-Nix's own module rather than X-App's, since its server runs as its own user with sudo rules for the hosts it switches.
       nixosModules.default = import ./module.nix self;
