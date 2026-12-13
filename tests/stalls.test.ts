@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { nix_database_lock, watch_for_stalls } from "../src/agent/stalls.ts";
+import { clear_stale_fetcher_locks, fetcher_locks_dir, nix_database_lock, watch_for_stalls } from "../src/agent/stalls.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -78,5 +78,29 @@ describe("stall notes", () => {
     stalls.stop();
 
     expect(written.trimEnd().split("\n").every((line) => line.startsWith(`@@x-nix-stall ${marker_token} `))).toBe(true);
+  });
+});
+
+// ── Fetcher locks ────────────────────────────────────────────────────────────
+
+describe("stale fetcher locks", () => {
+  it("are found where Nix keeps its cache", () => {
+    expect(fetcher_locks_dir({ HOME: "/var/lib/agent" })).toBe("/var/lib/agent/.cache/nix/fetcher-locks");
+    expect(fetcher_locks_dir({ HOME: "/h", XDG_CACHE_HOME: "/xdg" })).toBe("/xdg/nix/fetcher-locks");
+    expect(fetcher_locks_dir({ HOME: "/h", NIX_CACHE_HOME: "/nc" })).toBe("/nc/fetcher-locks");
+  });
+
+  it("are removed when Nix marked them stale, and live ones are kept", () => {
+    const dir = mkdtempSync(join(tmpdir(), "x-nix-locks-"));
+    folders.push(dir);
+    writeFileSync(join(dir, "stale.lock"), "d");
+    writeFileSync(join(dir, "live.lock"), "");
+    writeFileSync(join(dir, "other"), "d");
+
+    expect(clear_stale_fetcher_locks(dir)).toEqual([join(dir, "stale.lock")]);
+    expect(existsSync(join(dir, "stale.lock"))).toBe(false);
+    expect(existsSync(join(dir, "live.lock"))).toBe(true);
+    expect(existsSync(join(dir, "other"))).toBe(true);
+    expect(clear_stale_fetcher_locks(join(dir, "missing"))).toEqual([]);
   });
 });
