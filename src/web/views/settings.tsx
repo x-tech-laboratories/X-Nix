@@ -1,11 +1,14 @@
-// X-Nix's own sections under Settings → General: what the server runs and how AI clients reach it. The base page adds
+// X-Nix's own sections under Settings → General: what the server runs, how AI clients reach it and clearing the history. The base page adds
 // the theme, Users and tokens, and the state database's backups.
 
 import type { PageSettingsProps } from "@x-tech-laboratories/x-app/app/web/app_page";
 import { Facts, SettingRow, type SettingsSection } from "@x-tech-laboratories/x-app/web/react/layout";
 import { Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
+import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
+import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 import { api, type Health } from "../api.ts";
+import { error_toast } from "./shared.tsx";
 
 // ── Sections ─────────────────────────────────────────────────────────────────
 
@@ -32,9 +35,39 @@ function AiClients() {
   );
 }
 
+// What a clear answers: how many of each kind of history went.
+interface Cleared {
+  cleared: { jobs: number; builds: number; events: number; fleet_runs: number; samples: number };
+}
+
+function History() {
+  const clear = () => confirm_dialog({
+    title: "Clear the history",
+    message:
+      "Delete every finished job and its output, build, event, finished fleet run and chart sample? Running jobs, the jobs still in use, " +
+      "installs, media, settings, readings and accounts are kept. This cannot be undone.",
+    confirm_label: "Clear history",
+    danger: true,
+    run: async () => {
+      try {
+        const { cleared } = await api<Cleared>("/api/history/clear", "POST");
+        toast(`History cleared: ${cleared.jobs} jobs, ${cleared.builds} builds, ${cleared.events} events, ${cleared.fleet_runs} fleet runs and ${cleared.samples} samples deleted.`, { tone: "good" });
+      } catch (error) {
+        error_toast(error);
+      }
+    },
+  });
+  return (
+    <SettingRow label="Clear history" hint="Deletes all finished jobs, builds, events, fleet runs and chart samples at once. Admins only.">
+      <button className="danger" onClick={clear}>Clear history</button>
+    </SettingRow>
+  );
+}
+
 export function general_sections(_props: PageSettingsProps): SettingsSection[] {
   return [
     { id: "about", heading: "About", content: <About /> },
     { id: "ai-clients", heading: "AI clients", hint: "X-Nix offers its calls as MCP tools, run as the signed-in user.", content: <AiClients /> },
+    { id: "history", heading: "History", content: <History /> },
   ];
 }

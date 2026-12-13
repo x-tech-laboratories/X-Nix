@@ -103,16 +103,17 @@ describe("the overview and settings", () => {
     expect(text_of(await render_loaded(<OverviewView />))).toContain("X-Nix 0.3.0 on odin, started 60m ago");
   });
 
-  it("shows what the server runs and how AI clients reach it", async () => {
+  it("shows what the server runs, how AI clients reach it and the button that clears the history", async () => {
     serve({ "/api/health": health });
     vi.stubGlobal("window", { innerHeight: 800, location: { origin: "https://nix.example" } });
     const sections = general_sections({ settings: {}, set_setting: async () => {} });
-    expect(sections.map((section) => section.id)).toEqual(["about", "ai-clients"]);
+    expect(sections.map((section) => section.id)).toEqual(["about", "ai-clients", "history"]);
     const text = text_of(await render_loaded(<>{sections.map((section) => <div key={section.id}>{section.content}</div>)}</>));
     expect(text).toContain("Version 0.3.0");
     expect(text).toContain("Server odin");
     expect(text).toContain("https://nix.example/api/mcp");
     expect(text).toContain("Make a token");
+    expect(text).toContain("Clear history");
   });
 });
 
