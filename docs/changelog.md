@@ -12,6 +12,12 @@ version.
 
 ### 2026-12-13
 
+- test(nix): run NixOS VM tests in the flake's checks and in CI: the server's health and readiness, an agent on another host dialling in over TLS and outliving a server restart, and a guarded switch rolled back on a failing health check and kept once it passes
+- test: raise the coverage floor to 92% of lines, 89% of statements, 87% of functions and 84% of branches
+- fix(server): close a server stopped before its services started, rather than failing on the webhook it does not have yet
+- test: draw the pages' views from their loaders' answers, covering the hosts, boot, store, system, caches, flakes, jobs, builds, fleet, provisioning and overview views
+- test: cover the route table's schemas and open paths, live build progress, retention, the services' start-up and the agent's entry points
+- test: let the tests make a switch and its watchdog look for their outcome every 20 ms rather than every 2 s and 1 s, so the switch tests take 4 s rather than 23 s
 - test: raise the coverage floor to 67% of functions
 - fix(agent): check every field of what an agent's reads answer, reading one that is missing or of another type as none, rather than trusting the JSON's shape
 - fix(store): read every SQLite row through one decoder per table that checks each column, and read a corrupt JSON document as none, with a warning, rather than failing

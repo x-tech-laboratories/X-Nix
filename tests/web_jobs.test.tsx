@@ -1,0 +1,226 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { BuildProgress, BuildRecord, FleetRun, JobWithOutput } from "../src/web/api.ts";
+import type { PlannedPath } from "../src/shared/build_plan.ts";
+import { BuildsView } from "../src/web/views/builds.tsx";
+import { FleetRunView, RunsTable } from "../src/web/views/fleet.tsx";
+import { job_loader, JobsView, JobView } from "../src/web/views/jobs.tsx";
+import { job, now } from "./helpers/web_fixtures.ts";
+import { buttons_of, lend_window, render_loaded, serve, text_of } from "./helpers/web_render.ts";
+import { renderToStaticMarkup } from "react-dom/server";
+
+vi.mock("@x-tech-laboratories/x-app/web/react/states", async (original) => ({
+  ...(await original<typeof import("@x-tech-laboratories/x-app/web/react/states")>()),
+  use_resource: (await import("./helpers/web_render.ts")).fake_use_resource,
+}));
+
+afterEach(() => void vi.unstubAllGlobals());
+
+const with_output = (id: number, output: string, values: Partial<JobWithOutput & { output_from: number }> = {}) =>
+  ({ ...job(id), output, output_from: 0, output_length: output.length, output_cuts: 0, ...values });
+
+// ── List ─────────────────────────────────────────────────────────────────────
+
+describe("the Jobs list", () => {
+  it("lists every job with its owner, and links to show evaluations", async () => {
+    const calls = serve({ "/api/jobs": [job(3, { kind: "switch", deployment_id: "tide", progress: "activating" })] });
+    const html = await render_loaded(<JobsView show_evaluations={false} />);
+    expect(text_of(html)).toContain("switch #3");
+    expect(text_of(html)).toContain("Show evaluations and checks");
+    expect(html).toContain("href=\"#/deployments/tide\"");
+    expect(html).toContain("href=\"#/jobs?evaluations=1\"");
+    expect(calls.map((call) => call.url)).toEqual(["/api/jobs?limit=200"]);
+  });
+
+  it("asks for evaluations when shown, and says when there are no jobs", async () => {
+    const calls = serve({ "/api/jobs": [] });
+    const text = text_of(await render_loaded(<JobsView show_evaluations />));
+    expect(text).toContain("No jobs yet.");
+    expect(text).toContain("Hide evaluations and checks");
+    expect(calls.map((call) => call.url)).toEqual(["/api/jobs?limit=200&evaluations=1"]);
+  });
+});
+
+// ── Loading one job ──────────────────────────────────────────────────────────
+
+describe("loading a job's output", () => {
+  it("asks only for the output after what it has, and adds it on", async () => {
+    const answers = [with_output(4, "first\n", { state: "running" }), with_output(4, "second\n", { output_from: 6, output_length: 13, state: "running" })];
+    const calls = serve({ "/api/jobs/4": () => answers.shift() });
+    const load = job_loader(4);
+    expect((await load()).output).toBe("first\n");
+    const next = await load();
+    expect(next.output).toBe("first\nsecond\n");
+    expect(next.output_from).toBe(0);
+    expect(calls.map((call) => call.url)).toEqual(["/api/jobs/4", "/api/jobs/4?from=6&cuts=0"]);
+  });
+
+  it("fetches the whole output again when its middle was cut meanwhile, or when asked fresh", async () => {
+    const answers = [
+      with_output(4, "abc"),
+      with_output(4, "tail", { output_from: 3, output_cuts: 1 }),
+      with_output(4, "a…tail", { output_cuts: 1 }),
+      with_output(4, "fresh"),
+    ];
+    const calls = serve({ "/api/jobs/4": () => answers.shift() });
+    const load = job_loader(4);
+    await load();
+    expect((await load()).output).toBe("a…tail");
+    expect((await load(true)).output).toBe("fresh");
+    expect(calls.map((call) => call.url)).toEqual(["/api/jobs/4", "/api/jobs/4?from=3&cuts=0", "/api/jobs/4", "/api/jobs/4"]);
+  });
+});
+
+// ── One job ──────────────────────────────────────────────────────────────────
+
+const planned = (kind: PlannedPath["kind"], name: string, state: PlannedPath["state"], values: Partial<PlannedPath> = {}): PlannedPath => ({
+  kind, name, state, phase: null, started_epoch: null, finished_epoch: null, needs: kind === "fetch" ? [] : null, ...values,
+});
+
+const progress: BuildProgress = {
+  builds_done: 3, builds_failed: 1, builds_expected: 5, downloads_done: 7, downloads_expected: 9,
+  activities: { 1: { type: 105, name: "firefox-134.0", phase: "buildPhase" }, 2: { type: 101, name: "glibc-2.40", phase: null } },
+  totals: {},
+  planned: {
+    "/nix/store/a-system.drv": planned("build", "nixos-system-orbit", "building", { phase: "installPhase", started_epoch: now - 30, needs: ["/nix/store/b-firefox.drv"] }),
+    "/nix/store/b-firefox.drv": planned("build", "firefox-134.0", "failed", { started_epoch: now - 300, finished_epoch: now - 60, needs: [] }),
+    "/nix/store/c-glibc": planned("fetch", "glibc-2.40", "fetched"),
+    "/nix/store/d-waiting.drv": planned("build", "never-built", "waiting", { needs: [] }),
+  },
+  listing: null,
+  carry: "",
+};
+
+describe("one job", () => {
+  it("shows a running build's progress, its activities and its plan, with Stop", async () => {
+    serve({ "/api/jobs/12": with_output(12, "building…\n", {
+      kind: "build", state: "running", finished_epoch: null, agent: "odin", live: JSON.stringify(progress), frozen_by: 9,
+      command: JSON.stringify({ op: "build", installable: ".#orbit" }),
+    }) });
+    const html = await render_loaded(<JobView id={12} />);
+    const text = text_of(html);
+    expect(text).toContain("Job 12");
+    expect(text).toContain("Runs on odin");
+    expect(text).toContain("Frozen for job 9");
+    expect(text).toContain("\"installable\": \".#orbit\"");
+    expect(text).toContain("2 of 5 built");
+    expect(text).toContain("Downloaded 7 of 9");
+    expect(text).toContain("building firefox-134.0 buildPhase");
+    expect(text).toContain("downloading glibc-2.40");
+    expect(text).toContain("Derivations");
+    expect(text).toContain("nixos-system-orbit");
+    expect(text).toContain("installPhase");
+    expect(text).toContain("4m");
+    expect(html).toContain("tile-bad");
+    expect(text).toContain("Stop");
+    expect(text).not.toContain("Force start");
+  });
+
+  it("offers Force start to a build waiting for its build host", async () => {
+    serve({ "/api/jobs/13": with_output(13, "", { state: "running", finished_epoch: null, progress: "Waiting to build on odin" }) });
+    expect(buttons_of(await render_loaded(<JobView id={13} />))).toHaveProperty("Force start", false);
+  });
+
+  it("shows a finished build's plan with paths never reached, and no Stop", async () => {
+    serve({ "/api/jobs/14": with_output(14, "done\n", { kind: "build", state: "failed", live: JSON.stringify({ ...progress, activities: {} }), command: "nixos-rebuild build" }) });
+    const html = await render_loaded(<JobView id={14} />);
+    const text = text_of(html);
+    expect(text).toContain("not built");
+    expect(text).toContain("Runs on this server");
+    expect(text).not.toContain("Operation");
+    expect(text).not.toContain("Stop");
+  });
+});
+
+// ── Builds ───────────────────────────────────────────────────────────────────
+
+const build = (id: number, values: Partial<BuildRecord> = {}): BuildRecord => ({
+  id, job_id: 100 + id, owner_id: "main", target: "orbit", agent: null, store_path: `/nix/store/${id}-system`, succeeded: true, started_epoch: now - 400, finished_epoch: now - 100,
+  products: [], ...values,
+});
+
+describe("the Builds tab", () => {
+  it("lists each build with its result, duration, store path and downloadable products, filtered by owner and target", async () => {
+    const calls = serve({ "/api/builds": {
+      builds: [
+        build(1, { products: [
+          { type: "file", subtype: "iso", path: "/nix/store/1-system/iso/nixos.iso", name: "nixos.iso", size_bytes: 2 ** 30 },
+          { type: "doc", subtype: "manual", path: "/nix/store/elsewhere", name: "manual", size_bytes: null },
+        ] }),
+        build(2, { succeeded: false, store_path: null, owner_id: "orbit" }),
+      ],
+      targets: [{ owner_id: "main", target: "orbit" }, { owner_id: "main", target: "tide" }, { owner_id: "orbit", target: "orbit" }],
+    } });
+    const html = await render_loaded(<BuildsView owner="main" target="" />);
+    const text = text_of(html);
+    expect(text).toContain("#101");
+    expect(text).toContain("built");
+    expect(text).toContain("failed");
+    expect(text).toContain("5m");
+    expect(text).toContain("No store path");
+    expect(text).toContain("Last 2 builds");
+    expect(html).toContain("href=\"/api/builds/1/products/0\"");
+    expect(html).toContain("download=\"nixos.iso\"");
+    expect(html).not.toContain("/api/builds/1/products/1");
+    expect(html).toContain("href=\"#/builds?owner=main&amp;target=orbit\"");
+    expect(text).toContain("Every deployment and cache");
+    expect(text).toContain("tide");
+    expect(calls.map((call) => call.url)).toEqual(["/api/builds?limit=200&owner=main"]);
+  });
+
+  it("says when there are no builds", async () => {
+    const calls = serve({ "/api/builds": { builds: [], targets: [] } });
+    expect(text_of(await render_loaded(<BuildsView owner="" target="orbit" />))).toContain("No builds yet.");
+    expect(calls.map((call) => call.url)).toEqual(["/api/builds?limit=200&target=orbit"]);
+  });
+});
+
+// ── Fleet runs ───────────────────────────────────────────────────────────────
+
+const run = (values: Partial<FleetRun> = {}): FleetRun => ({
+  id: 4, action: "switch", selector: "@canary", staged: true, stages: ["@canary", "*"], parallel: 2, state: "running", current_stage: 0, stop_requested: false,
+  gate: { stage: 0, soak_until_epoch: now, approved: false, approved_by: null }, started_by: "admin", started_epoch: now - 60, finished_epoch: null, message: null,
+  hosts: [
+    { deployment_id: "orbit", name: "Orbit", stage: 0, state: "running", job_id: 30, message: "switching", started_epoch: now - 50, verify_since_epoch: null, finished_epoch: null },
+    { deployment_id: "tide", name: "Tide", stage: 1, state: "queued", job_id: null, message: null, started_epoch: null, verify_since_epoch: null, finished_epoch: null },
+  ],
+  ...values,
+});
+
+describe("a fleet run", () => {
+  it("shows a running staged run with its stages, hosts and every way to stop or approve it", async () => {
+    const calls = serve({ "/api/fleet/runs/4": run() });
+    const html = await render_loaded(<FleetRunView id={4} />);
+    const text = text_of(html);
+    expect(text).toContain("Fleet run 4");
+    expect(text).toContain("Action Rebuild and switch");
+    expect(text).toContain("Picked @canary");
+    expect(text).toContain("Started by admin");
+    expect(text).toContain("Outcome 1 running, 1 queued");
+    expect(text).toContain("Hosts by stage");
+    expect(text).toContain("1: @canary");
+    expect(text).toContain("2: *");
+    expect(text).toContain("switching");
+    expect(html).toContain("href=\"#/jobs/30\"");
+    expect(buttons_of(html)).toMatchObject({ "Approve next stage": false, Stop: false, "Stop running jobs": false });
+    expect(calls.map((call) => call.url)).toEqual(["/api/fleet/runs/4"]);
+  });
+
+  it("offers nothing once a run ended, and names an old update run", async () => {
+    serve({ "/api/fleet/runs/5": { ...run({ id: 5, state: "succeeded", staged: false, message: "All done", gate: null }), action: "update" } });
+    const html = await render_loaded(<FleetRunView id={5} />);
+    expect(text_of(html)).toContain("Action Update flake");
+    expect(text_of(html)).toContain("Outcome All done");
+    expect(text_of(html)).not.toContain("Hosts by stage");
+    expect(Object.keys(buttons_of(html))).not.toContain("Stop");
+  });
+
+  it("lists runs with their host counts and stage", () => {
+    lend_window();
+    const text = text_of(renderToStaticMarkup(<RunsTable runs={[run(), run({ id: 6, staged: false, action: "build", state: "failed" })]} />));
+    expect(text).toContain("switch #4");
+    expect(text).toContain("stage 1 of 2");
+    expect(text).toContain("build #6");
+    expect(text).toContain("no");
+  });
+});

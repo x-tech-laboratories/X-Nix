@@ -26,7 +26,7 @@ machine to see readings.
 | `npm run build`         | `tsc -b` over every target, then `vite build` into `dist/`. |
 | `npm start`             | The server in production mode, serving `dist/`.         |
 | `npm test`              | `vitest run`.                                           |
-| `npm run coverage`      | The tests with coverage; raises the floor in `vite.config.ts`, which only rises. |
+| `npm run coverage`      | The tests with coverage; raises the floor in `config/vitest.config.ts`, which only rises. |
 | `npm run lint`          | `oxlint` with `.oxlintrc.json`: the correctness rules as errors and the suspicious ones as warnings, with the TypeScript, unicorn, React (hooks included), jsx-a11y, promise, import and vitest plugins. A few rules that only misfire here are off, each named in the file. |
 | `npm run hash-password` | Adds a user to the password file.                       |
 
@@ -43,9 +43,34 @@ Tests are in `tests/`, one file per behaviour, run by Vitest. They never touch a
 - Server tests drive an owner's `cycle()` and actions against `FakeAgent`, then check the store.
 - Route tests build the app with `build_app()` and call it with `app.inject()`, signing in through `/api/login`.
 - Agent tests run operations against fake programs (`tests/reads.test.ts`, `tests/switch_operation.test.ts`,
-  `tests/waits.test.ts`, `tests/pull.test.ts`).
+  `tests/pull.test.ts`). A guarded switch and its watchdog take a `SwitchPace`, so the tests have them look for their
+  outcome every 20 ms rather than every 2 s and 1 s. The agent's entry points (`tests/agent_main.test.ts`) and the
+  server's start-up (`tests/services.test.ts`) run in-process with `process.exit` stubbed.
+- View tests (`tests/web_*.test.tsx`) draw a page's view with `renderToStaticMarkup` in Node, with no DOM:
+  `tests/helpers/web_render.ts` answers the loaders' fetches, stands in for X-App's `use_resource` and draws again
+  until every loader has answered; `tests/helpers/web_fixtures.ts` builds the typed answers. Clicks are not simulated.
 
-Run one file with `npx vitest run tests/deployment.test.ts`, or one test with `-t "<name>"`.
+Run one file with `npm test -- tests/deployment.test.ts`, or one test with `-t "<name>"`. Always go through `npm test`
+or pass `--config config/vitest.config.ts`: the config keeps the tests from reading the machine's own
+`/etc/x-nix-agent/host.json`.
+
+### NixOS VM tests
+
+`nix/tests/` holds the NixOS VM tests the flake's `checks` run on x86_64-linux, each through `pkgs.testers.runNixOSTest`
+with the two modules and no network beyond the test's machines. `common.nix` declares the machines: `server` runs
+X-Nix sandboxed, with its own agent over loopback and nginx serving TLS for other hosts, and `agent` is another host
+whose agent dials `wss://server/api/agent` and checks the server's signature. `keys.nix` makes their throwaway agent,
+server and TLS keys at build time, so none is kept in the repository.
+
+| Check       | What it shows                                                                                       |
+| ----------- | --------------------------------------------------------------------------------------------------- |
+| `vm-agent`  | The server answers `/api/health` and `/api/ready`, the fleet's routes need a sign-in, both agents dial in and show as connected, and the other host's agent outlives a restart of the server and dials in again. |
+| `vm-switch` | The server evaluates a deployment's flake on its host and switches it under the watchdog, building the derivation the evaluation named: with the host's health check failing the switch is rolled back to the system it ran, and once it passes the switch is confirmed and kept. The flake, served by `git daemon` on `server` since a switch takes the evaluated system only from a remote flake fixed at a commit, names a specialisation already in the VM's store through a derivation that only links to it, so nothing is evaluated from nixpkgs. |
+
+Run one with `nix build -L ./nix#checks.x86_64-linux.vm-agent`, or all with `nix flake check ./nix`; each needs KVM and
+takes a minute or two once its machines are built. On a machine short of memory add `--cores 3 --max-jobs 1`. For a
+test to poke at by hand, build its driver and run it interactively:
+`nix run ./nix#checks.x86_64-linux.vm-agent.driverInteractive`.
 
 ## CI
 
@@ -53,7 +78,8 @@ Run one file with `npx vitest run tests/deployment.test.ts`, or one test with `-
 `npm run lint` (first, so a lint error fails fast), `npm audit signatures`, `npm run build`, `npm run coverage` and a
 check that any raised coverage floor is committed; it installs Nix because the tests parse the install media's
 expressions with `nix-instantiate`. Its `nix` job runs `nix build ./nix#default ./nix#agent` with the Nix store kept
-between runs by `cache-nix-action`, keyed on `nix/` and the npm locks. `main` changes only through pull requests with passing CI. Each workflow's token can only read the repository, unless a job
+between runs by `cache-nix-action`, keyed on `nix/` and the npm locks, then the NixOS VM tests above, under the KVM
+that GitHub's Linux runners have and `install-nix-action` opens to Nix's build users. `main` changes only through pull requests with passing CI. Each workflow's token can only read the repository, unless a job
 needs more: Pages publishing, Dependabot auto-merge and the flake update.
 
 ## Dependabot

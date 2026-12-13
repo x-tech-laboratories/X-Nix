@@ -1,0 +1,218 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { CacheReading, TargetRow } from "../src/web/api.ts";
+import { CacheView, CachesView } from "../src/web/views/cache.tsx";
+import { FlakesView, FlakeView } from "../src/web/views/flakes.tsx";
+import { cache, flake, job, now } from "./helpers/web_fixtures.ts";
+import { buttons_of, render_loaded, serve, text_of } from "./helpers/web_render.ts";
+
+vi.mock("@x-tech-laboratories/x-app/web/react/states", async (original) => ({
+  ...(await original<typeof import("@x-tech-laboratories/x-app/web/react/states")>()),
+  use_resource: (await import("./helpers/web_render.ts")).fake_use_resource,
+}));
+
+afterEach(() => void vi.unstubAllGlobals());
+
+const row = (name: string, values: Partial<TargetRow> = {}): TargetRow => ({
+  name, target: `/nix/store/x-${name}`, built: true, local: true, own: null, missing_count: 0, missing: [], pushed_ok: true, pushed: "All 12", status: "online",
+  summary: "Built and pushed", eval_error: null, ...values,
+});
+
+const checked = (rows: TargetRow[], values: Partial<CacheReading> = {}): CacheReading => ({
+  status: "warning", checked_epoch: now - 60, messages: [{ level: "warning", text: "One target is not pushed" }], revision: "0123456789abcdef", rows, ...values,
+});
+
+const target = (name: string, refusals: { build: string | null; push: string | null } = { build: null, push: null }) => ({
+  name, installable: `.#nixosConfigurations.${name}.config.system.build.toplevel`, build_link: `/var/lib/x-nix/roots/${name}`, kept_only_in_cache: true, refusals,
+});
+
+// ── Caches ───────────────────────────────────────────────────────────────────
+
+describe("the Cache list", () => {
+  it("draws each cache as a card with what is built and pushed, its server and its running job", async () => {
+    serve({ "/api/caches": [
+      cache("main", {
+        host: "odin", reading: checked([row("orbit"), row("tide", { pushed_ok: false, built: true })]),
+        server: { status: "online", checked_epoch: now, messages: [], info: null, healthy: true, size_bytes: null, metrics: [] },
+        running_job: job(5, { kind: "push", state: "running", progress: "copying 3 paths" }),
+      }),
+      cache("spare"),
+    ] });
+    const html = await render_loaded(<CachesView />);
+    const text = text_of(html);
+    expect(text).toContain("Main Warning odin");
+    expect(text).toContain("Built 2 / 2");
+    expect(text).toContain("Pushed 1 / 2");
+    expect(text).toContain("Server Healthy");
+    expect(text).toContain("Running push: copying 3 paths");
+    expect(text).toContain("Spare Not read yet this server");
+    expect(html).toContain("href=\"#/cache/main\"");
+    expect(html).toContain("tone-edge-warn");
+  });
+
+  it("says when there are no caches", async () => {
+    serve({ "/api/caches": [] });
+    expect(text_of(await render_loaded(<CachesView />))).toContain("No caches yet.");
+  });
+});
+
+describe("one cache", () => {
+  it("shows its tiles, targets with their buttons, server, last Build all and missing paths", async () => {
+    const calls = serve({
+      "/api/caches/main": cache("main", {
+        hosts: ["odin", "orbit"], build_at: "02:00", deployments: [{ id: "orbit", name: "Orbit" }, { id: "tide", name: "Tide" }],
+        targets: [target("orbit"), target("tide", { build: "A build is running", push: "Nothing built to push" })],
+        reading: checked([
+          row("orbit"),
+          row("tide", { pushed_ok: false, built: false, missing_count: 2, missing: ["/nix/store/m1", "/nix/store/m2"], status: "warning", summary: "Not built" }),
+          row("gone", { built: null, pushed_ok: false, target: null }),
+        ], { build_all: { job_id: 50, finished_epoch: now - 600, results: [{ name: "orbit", result: "ok", seconds: 90 }, { name: "tide", result: "eval_failed", seconds: null }, { name: "x", result: "odd", seconds: 1 }] } }),
+        server_urls: { info: "https://cache.example/main/nix-cache-info", health: "https://cache.example/_health", metrics: "https://cache.example/metrics" },
+        server: {
+          status: "online", checked_epoch: now, messages: [], info: { StoreDir: "/nix/store", Priority: "41" }, healthy: false, size_bytes: 5 * 2 ** 30,
+          metrics: [{ name: "attic_storage_bytes", value: 5 * 2 ** 30 }, { name: "attic_requests_total", value: 12345 }],
+        },
+      }),
+      "/api/jobs": [job(51, { kind: "build-all", deployment_id: "main" })],
+      "/api/caches/main/events": [{ id: 1, deployment_id: "main", epoch: now, level: "info", message: "Checked 3 targets" }],
+      "/api/samples": [{ owner_id: "main", metric: "cache_size_bytes", epoch: now - 86400, value: 4 * 2 ** 30 }],
+    });
+    const html = await render_loaded(<CacheView id="main" />);
+    const text = text_of(html);
+    expect(text).toContain("Built 1 / 3");
+    expect(text).toContain("Pushed 1 / 3");
+    expect(text).toContain("Missing paths 2");
+    expect(text).toContain("Revision 01234567");
+    expect(text).toContain("Server Answering");
+    expect(text).toContain("Cache size 5 GiB");
+    expect(text).toContain("One target is not pushed");
+    expect(text).toContain("Cache size, last 30 days");
+    expect(text).toContain("1 of 3");
+    expect(text).toContain("Builds on odin, then orbit");
+    expect(text).toContain("Daily Build all at 02:00");
+    expect(text).toContain("Checked every 30 minutes");
+    expect(text).toContain("rooted at /var/lib/x-nix/roots/orbit, dropped once pushed");
+    expect(text).toContain("StoreDir /nix/store");
+    expect(text).toContain("not healthy");
+    expect(text).toContain("attic_requests_total 12,345");
+    expect(text).toContain("Last build all job #50");
+    expect(text).toContain("orbit Built 90s");
+    expect(text).toContain("tide Evaluation failed —");
+    expect(text).toContain("x odd");
+    expect(text).toContain("Paths not in the cache");
+    expect(text).toContain("/nix/store/m2");
+    expect(text).toContain("Checked 3 targets");
+    expect(html).toContain("href=\"#/builds?owner=main\"");
+    expect(html).toContain("href=\"#/deployments/tide\"");
+    expect(html).toContain("title=\"A build is running\"");
+    expect(html).toContain("title=\"Nothing built to push\"");
+    expect(buttons_of(html)).toMatchObject({ "Check now": false, "Build all": false });
+    expect(calls.map((call) => call.url)).toContain("/api/jobs?deployment=main&evaluations=1&limit=10");
+  });
+
+  it("disables Check now while a job runs and Build all when refused, and says what is not checked yet", async () => {
+    serve({
+      "/api/caches/main": cache("main", { running_job: job(5, { state: "running" }), build_all_refusal: "A Build all is running", can_push: false }),
+      "/api/jobs": [], "/api/caches/main/events": [], "/api/samples": [],
+    });
+    const html = await render_loaded(<CacheView id="main" />);
+    const text = text_of(html);
+    expect(buttons_of(html)).toMatchObject({ "Check now": true, "Build all": true });
+    expect(text).toContain("Not checked yet.");
+    expect(text).toContain("no deployment names it");
+    expect(text).toContain("Daily Build all off");
+    expect(text).toContain("No jobs yet.");
+    expect(text).toContain("No events yet.");
+  });
+
+  it("calls an unreachable or unhealthy server so", async () => {
+    const server = { status: "unavailable" as const, checked_epoch: now, messages: [], info: null, healthy: null, size_bytes: null, metrics: [] };
+    serve({ "/api/caches/main": cache("main", { server }), "/api/jobs": [], "/api/caches/main/events": [], "/api/samples": [] });
+    expect(text_of(await render_loaded(<CacheView id="main" />))).toContain("Server Unreachable");
+    serve({ "/api/caches/main": cache("main", { server: { ...server, healthy: false } }), "/api/jobs": [], "/api/caches/main/events": [], "/api/samples": [] });
+    expect(text_of(await render_loaded(<CacheView id="main" />))).toContain("Server Unhealthy");
+  });
+});
+
+// ── Flakes ───────────────────────────────────────────────────────────────────
+
+describe("the Flakes list", () => {
+  it("draws each flake as a card with its revision, last update and users", async () => {
+    serve({ "/api/flakes": [
+      flake("infra", {
+        last_update: { job_id: 9, succeeded: false, finished_epoch: now - 3600, summary: "push refused" },
+        deployments: [{ id: "orbit", name: "Orbit" }], caches: [{ id: "main", name: "Main" }],
+        running_job: job(10, { kind: "update", state: "running", progress: null }),
+      }),
+      flake("spare", { reading: null }),
+    ] });
+    const text = text_of(await render_loaded(<FlakesView />));
+    expect(text).toContain("Infra OK github:me/infra");
+    expect(text).toContain("Revision fedcba98");
+    expect(text).toMatch(/Updated Failed 60m ago/);
+    expect(text).toContain("Used by 2");
+    expect(text).toContain("Running update");
+    expect(text).toContain("Spare Not read yet");
+  });
+
+  it("says when there are no flakes", async () => {
+    serve({ "/api/flakes": [] });
+    expect(text_of(await render_loaded(<FlakesView />))).toContain("No flakes yet.");
+  });
+});
+
+describe("one flake", () => {
+  it("shows its tiles, details, users, inputs and their ages against the limit", async () => {
+    const base = flake("infra");
+    serve({
+      "/api/flakes/infra": flake("infra", {
+        pushes_to: "git@github.com:me/infra.git", max_input_age: 30 * 86400, update_at: "05:00",
+        last_update: { job_id: 9, succeeded: true, finished_epoch: now - 3600, summary: "Pushed 1a2b3c" },
+        deployments: [{ id: "orbit", name: "Orbit" }], caches: [{ id: "main", name: "Main" }],
+        reading: {
+          ...base.reading!, inputs_last_modified_epoch: now - 60 * 86400, metadata_error: "lock unreadable",
+          inputs: [
+            { name: "nixpkgs", source: "github:NixOS/nixpkgs", follows: null, revision: "abcdef0123456789", last_modified_epoch: now - 60 * 86400 },
+            { name: "home-manager", source: null, follows: "nixpkgs", revision: null, last_modified_epoch: now - 86400 },
+            { name: "local", source: null, follows: null, revision: null, last_modified_epoch: null },
+          ],
+        },
+      }),
+      "/api/jobs": [job(9, { kind: "update", deployment_id: "infra" })],
+      "/api/flakes/infra/events": [],
+    });
+    const html = await render_loaded(<FlakeView id="infra" />);
+    const text = text_of(html);
+    expect(text).toContain("Revision fedcba98");
+    expect(html).toContain("tone-edge-warn");
+    expect(html).toContain("title=\"Pushed 1a2b3c\"");
+    expect(text).toContain("Daily update at 05:00");
+    expect(text).toContain("pushes to git@github.com:me/infra.git");
+    expect(text).toContain("Commit author X-Nix <x-nix@localhost>");
+    expect(text).toContain("Input age limit 30d");
+    expect(text).toContain("Last update changed Pushed 1a2b3c");
+    expect(text).toContain("Read error lock unreadable");
+    expect(text).toContain("Orbit Deployment");
+    expect(text).toContain("Main Cache");
+    expect(text).toContain("follows nixpkgs");
+    expect(text).toContain("abcdef01");
+    expect(html).toContain("title=\"Older than the flake&#x27;s max_input_age\"");
+    expect(text).toContain("No events yet.");
+    expect(buttons_of(html)).toMatchObject({ "Read now": false, Update: false });
+  });
+
+  it("disables Update when refused and tells why, and says what nothing names it", async () => {
+    serve({
+      "/api/flakes/infra": flake("infra", { update_refusal: "The flake is a path, so it cannot be updated", running_job: job(3, { state: "running" }) }),
+      "/api/jobs": [], "/api/flakes/infra/events": [{ id: 1, deployment_id: "infra", epoch: now, level: "info", message: "Read revision fedcba98" }],
+    });
+    const html = await render_loaded(<FlakeView id="infra" />);
+    const text = text_of(html);
+    expect(buttons_of(html)).toMatchObject({ "Read now": true, Update: true });
+    expect(text).toContain("Nothing names this flake.");
+    expect(text).toContain("No updates yet.");
+    expect(text).toContain("Not read yet.");
+    expect(text).toContain("Read revision fedcba98");
+    expect(text).toContain("Daily update off");
+  });
+});

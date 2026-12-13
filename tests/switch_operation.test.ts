@@ -22,6 +22,13 @@ afterEach(() => {
 
 // A context whose programs answer what the test says, keeping every program run and everything printed.
 
+// A switch and its watchdog that look for what they wait on every 20 ms rather than every 2 s and 1 s.
+const fast = { outcome_interval_in_milliseconds: 20, look_interval_in_milliseconds: 20 };
+
+function fast_switch(context: Context, operation: SwitchOperation): Promise<number> {
+  return switch_system(context, operation, undefined, fast);
+}
+
 function token(): string {
   const value = randomBytes(6).toString("hex");
   folders.push(watch_folder(value));
@@ -47,7 +54,7 @@ function watch(values: Partial<SwitchWatch> = {}): SwitchWatch {
 function watch_dir(settings: SwitchWatch, files: Record<string, string> = {}): string {
   const folder = mkdtempSync(join(tmpdir(), "x-nix-watchdog-test-"));
   folders.push(folder);
-  writeFileSync(join(folder, "watch.json"), JSON.stringify(settings));
+  writeFileSync(join(folder, "watch.json"), JSON.stringify({ ...settings, look_interval_in_milliseconds: fast.look_interval_in_milliseconds }));
   // A previous system that is not the running one, so a rollback has something to do.
   writeFileSync(join(folder, "previous_system"), "/nix/store/00000000000000000000000000000000-previous\n");
   writeFileSync(join(folder, "previous_profile"), "system-1-link\n");
@@ -65,7 +72,7 @@ describe("a switch on the agent", () => {
     context.marker_token = marker_token;
     announce_marker_token(context);
 
-    const status = await switch_system(context, plain_switch({ pre_switch_checks: ["true"] }));
+    const status = await fast_switch(context, plain_switch({ pre_switch_checks: ["true"] }));
 
     expect(status).toBe(0);
     expect(output()).toContain(`@@x-nix-markers ${marker_token}\n@@x-nix-switch ${marker_token} phase pre-switch-checks\n`);
@@ -77,7 +84,7 @@ describe("a switch on the agent", () => {
   it("refuses before anything changes when a pre-switch check fails", async () => {
     const { context, ran, output } = fake_context((argv) => (argv[2] === "echo disk full; exit 4" ? { exit_code: 4, stdout: "disk full\n" } : {}));
 
-    const status = await switch_system(context, plain_switch({ pre_switch_checks: ["true", "echo disk full; exit 4"] }));
+    const status = await fast_switch(context, plain_switch({ pre_switch_checks: ["true", "echo disk full; exit 4"] }));
 
     expect(status).toBe(3);
     expect(output()).toContain("$ echo disk full; exit 4\ndisk full");
@@ -88,7 +95,7 @@ describe("a switch on the agent", () => {
   it("answers the activation's status, which post_switch never changes", async () => {
     const { context, ran } = fake_context((argv) => (argv[0] === "nixos-rebuild" ? { exit_code: 5 } : {}));
 
-    const status = await switch_system(context, plain_switch({ post_switch: ["/bin/sh", "-c", "true"], pre_switch_checks: ["true"] }));
+    const status = await fast_switch(context, plain_switch({ post_switch: ["/bin/sh", "-c", "true"], pre_switch_checks: ["true"] }));
 
     expect(status).toBe(5);
     expect(ran.map((argv) => argv[0])).toEqual(["/bin/sh", "nixos-rebuild", "/bin/sh"]);
@@ -98,17 +105,17 @@ describe("a switch on the agent", () => {
     const failed = { exit_code: 4, stdout: "warning: the following units failed: borgmatic.service, nginx.service\n" };
     const { context, output } = fake_context((argv) => (argv[0] === "nixos-rebuild" ? failed : {}));
 
-    const status = await switch_system(context, plain_switch());
+    const status = await fast_switch(context, plain_switch());
 
     expect(status).toBe(0);
     expect(switch_verdict(output(), null).units_failed).toBe("borgmatic.service, nginx.service");
   });
 
   it("leaves a guarded switch with failed units to its health checks, keeping it when they pass", async () => {
-    const watched = watch({ token: token(), require_sudo: false, activation_timeout: 1, confirm_window: 1, health_commands: ["true"] });
+    const watched = watch({ token: token(), require_sudo: false, activation_timeout: 1, confirm_window: 0, health_commands: ["true"] });
     const { context, output } = fake_context((argv) => (argv[0] === "nixos-rebuild" ? { exit_code: 4 } : {}));
 
-    const status = await switch_system(context, plain_switch({ watch: watched }));
+    const status = await fast_switch(context, plain_switch({ watch: watched }));
 
     const verdict = switch_verdict(output(), null);
     expect([verdict.activated, verdict.awaiting_confirmation, verdict.units_failed]).toEqual([true, true, "units it did not name"]);
@@ -123,7 +130,7 @@ describe("a switch on the agent", () => {
       return argv[2] === "curl -f localhost" ? { exit_code: 1, stdout: "nginx is down\n" } : {};
     });
 
-    await switch_system(context, plain_switch({ watch: watched }));
+    await fast_switch(context, plain_switch({ watch: watched }));
 
     const verdict = switch_verdict(output(), null);
     expect(verdict.awaiting_confirmation).toBe(false);
@@ -131,7 +138,7 @@ describe("a switch on the agent", () => {
   }, 20_000);
 
   it("fetches from the cache before its watchdog starts, so a slow download leaves the activation its whole time", async () => {
-    const watched = watch({ token: token(), require_sudo: false, activation_timeout: 1, confirm_window: 1 });
+    const watched = watch({ token: token(), require_sudo: false, activation_timeout: 1, confirm_window: 0 });
     const { context, ran, output } = fake_context();
     const fetch = ["nix", "build", "--no-link", "/nix/store/00000000000000000000000000000000-new"];
     const answer = context.program;
@@ -140,12 +147,12 @@ describe("a switch on the agent", () => {
     context.program = async (inner, argv, options) => {
       if (argv.join(" ") === fetch.join(" ") && !fetched) {
         fetched = true;
-        await new Promise((resolve) => setTimeout(resolve, 2500));
+        await new Promise((resolve) => setTimeout(resolve, 1200));
       }
       return answer(inner, argv, options);
     };
 
-    await switch_system(context, plain_switch({ fetch_steps: [{ argv: fetch }], steps: [{ argv: fetch }, { argv: ["switch-to-configuration", "switch"] }], watch: watched }));
+    await fast_switch(context, plain_switch({ fetch_steps: [{ argv: fetch }], steps: [{ argv: fetch }, { argv: ["switch-to-configuration", "switch"] }], watch: watched }));
 
     const text = output();
     expect(text.indexOf("phase fetch")).toBeLessThan(text.indexOf("phase watch"));
@@ -157,7 +164,7 @@ describe("a switch on the agent", () => {
     const watched = watch({ token: token() });
     const { context, ran, output } = fake_context((argv) => (argv[0] === "nix" ? { exit_code: 1 } : {}));
 
-    const status = await switch_system(context, plain_switch({ fetch_steps: [{ argv: ["nix", "build"] }], watch: watched }));
+    const status = await fast_switch(context, plain_switch({ fetch_steps: [{ argv: ["nix", "build"] }], watch: watched }));
 
     expect(status).toBe(1);
     expect(switch_verdict(output(), null).outcome).toEqual({ kind: "unchanged", reason: "Building or fetching the system failed with status 1" });
@@ -169,7 +176,7 @@ describe("a switch on the agent", () => {
     const watched = watch({ token: token(), require_sudo: false, health_commands: ["curl -f localhost"], health_timeout: 0 });
     const { context, output } = fake_context((argv) => (argv[2] === "curl -f localhost" ? { exit_code: 1, stdout: "nginx is down\n" } : {}));
 
-    const status = await switch_system(context, plain_switch({ watch: watched }));
+    const status = await fast_switch(context, plain_switch({ watch: watched }));
 
     // Even with nothing to roll back, a switch whose checks failed exits with a failure.
     expect(status).toBe(1);
@@ -187,7 +194,7 @@ describe("a switch on the agent", () => {
     const watched = watch({ token: token(), require_sudo: false, confirm_window: 0, magic_rollback: true });
     const { context, output } = fake_context();
 
-    const status = await switch_system(context, plain_switch({ watch: watched }));
+    const status = await fast_switch(context, plain_switch({ watch: watched }));
 
     expect(["unchanged", "rollback-failed"]).toContain(switch_verdict(output(), null).outcome?.kind);
     expect(status).toBe(1);
@@ -197,7 +204,7 @@ describe("a switch on the agent", () => {
     const watched = watch({ token: token(), require_sudo: false, confirm_window: 0 });
     const { context, output } = fake_context();
 
-    const status = await switch_system(context, plain_switch({ watch: watched }));
+    const status = await fast_switch(context, plain_switch({ watch: watched }));
 
     expect(switch_verdict(output(), null).outcome?.kind).toBe("kept");
     expect(status).toBe(0);
@@ -214,7 +221,7 @@ describe("a switch on the agent", () => {
       },
     };
 
-    const status = await switch_system(context, plain_switch({ watch: watched, post_switch: ["true"] }));
+    const status = await fast_switch(context, plain_switch({ watch: watched, post_switch: ["true"] }));
 
     expect(status).toBe(1);
     expect(ran).toEqual([]);
@@ -231,7 +238,7 @@ describe("a switch on the agent", () => {
       return {};
     });
 
-    const status = await switch_system(context, plain_switch({ watch: watched }));
+    const status = await fast_switch(context, plain_switch({ watch: watched }));
 
     expect(status).toBe(1);
     expect(ran.map((argv) => argv[0])).toEqual(["nixos-rebuild"]);
@@ -246,7 +253,7 @@ describe("a switch on the agent", () => {
     const { context, ran, output } = fake_context();
     const hanging: RunProgram = (inner, argv, options) => (argv[0] === "nixos-rebuild" ? new Promise(() => {}) : context.program(inner, argv, options));
 
-    const status = await switch_system({ ...context, program: hanging }, plain_switch({ watch: watched, post_switch: ["true"] }));
+    const status = await fast_switch({ ...context, program: hanging }, plain_switch({ watch: watched, post_switch: ["true"] }));
 
     expect(status).toBe(1);
     expect(output()).toContain("nixos-rebuild switch is still running, but its watchdog has given its outcome, so this switch ends here");
@@ -311,7 +318,7 @@ describe("the watchdog", () => {
     const folder = watch_dir(watch({ activation_timeout: 30 }), { rollback: "Stopped by admin before the activation ended\n" });
 
     const watching = watch_switch(folder, context);
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await new Promise((resolve) => setTimeout(resolve, 200));
     expect(ran).toEqual([]);
     writeFileSync(join(folder, "ended"), "");
 
