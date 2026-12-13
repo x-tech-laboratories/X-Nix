@@ -1,0 +1,66 @@
+---
+title: Upgrading
+sidebar:
+  order: 16
+---
+
+What to change when you move to a newer X-Nix, newest first. Each item is a change that needs something of you; the
+[changelog](/changelog/) lists every change. Update the server and every agent together: they share one protocol.
+
+## Running on X-App's base app (2026-11-29)
+
+X-Nix's server now runs on X-App's base server.
+
+- The NixOS module writes the base's keys into the config for you. Without the module, the config file must now name
+  `database` and `backups_folder`, and the sign-in lifetimes and second factor are config keys (`session_seconds`,
+  `remembered_seconds`, `token_days`, `second_factor_from`) rather than variables. The server listens on `X_NIX_HOST`
+  and `X_NIX_PORT`, and `X_NIX_STATE_DIR` is gone: the state lives beside the database. See
+  [Without the module](/user/installing/#without-the-module) and
+  [The server's own keys](/user/configuration/#the-servers-own-keys).
+- Users, sessions and tokens move once, after a backup, into `accounts.db` beside the database, so restoring a backup
+  of the data no longer changes who can sign in. Existing tokens keep working.
+
+## Sudo rules per host (2026-11-27)
+
+Each host gets only the sudo rules its own configuration needs. A host whose deployments use `target_host` needs
+`sudoAllow.targetHost = true`, and one that updates a local checkout under sudo needs `sudoAllow.flakeUpdates = true`.
+A command whose rules are left out fails at once, naming the option. See [Least privilege](/user/installing/#least-privilege).
+
+## Safer unattended updates (2026-11-26)
+
+- `magic_rollback` defaults to `true` for every deployment without a `target_host`: a switch X-Nix cannot confirm
+  afterwards is rolled back. Set `"magic_rollback": false` to keep the old behaviour.
+- A flake's `check_update` defaults to `build`, so every checked system is built before an update lands. Set
+  `"check_update": "evaluate"` to only evaluate.
+- With `fleet.stages` set, automatic switches of a later stage wait for the earlier stages to switch and soak. Set
+  `"auto_switch_staged": false` in `fleet` to keep them independent.
+
+## Second factor for admins (2026-11-21)
+
+Admins can only read until they set up a second factor on the Account page. `signIn.adminSecondFactor = false` turns
+the requirement off.
+
+## Security hardening (2026-11-21)
+
+- `services.x-nix` needs `services.x-nix-agent` on the server's own machine, with its key under
+  `services.x-nix.hosts`, or `localAgent = true`.
+- Pull mode needs `allowedSignersFile`, or `allowUnsigned = true`, and refuses plain `http://` and `git://` remotes.
+- Downloads of build products and install media need an admin.
+
+## Hosts, flakes and caches as their own entities (2026-11-03)
+
+- The top-level `agents` and `wake_on_lan` move to `hosts`, as do a deployment's `gc`, `boot`, `require_sudo` and
+  `inhibit_sleep`. The module's `services.x-nix.agents` and `wakeOnLan` are removed; set each host's `agent_key` and
+  `wake_on_lan` under `services.x-nix.hosts`.
+- `update_at`, `push_ssh_key`, `commit_author`, `commit_message` and `max_input_age` move from deployments to
+  `flakes`, which deployments and caches name by id in `flake`. The deployment's Update action is gone, and fleet runs
+  no longer update.
+- A deployment naming a `cache` refuses `cache_url`, `build_at`, `build_agent` and `build_root_dir`.
+- A config naming two deployments on one host, counting a deployment with no host as the server's own, is refused.
+- The agent protocol is version 2: update every agent with the server. A guarded switch (pre-switch checks, health
+  commands or `magic_rollback`) runs on the switch agent's own host and no longer takes a `target_host`.
+- Collect Garbage and Set next boot move from `/api/deployments` to `/api/hosts`.
+
+## Pages removed (2026-11-01)
+
+The Secrets, Options and Inventory pages, and the `inventory` setting, are gone; remove `inventory` from the config.

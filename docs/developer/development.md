@@ -14,8 +14,10 @@ npm run dev:server                       # the API on http://127.0.0.1:7720, aga
 npm run dev:web                          # the page, reaching the API through Vite's proxy
 ```
 
-`dev:server` runs `node --watch src/server/main.ts` with `X_NIX_CONFIG` defaulting to `config.example.json` and
-`X_NIX_PASSWORD_HASH_FILE` to `password.hash`. State goes to `./state`. The example config names hosts with no agents,
+`dev:server` runs `node --watch src/server/main.ts` with `X_NIX_CONFIG` defaulting to `config.example.json`,
+`X_NIX_PASSWORD_HASH_FILE` to `password.hash` and `X_NIX_LOCAL_AGENT` to `yes`. With the local agent on, the server works
+on your own machine through `sudo -n` as the built-in agent: a Switch, Reboot or Collect Garbage from the page acts on the
+machine you develop on, wherever sudo lets it. Run `X_NIX_LOCAL_AGENT=no npm run dev:server` to keep it off. State goes to `./state`. The example config names hosts with no agents,
 so only the server's own machine reads as connected; the server's own host is read for real, so run it on a NixOS
 machine to see readings.
 

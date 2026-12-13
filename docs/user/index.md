@@ -30,3 +30,6 @@ how to set it up. How it is built is in the [developer guide](/developer/).
 | Let an AI client read and act on the fleet                   | [Users and access: MCP](/user/users-and-access/#mcp) |
 | Evaluate on push, get notified, back up X-Nix's data         | [Integrations](/user/integrations/)               |
 | Look up one setting                                          | [Configuration reference](/user/configuration/)   |
+| Sign in through an OpenID Connect provider                   | [Users and access: single sign-on](/user/users-and-access/#single-sign-on) |
+| Find out why something does not work                         | [Troubleshooting](/user/troubleshooting/)         |
+| Move to a newer X-Nix                                        | [Upgrading](/user/upgrading/)                     |
