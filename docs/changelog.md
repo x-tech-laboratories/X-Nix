@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- test: raise the coverage floor to 80% of lines
 - ci: have Dependabot update the documentation site's packages, and open a pull request each week that updates the flake's inputs in nix/flake.lock
 - refactor: say in each catch that only falls back why falling back is right there
 - fix(agent): say in the journal when the policy's records or the pull state cannot be read and start afresh, and in the server's log when a job whose run ended unreadable cannot be finished
