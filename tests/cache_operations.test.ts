@@ -272,6 +272,27 @@ describe("build all", () => {
     expect(ran.output()).toContain("Beta: failed: spawn nix ENOENT");
   });
 
+  it("fetches a remote flake's inputs once and evaluates the revision it locked", async () => {
+    const { program, folder } = fake_eval_jobs([]);
+    const locked = "github:o/f/0123456789abcdef0123456789abcdef01234567?narHash=sha256-x";
+    const ran = scripted((argv) => (has(argv, "metadata", "--refresh", "github:o/f") ? { stdout: JSON.stringify({ url: locked }) } : undefined));
+    await cache_build_all(ran.context, (build_all_operation(settings({ flake: "github:o/f", eval_jobs_bin: program })).operation as CacheBuildAllOperation));
+    expect(ran.calls).toContainEqual(["nix", "flake", "archive", "--no-write-lock-file", locked]);
+    const args = readFileSync(join(folder, "eval-args"), "utf8");
+    expect(args).toContain(`builtins.getFlake "${locked}"`);
+    expect(args).not.toContain("tarball-ttl");
+  });
+
+  it("hands nix-eval-jobs the flake as it was when its metadata cannot be read", async () => {
+    const { program, folder } = fake_eval_jobs([]);
+    const ran = scripted((argv) => (has(argv, "flake") ? { exit_code: 1, stderr: "error: unable to download\n" } : undefined));
+    await cache_build_all(ran.context, (build_all_operation(settings({ flake: "github:o/f", eval_jobs_bin: program })).operation as CacheBuildAllOperation));
+    const args = readFileSync(join(folder, "eval-args"), "utf8");
+    expect(args).toContain('builtins.getFlake "github:o/f"');
+    expect(args).toContain("--option tarball-ttl 0");
+    expect(ran.errors()).toContain("Could not fetch the flake's inputs ahead of evaluation");
+  });
+
   it("says plainly when nix-eval-jobs is missing", async () => {
     const ran = builds_and_inspects();
     expect(await cache_build_all(ran.context, (build_all_operation(settings({ eval_jobs_bin: "/nonexistent/nix-eval-jobs" })).operation as CacheBuildAllOperation))).toBe(127);
