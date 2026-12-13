@@ -99,6 +99,7 @@ services.x-nix.flakes.fleet.access_tokens_file = config.sops.templates."nix-acce
 | `host`                 | the server's own host         | The host that reads and updates it; a local checkout's own host. |
 | `interval`             | `1h`                          | How often its metadata is read.                            |
 | `timeout`              | `2m`                          | How long one read may take.                                |
+| `update_timeout`       | `2h`                          | How long an update may run.                                |
 | `job_poll`             | `30s`                         | How often a running update is read.                        |
 | `max_input_age`        | none                          | Warn once the oldest locked input is older than this.      |
 | `update_at`            | none                          | Update daily at this local time, such as `02:00`.          |

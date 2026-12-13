@@ -5,7 +5,7 @@ import { Cache } from "../src/server/cache.ts";
 import { parse_metrics, probe_cache_server, type Fetcher } from "../src/server/cache_server.ts";
 import { ConfigError, cache_settings, parse_config, type CacheSettings } from "../src/server/config.ts";
 import { build_all_expression, build_all_operation, build_operation, check_operation, parse_report, push_operation, report_mark, target_row } from "../src/server/nixos/attic.ts";
-import { command_marker_token, marker_token_of, type CacheCheckOperation } from "../src/shared/operations.ts";
+import { command_marker_token, marker_token_of, type CacheBuildAllOperation, type CacheBuildOperation, type CacheCheckOperation, type CachePushOperation } from "../src/shared/operations.ts";
 import { Store } from "../src/server/store.ts";
 import { announcement, clock, FakeAgent } from "./fake_agent.ts";
 
@@ -109,19 +109,26 @@ describe("check operation", () => {
 });
 
 describe("build and push operations", () => {
+  it("are stopped once they run past build_timeout", () => {
+    for (const operation of [build_operation(settings(), "Alpha"), push_operation(settings(), "Alpha", "/nix/store/x"), build_all_operation(settings())]) {
+      expect(operation).toMatchObject({ kind: "timed", seconds: 8 * 3600 });
+    }
+    expect(build_all_operation(settings({ build_timeout: "1h" })).seconds).toBe(3600);
+  });
+
   it("build from the latest flake, rooted under its link", () => {
-    const build = build_operation(settings(), "Alpha");
+    const build = (build_operation(settings(), "Alpha").operation as CacheBuildOperation);
     expect(build).toMatchObject({ kind: "cache_build", target: { installable: 'github:owner/fleet#nixosConfigurations."Alpha".config.system.build.toplevel', link: null } });
     expect(build.cache).toMatchObject({ build_args: ["--log-format", "internal-json", "-v", "--keep-going", "--print-build-logs"], refresh: true });
-    expect(build_operation(settings({ build_progress: false }), "Alpha").cache.build_args).toEqual(["--keep-going", "--print-build-logs"]);
-    expect(push_operation(settings(), "Alpha", "/nix/store/x").cache.build_args).not.toContain("internal-json");
+    expect((build_operation(settings({ build_progress: false }), "Alpha").operation as CacheBuildOperation).cache.build_args).toEqual(["--keep-going", "--print-build-logs"]);
+    expect((push_operation(settings(), "Alpha", "/nix/store/x").operation as CachePushOperation).cache.build_args).not.toContain("internal-json");
     const rooted = settings({ build_root_dir: "/roots/", build_links: { Alpha: "alpha-deploy" } });
-    expect(build_operation(rooted, "Alpha").target.link).toBe("/roots/alpha-deploy");
-    expect(build_operation(rooted, "Beta").target.link).toBe("/roots/fleet-Beta");
+    expect((build_operation(rooted, "Alpha").operation as CacheBuildOperation).target.link).toBe("/roots/alpha-deploy");
+    expect((build_operation(rooted, "Beta").operation as CacheBuildOperation).target.link).toBe("/roots/fleet-Beta");
   });
 
   it("push the row's store path with push_command", () => {
-    expect(push_operation(settings({ push_command: "attic push fleet" }), "Alpha", alpha)).toMatchObject({
+    expect((push_operation(settings({ push_command: "attic push fleet" }), "Alpha", alpha).operation as CachePushOperation)).toMatchObject({
       kind: "cache_push", path: alpha, cache: { push_command: "attic push fleet" }, target: { name: "Alpha" },
     });
   });
@@ -137,7 +144,7 @@ describe("build all", () => {
   });
 
   it("names nix-eval-jobs and every target in the order of the expression", () => {
-    const operation = build_all_operation(settings({ eval_jobs_bin: "/bin/nix-eval-jobs" }));
+    const operation = (build_all_operation(settings({ eval_jobs_bin: "/bin/nix-eval-jobs" })).operation as CacheBuildAllOperation);
     expect(operation).toMatchObject({ kind: "cache_build_all", eval_jobs: "/bin/nix-eval-jobs", eval_workers: 4 });
     expect(operation.targets.map((target) => target.name)).toEqual(["Alpha", "Beta", "kernel"]);
     expect(operation.expression).toBe(build_all_expression(settings()));

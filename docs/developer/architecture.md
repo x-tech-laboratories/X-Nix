@@ -27,6 +27,12 @@ A runner's unit has `ExitType=cgroup`, so it lasts while the switch's watchdog d
 either service stops only the main process, so a runner started by an older agent inside the agent's unit survives the
 switch that upgrades it; the server follows each run's output again from where it stopped.
 
+A runner writes its output to `out` a whole line at a time. A line printed again right after itself is written once,
+followed by how many more times it came, and only a new line counts as output for the stall notes, so a run stuck
+printing the same line still gets them. Past 256 MiB only marker lines are written. On start and each minute after, the
+runner also removes any Nix fetcher lock Nix marked stale but left in place (a `.lock` file under
+`~/.cache/nix/fetcher-locks` with content), which otherwise keeps every fetch of that input waiting forever.
+
 ## Design rules
 
 These hold everywhere in the code; a change that breaks one needs a good reason.

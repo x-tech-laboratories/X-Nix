@@ -11,7 +11,7 @@ import { cache_build, cache_build_all, cache_check, cache_push, nix_store } from
 import { announce_marker_token, type Context, type ProgramResult, type RunProgram, type StreamUse } from "../src/agent/programs.ts";
 import { cache_settings, type CacheSettings } from "../src/server/config.ts";
 import { build_all_operation, build_operation, check_operation, parse_report, push_operation } from "../src/server/nixos/attic.ts";
-import type { CacheCheckOperation, CacheSettings as CacheSpec } from "../src/shared/operations.ts";
+import type { CacheBuildAllOperation, CacheBuildOperation, CacheCheckOperation, CachePushOperation, CacheSettings as CacheSpec } from "../src/shared/operations.ts";
 
 const alpha = `/nix/store/${"a".repeat(32)}-nixos-system-Alpha`;
 const beta = `/nix/store/${"b".repeat(32)}-nixos-system-Beta`;
@@ -180,26 +180,26 @@ describe("build and push", () => {
 
   it("report the built target, keeping a failed build's status", async () => {
     const ran = quiet({ exit_code: 1, stdout: `${alpha}\n` });
-    expect(await cache_build(ran.context, build_operation(settings({ build_args: [] }), "Alpha"))).toBe(1);
+    expect(await cache_build(ran.context, (build_operation(settings({ build_args: [] }), "Alpha").operation as CacheBuildOperation))).toBe(1);
     expect(parse_report(ran.output(), null).targets.get("Alpha")).toEqual({ target: alpha, built: "1", own: "1", missing: [] });
   });
 
   it("push what a build made before reporting, and fail the build when the push fails", async () => {
     const ran = quiet({ stdout: `${alpha}\n` }, { exit_code: 1 });
-    expect(await cache_build(ran.context, build_operation(settings({ push_command: "attic push fleet" }), "Alpha"))).toBe(1);
+    expect(await cache_build(ran.context, (build_operation(settings({ push_command: "attic push fleet" }), "Alpha").operation as CacheBuildOperation))).toBe(1);
     expect(ran.calls).toContainEqual(["/bin/sh", "-c", 'attic push fleet "$1"', "x-nix-push", alpha]);
     expect(parse_report(ran.output(), null).targets.get("Alpha")?.target).toBe(alpha);
   });
 
   it("push nothing when the build failed", async () => {
     const ran = quiet({ exit_code: 1 });
-    expect(await cache_build(ran.context, build_operation(settings({ push_command: "attic push fleet" }), "Alpha"))).toBe(1);
+    expect(await cache_build(ran.context, (build_operation(settings({ push_command: "attic push fleet" }), "Alpha").operation as CacheBuildOperation))).toBe(1);
     expect(ran.calls.some((argv) => argv[0] === "/bin/sh")).toBe(false);
   });
 
   it("push the row's store path, the push's status being the run's", async () => {
     const ran = quiet(undefined, { exit_code: 2 });
-    expect(await cache_push(ran.context, push_operation(settings({ push_command: "attic push fleet" }), "Alpha", alpha))).toBe(2);
+    expect(await cache_push(ran.context, (push_operation(settings({ push_command: "attic push fleet" }), "Alpha", alpha).operation as CachePushOperation))).toBe(2);
     expect(ran.calls[0]).toEqual(["/bin/sh", "-c", 'attic push fleet "$1"', "x-nix-push", alpha]);
     expect(parse_report(ran.output(), null).targets.get("Alpha")?.target).toBe(alpha);
   });
@@ -233,7 +233,7 @@ describe("build all", () => {
       `{"attr":"t2","attrPath":["t2"],"error":"error: attribute 'x' missing\\n at flake.nix:3"}`,
     ]);
     const ran = builds_and_inspects();
-    const operation = build_all_operation(settings({ build_args: [], configurations: ["Alpha", "Beta"], installables: { Broken: "x" }, eval_jobs_bin: program }));
+    const operation = (build_all_operation(settings({ build_args: [], configurations: ["Alpha", "Beta"], installables: { Broken: "x" }, eval_jobs_bin: program })).operation as CacheBuildAllOperation);
 
     expect(await cache_build_all(ran.context, operation)).toBe(1);
 
@@ -250,13 +250,13 @@ describe("build all", () => {
   it("pushes each target it built, and fails a target whose push fails", async () => {
     const { program } = fake_eval_jobs([`{"attr":"t0","drvPath":"/nix/store/aaaa-alpha.drv","outputs":{"out":"${alpha}"}}`]);
     const ran = builds_and_inspects({ exit_code: 1 });
-    await cache_build_all(ran.context, build_all_operation(settings({ build_args: [], push_command: "false", eval_jobs_bin: program })));
+    await cache_build_all(ran.context, (build_all_operation(settings({ build_args: [], push_command: "false", eval_jobs_bin: program })).operation as CacheBuildAllOperation));
     expect(parse_report(ran.output(), null).targets.get("Alpha")?.build).toBe("push_failed");
   });
 
   it("says plainly when nix-eval-jobs is missing", async () => {
     const ran = builds_and_inspects();
-    expect(await cache_build_all(ran.context, build_all_operation(settings({ eval_jobs_bin: "/nonexistent/nix-eval-jobs" })))).toBe(127);
+    expect(await cache_build_all(ran.context, (build_all_operation(settings({ eval_jobs_bin: "/nonexistent/nix-eval-jobs" })).operation as CacheBuildAllOperation))).toBe(127);
     expect(ran.errors()).toContain("/nonexistent/nix-eval-jobs is not installed on this host");
   });
 });

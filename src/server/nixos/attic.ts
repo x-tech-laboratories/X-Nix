@@ -14,7 +14,7 @@
 import { worse, type CacheSettings, type Status } from "../config.ts";
 import {
   accepted_prefix, flake_report_name, nix_string, report_mark, type CacheBuildAllOperation, type CacheBuildOperation, type CacheCheckOperation, type CachePushOperation,
-  type CacheTarget, type CacheSettings as CacheSpec, type Operation,
+  type CacheTarget, type CacheSettings as CacheSpec, type Operation, type TimedOperation,
 } from "../../shared/operations.ts";
 import { is_store_path, progress_args, timed } from "./commands.ts";
 import { local_path } from "./flake.ts";
@@ -123,14 +123,17 @@ export function check_operation(settings: CacheSettings): Operation {
   return timed(settings.timeout, check);
 }
 
-// Builds one target from the flake's latest revision, pushes what it built when there is a push_command, then checks it.
-export function build_operation(settings: CacheSettings, name: string): CacheBuildOperation {
-  return { kind: "cache_build", cache: building_spec(settings), target: target_of(settings, name) };
+// Builds one target from the flake's latest revision, pushes what it built when there is a push_command, then checks it,
+// stopped once it runs past `build_timeout`.
+export function build_operation(settings: CacheSettings, name: string): TimedOperation {
+  const build: CacheBuildOperation = { kind: "cache_build", cache: building_spec(settings), target: target_of(settings, name) };
+  return timed(settings.build_timeout, build);
 }
 
-// Pushes one target's store path, then checks it again; the push's status is the run's.
-export function push_operation(settings: CacheSettings, name: string, path: string): CachePushOperation {
-  return { kind: "cache_push", cache: spec(settings), target: target_of(settings, name), path };
+// Pushes one target's store path, then checks it again; the push's status is the run's. Stopped past `build_timeout`.
+export function push_operation(settings: CacheSettings, name: string, path: string): TimedOperation {
+  const push: CachePushOperation = { kind: "cache_push", cache: spec(settings), target: target_of(settings, name), path };
+  return timed(settings.build_timeout, push);
 }
 
 // One attribute set of every target's derivation, keyed t0, t1 and so on in the order of the targets.
@@ -139,12 +142,13 @@ export function build_all_expression(settings: CacheSettings): string {
   return `let flake = builtins.getFlake ${nix_string(settings.flake)}; in { ${entries} }`;
 }
 
-// Evaluates and builds every target, then checks each, failing when any target did not build.
-export function build_all_operation(settings: CacheSettings): CacheBuildAllOperation {
-  return {
+// Evaluates and builds every target, then checks each, failing when any target did not build; stopped past `build_timeout`.
+export function build_all_operation(settings: CacheSettings): TimedOperation {
+  const build_all: CacheBuildAllOperation = {
     kind: "cache_build_all", cache: building_spec(settings), targets: targets(settings).map(([name]) => target_of(settings, name)),
     eval_jobs: settings.eval_jobs_bin, eval_workers: settings.eval_workers, expression: build_all_expression(settings),
   };
+  return timed(settings.build_timeout, build_all);
 }
 
 // ── Reports ──────────────────────────────────────────────────────────────────

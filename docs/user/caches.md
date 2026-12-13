@@ -83,6 +83,7 @@ read with one, so it shows the status it answered with.
 | `interval`       | `1h`                              | How often the check runs.                                               |
 | `job_poll`       | `30s`                             | How often a running job is read.                                        |
 | `timeout`        | `30m`                             | How long a check may run.                                               |
+| `build_timeout`  | `8h`                              | How long a build, Build all or push may run.                            |
 | `nix_bin`        | `nix`                             | The nix program.                                                        |
 | `nix_args`       | flakes enabled                    | Arguments before every nix command.                                     |
 | `build_args`     | `--keep-going --print-build-logs` | Arguments for Build.                                                    |

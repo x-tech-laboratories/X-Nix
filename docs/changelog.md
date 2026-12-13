@@ -10,6 +10,10 @@ version.
 
 ## Unreleased
 
+### 2026-12-12
+
+- fix(agent): clear stale Nix fetcher locks, collapse repeated output lines, cap a run's output, and time out updates and builds
+
 ### 2026-12-01
 
 - test: raise the coverage floor to 76% lines and 68% branches

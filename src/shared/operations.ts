@@ -519,7 +519,7 @@ export const media_mark = "@@x-nix-media";
 export const markers_mark = "@@x-nix-markers";
 
 // What every mark starts with, so copied output can be kept from being read as marker lines.
-const mark_start = "@@x-nix-";
+export const mark_start = "@@x-nix-";
 
 // How many random bytes a marker token holds.
 const marker_token_bytes = 16;
