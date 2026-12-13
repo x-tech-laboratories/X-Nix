@@ -414,12 +414,14 @@ export class Fleet {
     }
     if (run.staged) run.current_stage = this.next_stage(run, now);
 
-    let active = run.hosts.filter((host) => active_states.has(host.state)).length;
-    for (const host of run.hosts) {
-      if (active >= run.parallel || (run.staged && run.hosts.some((candidate) => candidate.state === "failed"))) break;
-      if (host.state !== "queued" || host.stage !== run.current_stage) continue;
-      await this.start_host(run, host);
-      if (active_states.has(host.state)) active++;
+    // The free slots are filled at once rather than host after host, so a stage of many hosts starts together; a start
+    // that fails leaves its slot for the next round, and in a staged run a failure starts no more.
+    for (;;) {
+      if (run.staged && run.hosts.some((candidate) => candidate.state === "failed")) break;
+      const free = run.parallel - run.hosts.filter((host) => active_states.has(host.state)).length;
+      const next = run.hosts.filter((host) => host.state === "queued" && host.stage === run.current_stage).slice(0, Math.max(0, free));
+      if (next.length === 0) break;
+      await Promise.all(next.map((host) => this.start_host(run, host)));
     }
 
     if (!run.hosts.some((host) => host.state === "queued" || active_states.has(host.state))) this.finish_run(run, now);
