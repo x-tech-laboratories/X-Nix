@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- perf(switch): a switch on the host that builds its own system activates the evaluated system when its store or the cache already holds it, instead of evaluating and building the flake again
 - test: raise the coverage floor to 70% of branches
 - test: raise the coverage floor to 78% of lines and 64% of functions
 - test: cover the page table's lazily loaded views and titles, and the host rows and closure titles moved out of the views
