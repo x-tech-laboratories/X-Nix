@@ -11,74 +11,6 @@ import { migrate, type MigrationStep, type SqlDatabase } from "@x-tech-laborator
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-export type JobKind =
-  | "eval" | "update" | "build" | "switch" | "boot" | "test" | "dry-activate" | "rollback" | "diff" | "reboot" | "collect" | "check" | "build-target"
-  | "build-all" | "push" | "next-boot" | "install" | "media";
-export type JobState = "running" | "succeeded" | "failed";
-export type EventLevel = "info" | "warning" | "error";
-
-export interface Job {
-  id: number;
-  deployment_id: string;
-  kind: JobKind;
-  command: string;
-  // The host whose agent runs it; the server's own when null.
-  agent: string | null;
-  run_id: string | null;
-  state: JobState;
-  exit_code: number | null;
-  error: string | null;
-  // The last line it printed, shown while it runs.
-  progress: string | null;
-  // A build's live progress as JSON, read from nix's structured log; null for any other job.
-  live: string | null;
-  // How many bytes of the run's output have been copied into the job.
-  output_offset: number;
-  // How long the job's output is, in characters as JavaScript counts them, and how many times its middle was cut, which
-  // moves what follows; a page that reads the output from where it left off starts again when the count changes.
-  output_length: number;
-  output_cuts: number;
-  // What started it: a person, a schedule, or an automatic switch.
-  trigger: string;
-  started_epoch: number;
-  finished_epoch: number | null;
-}
-
-export interface JobWithOutput extends Job {
-  output: string;
-}
-
-// A job with its output from a point on.
-export interface JobWithOutputFrom extends JobWithOutput {
-  // Where the output given starts in the job's whole output.
-  output_from: number;
-}
-
-// A file a build made, from its Hydra build products.
-export interface BuildProduct {
-  type: string;
-  subtype: string;
-  path: string;
-  name: string;
-  // Null unless it was a regular file inside the build's store path, which alone may be downloaded.
-  size_bytes: number | null;
-}
-
-// One target a build job built, or tried to.
-export interface BuildRecord {
-  id: number;
-  job_id: number;
-  // The deployment or cache the job ran for.
-  owner_id: string;
-  target: string;
-  agent: string | null;
-  store_path: string | null;
-  succeeded: boolean;
-  started_epoch: number;
-  finished_epoch: number;
-  products: BuildProduct[];
-}
-
 export interface BuildFilter {
   owner_id?: string;
   target?: string;
@@ -87,16 +19,9 @@ export interface BuildFilter {
 
 // A reading taken over time, such as a host's store use, kept for charts.
 export { metric_names } from "../shared/action_ids.ts";
-import { metric_names } from "../shared/action_ids.ts";
-
-export type Metric = (typeof metric_names)[number];
-
-export interface Sample {
-  owner_id: string;
-  metric: Metric;
-  epoch: number;
-  value: number;
-}
+import type { BuildProduct } from "../shared/facts.ts";
+import type { EventLevel, JobKind, JobState, Job, JobWithOutput, JobWithOutputFrom, BuildRecord, Metric, Sample, EventRow, ProvisionedAgent } from "../shared/api_types.ts";
+export type { EventLevel, JobKind, JobState, Job, JobWithOutput, JobWithOutputFrom, BuildRecord, Metric, Sample, EventRow, ProvisionedAgent } from "../shared/api_types.ts";
 
 export interface SampleFilter {
   // Every owner's when left out.
@@ -145,14 +70,6 @@ export interface PruneCounts {
   builds: number;
   events: number;
   fleet_runs: number;
-}
-
-export interface EventRow {
-  id: number;
-  deployment_id: string;
-  epoch: number;
-  level: EventLevel;
-  message: string;
 }
 
 // ── Store ────────────────────────────────────────────────────────────────────
@@ -282,14 +199,6 @@ const migrations: MigrationStep[] = [
 ];
 
 const job_columns = "id, deployment_id, kind, command, agent, run_id, state, exit_code, error, progress, live, output_offset, output_length, output_cuts, trigger, started_epoch, finished_epoch";
-
-// The agent key of a host X-Nix installed, accepted beside the keys the config declares.
-export interface ProvisionedAgent {
-  host: string;
-  public_line: string;
-  job_id: number;
-  added_epoch: number;
-}
 
 export interface JobFilter {
   deployment_id?: string;

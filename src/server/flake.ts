@@ -10,7 +10,6 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-
 import { format_age, format_duration } from "@x-tech-laboratories/x-app/durations";
 
 import type { AgentPool } from "./agents/agent.ts";
@@ -22,33 +21,10 @@ import { can_update, metadata_operation, remote_heads_operation, update_operatio
 import { parse_metadata, resolve_ref, short_revision, type LockedInput } from "./nixos/flake.ts";
 import { follow_job, launch_job, record_failed_job, type LaunchRequest, type Launched } from "./runs.ts";
 import type { Job, Store } from "./store.ts";
+import type { FlakeReading, UpdateOutcome } from "../shared/api_types.ts";
+export type { FlakeReading, UpdateOutcome } from "../shared/api_types.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
-
-// What the last read of the flake found.
-export interface FlakeReading {
-  status: Status;
-  checked_epoch: number;
-  messages: Message[];
-  revision: string | null;
-  last_modified_epoch: number | null;
-  oldest_input: string | null;
-  inputs_last_modified_epoch: number | null;
-  inputs: LockedInput[];
-  // Why the last read failed, or null when it worked.
-  metadata_error: string | null;
-  // The host that read it, the server's own when null; absent from older readings.
-  host?: string | null;
-}
-
-// How the last update ended.
-export interface UpdateOutcome {
-  job_id: number;
-  succeeded: boolean;
-  finished_epoch: number;
-  // Its last line: the commit it pushed, or that every input was already current.
-  summary: string;
-}
 
 // What the flake remembers between cycles.
 export interface FlakeState {

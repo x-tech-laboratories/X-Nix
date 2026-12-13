@@ -11,13 +11,12 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-
 import { format_duration } from "@x-tech-laboratories/x-app/durations";
 
 import type { AgentPool } from "./agents/agent.ts";
 import { record_builds } from "./builds.ts";
 import { probe_cache_server, type CacheServerReading, type Fetcher } from "./cache_server.ts";
-import { level_of_status, type CacheSettings, type Status } from "./config.ts";
+import { level_of_status, type CacheSettings } from "./config.ts";
 import type { Message } from "./deployment.ts";
 import {
   build_all_operation, build_operation, check_operation, parse_report, push_operation, report_mark, rows_status, target_row, targets, type Report, type TargetRow,
@@ -35,35 +34,8 @@ import type { Job, JobKind, JobWithOutput, Store } from "./store.ts";
 
 export { cache_action_ids, type CacheActionId } from "../shared/action_ids.ts";
 import type { CacheActionId } from "../shared/action_ids.ts";
-
-
-// How the last Build all ended for each target: ok, failed, push_failed, eval_failed or not_reported.
-export interface BuildAllOutcome {
-  job_id: number;
-  finished_epoch: number;
-  results: { name: string; result: string; seconds: number | null }[];
-}
-
-// What the last finished check found.
-export interface CacheReading {
-  status: Status;
-  checked_epoch: number;
-  messages: Message[];
-  revision: string | null;
-  rows: TargetRow[];
-  // Absent from readings saved before Build all existed.
-  build_all?: BuildAllOutcome | null;
-  // When the rows were last evaluated, which a check that could not run leaves alone; absent from older readings.
-  evaluated_epoch?: number | null;
-  // When the flake last changed and its oldest locked input, from the last check's metadata.
-  flake?: CheckedFlake | null;
-}
-
-export interface CheckedFlake {
-  last_modified_epoch: number | null;
-  oldest_input: string | null;
-  inputs_last_modified_epoch: number | null;
-}
+import type { CheckedFlake, BuildAllOutcome, CacheReading } from "../shared/api_types.ts";
+export type { CheckedFlake, BuildAllOutcome, CacheReading } from "../shared/api_types.ts";
 
 export interface CacheActionOutcome {
   ok: boolean;

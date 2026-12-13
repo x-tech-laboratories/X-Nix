@@ -13,6 +13,8 @@ import { timed_out_exit_code } from "./nixos/commands.ts";
 import { rollback_signal_operation, switch_verdict, watch_token } from "./nixos/switch.ts";
 import { command_marker_token, innermost, operation_of, with_marker_token, type Operation } from "../shared/operations.ts";
 import type { Job, JobKind, Store } from "./store.ts";
+import type { AgentRunView } from "../shared/api_types.ts";
+export type { AgentRunView } from "../shared/api_types.ts";
 
 // ── Following ────────────────────────────────────────────────────────────────
 
@@ -228,11 +230,6 @@ async function hard_stop(store: Store, agents: AgentPool, job: Job, by: string, 
 }
 
 // ── A host's runs ────────────────────────────────────────────────────────────
-
-// A long run on a host's agent, with the job that follows it, or null for a run no job knows, such as one left behind.
-export interface AgentRunView extends LongRun {
-  job: Pick<Job, "id" | "deployment_id" | "kind" | "state"> | null;
-}
 
 // Every long run a host's agent holds, newest first; reaching the agent does not wake its host.
 export async function agent_runs(store: Store, agents: AgentPool, host: string): Promise<AgentRunView[]> {

@@ -9,6 +9,8 @@
 import type { PlannedPath } from "../../shared/build_plan.ts";
 import type { DerivationsOperation } from "../../shared/operations.ts";
 import { store_path_name as path_name, strip_colours } from "../../shared/text.ts";
+import type { BuildProgress } from "../../shared/api_types.ts";
+export type { Activity, BuildProgress } from "../../shared/api_types.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -25,33 +27,6 @@ const id_pattern = /[{,]"id":(\d+)/;
 
 // The longest line read as nix's structured log; a longer one, or a line not ended past it, is kept as plain text.
 export const max_log_line_length = 2 ** 20;
-
-export interface Activity {
-  type: number;
-  name: string;
-  // The derivation it builds or the path it fetches; absent from progress read before builds kept it.
-  path?: string;
-  phase: string | null;
-}
-
-export interface BuildProgress {
-  // Builds and downloads that have ended, whether or not they succeeded.
-  builds_done: number;
-  builds_failed: number;
-  builds_expected: number | null;
-  downloads_done: number;
-  downloads_expected: number | null;
-  // What is going on now, by nix's activity id; only builds and downloads are kept.
-  activities: Record<string, Activity>;
-  // The ids of the activities whose progress counts the whole build's builds or downloads.
-  totals: Record<string, "builds" | "downloads">;
-  // What nix plans to build and fetch, by store path.
-  planned: Record<string, PlannedPath>;
-  // Which of nix's plan lists the messages are going through.
-  listing: "build" | "fetch" | null;
-  // The start of a line not yet ended by a newline.
-  carry: string;
-}
 
 export function empty_progress(): BuildProgress {
   return { builds_done: 0, builds_failed: 0, builds_expected: null, downloads_done: 0, downloads_expected: null, activities: {}, totals: {}, planned: {}, listing: null, carry: "" };
@@ -279,5 +254,4 @@ function names_failed_builder(message: string): boolean {
 function derivation_name(path: string): string {
   return path_name(path).replace(/\.drv$/, "");
 }
-
 

@@ -25,61 +25,8 @@ import { command_marker_token } from "../shared/operations.ts";
 
 export { fleet_action_ids, type FleetActionId } from "../shared/action_ids.ts";
 import { fleet_action_ids, type FleetActionId } from "../shared/action_ids.ts";
-
-
-// Verifying is a switched host waiting to read as in sync before a staged rollout moves on.
-export type FleetHostState = "queued" | "running" | "verifying" | "succeeded" | "failed" | "skipped";
-
-export type FleetRunState = "running" | "succeeded" | "failed" | "stopped";
-
-export interface FleetHost {
-  deployment_id: string;
-  name: string;
-  // The index of the stage the host belongs to; every host is in stage 0 of a run that is not staged.
-  stage: number;
-  state: FleetHostState;
-  job_id: number | null;
-  message: string | null;
-  started_epoch: number | null;
-  // When the switch ended, from which the host must read as in sync.
-  verify_since_epoch: number | null;
-  finished_epoch: number | null;
-}
-
-// A finished stage the run holds at before the next: soaking until a time, and waiting for approval when the run needs it.
-export interface StageGate {
-  stage: number;
-  soak_until_epoch: number;
-  approved: boolean;
-  approved_by: string | null;
-}
-
-export interface FleetRun {
-  id: number;
-  action: FleetActionId;
-  // What picked the hosts, as a selector or the list of ids.
-  selector: string;
-  staged: boolean;
-  // The stage selectors in order, and a last stage for hosts no selector named when there are any.
-  stages: string[];
-  parallel: number;
-  state: FleetRunState;
-  current_stage: number;
-  stop_requested: boolean;
-  // The jobs a stop ended while they ran, whose hosts read as skipped rather than failed; absent before any was.
-  stopped_jobs?: number[];
-  // How long each finished stage soaks, and whether the next needs approval; absent from runs started before either was kept.
-  soak?: number;
-  approve?: boolean;
-  // The finished stage the run holds at, or null while none does.
-  gate?: StageGate | null;
-  // Who started it; absent from runs started before it was kept.
-  started_by?: string;
-  started_epoch: number;
-  finished_epoch: number | null;
-  message: string | null;
-  hosts: FleetHost[];
-}
+import type { FleetHostState, FleetHost, StageGate, FleetRun, FleetOutcome } from "../shared/api_types.ts";
+export type { FleetHostState, FleetRunState, FleetHost, StageGate, FleetRun, FleetOutcome } from "../shared/api_types.ts";
 
 export interface FleetRequest {
   action?: unknown;
@@ -90,12 +37,6 @@ export interface FleetRequest {
   parallel?: unknown;
   soak?: unknown;
   approve?: unknown;
-}
-
-export interface FleetOutcome {
-  ok: boolean;
-  message: string;
-  run: FleetRun | null;
 }
 
 export interface FleetOptions {

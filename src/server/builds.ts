@@ -12,7 +12,8 @@ import { Readable } from "node:stream";
 import type { Agent, AgentPool } from "./agents/agent.ts";
 import { read_facts, type LocatedFile } from "../shared/facts.ts";
 import { is_store_path, type Operation } from "../shared/operations.ts";
-import type { BuildRecord, BuildProduct, Job, Store } from "./store.ts";
+import type { BuildRecord, Job, Store } from "./store.ts";
+import type { BuildProduct } from "../shared/facts.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 

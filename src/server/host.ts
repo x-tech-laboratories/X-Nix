@@ -8,11 +8,10 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-
 import type { AgentPool, RunResult } from "./agents/agent.ts";
-import { level_of_status, type DeploymentSettings, type HostSettings, type Status } from "./config.ts";
+import { level_of_status, type DeploymentSettings, type HostSettings } from "./config.ts";
 import { latest_slot, type Message } from "./deployment.ts";
-import { boot_probe_operation, next_boot_operation, parse_boot, type Boot } from "./nixos/boot.ts";
+import { boot_probe_operation, next_boot_operation, parse_boot } from "./nixos/boot.ts";
 import { reboot_operation } from "./nixos/commands.ts";
 import {
   assess_store, collect_operation, finished_collection, fold_collection, observed_collection, parse_gc_probe, store_probe_operation, unread_store,
@@ -28,26 +27,8 @@ import { command_marker_token, type Operation } from "../shared/operations.ts";
 export { host_action_ids, type HostActionId } from "../shared/action_ids.ts";
 import type { HostActionId } from "../shared/action_ids.ts";
 import { clip } from "../shared/text.ts";
-
-
-// What the last cycle read from the host.
-export interface HostReading {
-  // The store's status, or online when the store is not watched.
-  status: Status;
-  checked_epoch: number;
-  // Null when the store is not watched.
-  store: StoreReading | null;
-  // Null when the boot entries are not read, or never could be.
-  boot: Boot | null;
-}
-
-// What the host remembers between cycles.
-export interface HostState {
-  // The last garbage collection seen, kept after the journal has rotated past it.
-  last_collection: Collection | null;
-  // The last daily collection slot handled.
-  scheduled_collection?: number;
-}
+import type { HostReading, HostState } from "../shared/api_types.ts";
+export type { HostReading, HostState } from "../shared/api_types.ts";
 
 export interface HostActionOutcome {
   ok: boolean;

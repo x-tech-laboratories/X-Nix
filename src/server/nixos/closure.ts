@@ -11,51 +11,10 @@ import { nix } from "./commands.ts";
 import { finite_number, strip_colours } from "../../shared/text.ts";
 
 export { diff_mark, is_store_path } from "../../shared/operations.ts";
+import type { PackageChange, ClosureDiff, ClosurePath, ClosureTree } from "../../shared/api_types.ts";
+export type { PackageChange, ClosureDiff, ClosurePath, ClosureTree } from "../../shared/api_types.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
-
-export interface PackageChange {
-  name: string;
-  from: string[];
-  to: string[];
-  // How much the package's own paths grew, in bytes; negative when they shrank.
-  size_delta_bytes: number | null;
-}
-
-export interface ClosureDiff {
-  from: string;
-  to: string;
-  checked_epoch: number;
-  // The job that holds the diff's whole output.
-  job_id: number | null;
-  // Whether the new closure is in the host's store, without which nothing could be compared.
-  built: boolean;
-  added: PackageChange[];
-  removed: PackageChange[];
-  changed: PackageChange[];
-  // Packages whose version stayed but whose size changed.
-  resized: PackageChange[];
-  closure_before_bytes: number | null;
-  closure_after_bytes: number | null;
-  // nix-diff's account of the derivations, when no package changed but the paths differ.
-  derivation_diff: string | null;
-  // Why something could not be compared, such as nix-diff missing.
-  note: string | null;
-  error: string | null;
-}
-
-export interface ClosurePath {
-  path: string;
-  nar_size: number;
-  closure_size: number;
-  // The paths it refers to, as indexes into the list, itself left out.
-  references: number[];
-}
-
-export interface ClosureTree {
-  root: string;
-  paths: ClosurePath[];
-}
 
 // ── Diff ─────────────────────────────────────────────────────────────────────
 
@@ -195,5 +154,4 @@ function path_info_entries(json: string): PathInfoEntry[] {
 function full_path(path: string): string {
   return path.startsWith("/") ? path : `/nix/store/${path}`;
 }
-
 

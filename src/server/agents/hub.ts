@@ -9,7 +9,7 @@ import type { KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { AgentKeyError, parse_private_key } from "@x-tech-laboratories/x-app-agent/keys";
-import { AgentHub, type AgentStatus, type HubOptions } from "@x-tech-laboratories/x-app/server/agents/hub";
+import { AgentHub, type HubOptions } from "@x-tech-laboratories/x-app/server/agents/hub";
 import type { LocalAgent } from "@x-tech-laboratories/x-app/server/agents/local";
 
 import { x_nix_app } from "../../shared/agent_protocol.ts";
@@ -17,6 +17,8 @@ import type { Operation } from "../../shared/operations.ts";
 import type { AgentPool } from "./agent.ts";
 
 export { close_codes, type AgentStatus } from "@x-tech-laboratories/x-app/server/agents/hub";
+import type { AgentEntry, ServerKeyView } from "../../shared/api_types.ts";
+export type { ServerKeyView } from "../../shared/api_types.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 
@@ -39,12 +41,6 @@ const absences = new WeakMap<Hub, Absences>();
 
 // The comment the server's public line carries where the page shows it.
 const server_key_comment = "x-nix-server";
-
-// The server's public key as an operator copies it into each agent's serverPublicKeys.
-export interface ServerKeyView {
-  public_line: string;
-  fingerprint: string;
-}
 
 export class ServerKeyError extends Error {
   constructor(message: string) {
@@ -111,7 +107,7 @@ export function create_hub(pool: AgentPool, local: LocalAgent<Operation> | null,
 }
 
 // Each host with a declared key, and its agent's status when connected.
-export function agent_statuses(hub: Hub): { host: string; status: AgentStatus | null }[] {
+export function agent_statuses(hub: Hub): AgentEntry[] {
   return hub.declared_hosts().map((host) => ({ host, status: hub.status(host) }));
 }
 

@@ -1,6 +1,8 @@
 // Reads flake references and the JSON `nix flake metadata` prints.
 
 import { finite_number } from "../../shared/text.ts";
+import type { InputRemote, LockedInput } from "../../shared/api_types.ts";
+export type { InputRemote, LockedInput } from "../../shared/api_types.ts";
 
 // ── References ───────────────────────────────────────────────────────────────
 
@@ -146,23 +148,6 @@ export interface FlakeMetadata {
   inputs_last_modified_epoch: number | null;
   // The flake's own inputs, as its lock holds them.
   inputs: LockedInput[];
-}
-
-export interface LockedInput {
-  name: string;
-  // Where it comes from, such as github:NixOS/nixpkgs, or the input it follows, such as nixpkgs.
-  source: string | null;
-  follows: string | null;
-  revision: string | null;
-  last_modified_epoch: number | null;
-  // The Git remote and ref the input follows, or null for one that follows nothing a remote can be asked about.
-  remote?: InputRemote | null;
-}
-
-export interface InputRemote {
-  url: string;
-  // The branch or tag, or null for the remote's default branch.
-  ref: string | null;
 }
 
 export function parse_metadata(raw: string): FlakeMetadata | null {

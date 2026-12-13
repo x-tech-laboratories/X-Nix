@@ -39,7 +39,7 @@ import { busy_deployment_kinds, type Host } from "./host.ts";
 import { build_operation as cache_build_operation, parse_report } from "./nixos/attic.ts";
 import { level_of_status, worse, type DeploymentSettings, type Status, type TimeOfDay } from "./config.ts";
 import {
-  closure_operation, closure_size_operation, closure_sizes, diff_operation, is_store_path, parse_closure, parse_diff, type ClosureDiff, type ClosureTree,
+  closure_operation, closure_size_operation, closure_sizes, diff_operation, is_store_path, parse_closure, parse_diff, type ClosureTree,
 } from "./nixos/closure.ts";
 import {
   build_operation, cache_holds_operation, eval_operation, split_eval_output, switch_modes, type SwitchMode,
@@ -61,105 +61,14 @@ import {
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-export type ScheduledKind = "build";
 export { action_ids, type ActionId } from "../shared/action_ids.ts";
 import type { ActionId } from "../shared/action_ids.ts";
 import { clip } from "../shared/text.ts";
-
+import type { GenerationSize, Message, Reading, ScheduledKind, Evaluation, SwitchStep, SwitchWait, DiffOutcome, ActionOutcome } from "../shared/api_types.ts";
+export type { Message, Reading, ScheduledKind, Evaluation, SwitchStep, SwitchWait, DiffOutcome, ActionOutcome } from "../shared/api_types.ts";
 
 // The actions that run as a job of their own kind.
 type JobAction = Exclude<ActionId, "reboot">;
-
-// The last evaluation and what the deployment remembers between cycles.
-export interface Evaluation {
-  evaluated_epoch: number | null;
-  target: string | null;
-  eval_error: string | null;
-  // The evaluating host never answered, which measures nothing, unlike an evaluation that ran and failed.
-  eval_unreachable: boolean;
-  metadata_error: string | null;
-  flake_revision: string | null;
-  // The host that read flake_revision, the server's own when null; absent when unknown.
-  evaluated_on?: string | null;
-  flake_last_modified_epoch: number | null;
-  oldest_input: string | null;
-  inputs_last_modified_epoch: number | null;
-  drift_target: string | null;
-  drift_since_epoch: number | null;
-  auto_switch_target: string | null;
-  // The last slot of each daily job that has been handled.
-  scheduled: Partial<Record<ScheduledKind, number>>;
-  // The pin set on the page, null to follow the branch head, or absent to use the settings' pin.
-  pin_override?: string | null;
-  // The last package diff between a running closure and a built one.
-  last_diff: ClosureDiff | null;
-  // A switch waiting on what it depends on before its run starts; absent when none waits.
-  switch_wait?: SwitchWait;
-  // The Build job held until no other system builds on its host; absent when none is held.
-  held_build?: number;
-  // A Build a newer revision stopped, started again once that revision is evaluated; absent when none waits.
-  superseded_build?: { trigger: string; revision: string; since_epoch: number };
-  // The evaluation's operation as JSON when it was launched, so a change of what is evaluated is evaluated afresh; absent
-  // from evaluations made before it was kept.
-  evaluated_operation?: string;
-  // A switch set for the next boot, and the system running when it was, until the host runs another; absent when none waits.
-  deferred_switch?: { reason: string; running: string | null };
-  // The units that failed to start in the system a switch kept, until the host runs another; running is that system once read.
-  units_failed?: { units: string; running: string | null };
-  // The revision the host has run in sync with since when; absent while it drifts.
-  in_sync?: { revision: string | null; since_epoch: number };
-  // The revision the last switch failed or rolled back at, and why; absent once a switch succeeds.
-  switch_failure?: { revision: string | null; reason: string };
-  // The target an automatic switch was last noted as held for, so each hold is noted once.
-  auto_switch_held?: string;
-  // The system the flake was last seen to build, at the revision it was evaluated at: recorded when the host runs the
-  // evaluated target or a switch succeeds, the system then filled in from the next reading. Absent when never seen.
-  flake_system?: { system: string | null; revision: string | null };
-}
-
-// What a switch waits on: a build on another host, or the system it built reaching the cache.
-export type SwitchStep = "build" | "push";
-
-// A switch job whose run starts once the steps it depends on have succeeded.
-export interface SwitchWait {
-  job_id: number;
-  step: SwitchStep;
-  // The step's own job, null until it starts or for a step that has none.
-  step_job_id: number | null;
-  // The store path the switch fetches from the cache, null until its build names it.
-  target: string | null;
-  // When the step began, so a wait for the cache gives up in time.
-  since_epoch: number;
-  // How much of the step's job output the switch's job already shows; absent for none.
-  copied?: number;
-}
-
-export interface Message {
-  level: EventLevel;
-  text: string;
-}
-
-// What the last cycle read from the host and made of it.
-export interface Reading {
-  status: Status;
-  checked_epoch: number;
-  messages: Message[];
-  hostname: string | null;
-  current: string | null;
-  booted: string | null;
-  version: string | null;
-  generation: number | null;
-  switched_epoch: number | null;
-  up_to_date: boolean | null;
-  reboot_required: boolean | null;
-  flake_reachable: boolean | null;
-}
-
-export interface ActionOutcome {
-  ok: boolean;
-  message: string;
-  job_id: number | null;
-}
 
 export interface DeploymentOptions {
   store: Store;
@@ -178,12 +87,6 @@ export interface DeploymentOptions {
   read_flake?: (flake_id: string) => void;
   // Why an automatic switch to this revision waits on other deployments, such as earlier fleet stages, or null when it need not.
   auto_switch_hold?: (deployment: Deployment, revision: string | null) => Message | null;
-}
-
-// What a request for the package diff answers: the diff, or why there is none.
-export interface DiffOutcome {
-  diff: ClosureDiff | null;
-  message: string | null;
 }
 
 const empty_evaluation: Evaluation = {
@@ -1548,7 +1451,7 @@ export class Deployment {
   }
 
   // The closure size of each system generation, newest first, leaving out any nix could not size.
-  async generation_sizes(): Promise<{ sizes: { generation: number; closure_size_bytes: number }[]; error: string | null }> {
+  async generation_sizes(): Promise<{ sizes: GenerationSize[]; error: string | null }> {
     const { generations, error } = await this.generations();
     if (error !== null) return { sizes: [], error };
     const paths = generations.map((generation) => generation.path).filter(is_store_path);

@@ -19,10 +19,12 @@ import type { ProvisioningSettings } from "./config.ts";
 import {
   install_operation, install_snippets, media_operation, missing_host_key, missing_tool_exit_code, parse_hardware_config, parse_install_record, parse_media_path,
   parse_media_record, source_refusal,
-  type InstallRecord, type InstallRequest, type MediaFormat,
+  type InstallRequest, type MediaFormat,
 } from "./nixos/provision.ts";
 import { follow_job, launch_job, new_run_id, type Launched } from "./runs.ts";
-import type { Job, JobKind, ProvisionedAgent, Store } from "./store.ts";
+import type { Job, JobKind, Store } from "./store.ts";
+import type { MediaFile, InstallView, MediaView, ProvisionedAgentView } from "../shared/api_types.ts";
+export type { MediaFile, InstallView, MediaView, ProvisionedAgentView } from "../shared/api_types.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -38,37 +40,6 @@ export interface MediaRequest {
   flake: string;
   configuration: string;
   format: MediaFormat;
-}
-
-export interface MediaFile {
-  // The file's path inside the built store path.
-  path: string;
-  size: number;
-}
-
-export interface InstallView {
-  job: Job;
-  record: InstallRecord | null;
-  hardware_config: string | null;
-  // Whether the new host's key is accepted now.
-  key_accepted: boolean;
-  snippets: { config_json: string; module_nix: string; host_nix: string } | null;
-}
-
-export interface MediaView {
-  job: Job;
-  format: MediaFormat | null;
-  flake: string | null;
-  configuration: string | null;
-  store_path: string | null;
-  // The files to download, or null when the build is not done or its result is gone.
-  files: MediaFile[] | null;
-}
-
-export interface ProvisionedAgentView extends ProvisionedAgent {
-  fingerprint: string;
-  // Whether a key the config declares for the same host overrides this one.
-  overridden: boolean;
 }
 
 export interface ProvisionerOptions {
