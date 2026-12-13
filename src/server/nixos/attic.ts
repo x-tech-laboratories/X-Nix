@@ -200,6 +200,11 @@ export function target_row(settings: CacheSettings, name: string, facts: TargetF
   return row;
 }
 
+// Whether the row's target evaluated and the cache was asked about it, but it is not built from the latest flake.
+export function not_built(row: TargetRow): boolean {
+  return row.built === false && row.eval_error === null && row.pushed === "No";
+}
+
 // The worst status of the rows.
 export function rows_status(rows: TargetRow[]): Status {
   return rows.reduce<Status>((status, row) => worse(status, row.status), "online");

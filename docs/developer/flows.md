@@ -180,6 +180,11 @@ evaluates afresh:
 
 ![A cache's cycle, cache_check on the cache host and Build all](/assets/diagrams/cache-cycle.png)
 
+After a finished check, `retry_push` may push one target, then `build_pending` starts Build all (trigger `pending`) when
+a row is `not_built` and no job runs. The revision it built is kept as `evaluation.pending_build` beside
+`scheduled_build`, so a revision is built this way once; `Cache.supersede()` records the new revision when it starts a
+`pending` Build all again.
+
 ## Fleet runs
 
 `src/server/fleet.ts`. Every running run is advanced every five seconds by `Fleet.advance()`, from the stored JSON.

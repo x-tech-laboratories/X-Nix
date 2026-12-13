@@ -202,6 +202,19 @@ describe("superseding a cache's jobs", () => {
     expect(again.id).not.toBe(outcome.job_id);
   });
 
+  it("starts a build_pending Build all again as pending, remembering the new revision as built", async () => {
+    const harness = make_cache({ build_pending: true });
+    const id = harness.store.create_job({ deployment_id: "fleet", kind: "build-all", command: "{}", agent: null, run_id: "pending-run", trigger: "pending", started_epoch: clock.now });
+    await harness.agent.start("pending-run", { kind: "probe" } as never);
+    clock.now += 60;
+
+    await harness.cache.supersede(newer);
+
+    expect(harness.store.job(id)).toMatchObject({ state: "failed", error: reason });
+    expect(harness.cache.running_job()).toMatchObject({ kind: "build-all", trigger: "pending" });
+    expect(harness.store.evaluation<{ pending_build: string }>("fleet")?.pending_build).toBe(newer);
+  });
+
   it("stops one target's build and builds that target again", async () => {
     const harness = make_cache();
     const outcome = await harness.cache.act("build", "host");
