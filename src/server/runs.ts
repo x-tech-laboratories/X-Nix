@@ -89,7 +89,7 @@ export interface StopOutcome {
   ok: boolean;
   message: string;
   job_id: number | null;
-  // Set when the job was a guarded switch past its activation, whose watchdog was told to roll back rather than the run stopped.
+  // Set when the job was a guarded switch whose watchdog had started, and whose watchdog was told to roll back rather than the run stopped.
   rolling_back?: boolean;
 }
 
@@ -109,8 +109,7 @@ interface RollingBack {
 const rolling_back = new Map<string, RollingBack>();
 
 // Stops a running job's long run on its agent, waiting for its processes to end, and the job's owner finishes it on its
-// next cycle; a guarded switch past its activation, whose watchdog lives in the run, has its watchdog told to roll back
-// instead, and is stopped outright only when that signal fails or no outcome comes within the watchdog's window.
+// next cycle; a guarded switch whose watchdog has started has its watchdog told to roll back instead, and is stopped outright only when that signal fails or no outcome comes within the watchdog's window.
 export async function stop_job(store: Store, agents: AgentPool, job_id: number, by: string, now: () => number): Promise<StopOutcome> {
   const job = store.job(job_id);
   if (job === null) return { ok: false, message: "No such job", job_id: null };
@@ -125,18 +124,20 @@ export async function stop_job(store: Store, agents: AgentPool, job_id: number, 
   if (pending !== undefined && now() < pending.deadline_epoch) {
     return refuse(`Job #${job_id} is rolling back, as ${pending.by} asked; it is stopped outright if no outcome has come by ${new Date(pending.deadline_epoch * 1000).toISOString()}`);
   }
-  const window = pending === undefined ? guarded_window(job.command, job.output) : null;
-  if (window !== null) {
-    const signalled = await signal_rollback(agents, job.agent, watch_token(job.command)!, `Stopped by ${by} after the activation`);
+  const guarded = pending === undefined ? guarded_window(job.command, job.output) : null;
+  const window = guarded?.seconds ?? null;
+  if (guarded !== null) {
+    const when = guarded.activated ? "after it activated" : "under its watchdog";
+    const signalled = await signal_rollback(agents, job.agent, watch_token(job.command)!, `Stopped by ${by} ${guarded.activated ? "after the activation" : "before the activation ended"}`);
     if (signalled === null) {
-      const deadline_epoch = now() + window;
+      const deadline_epoch = now() + guarded.seconds;
       rolling_back.set(job.run_id, { store, agents, job_id, by, deadline_epoch });
-      setTimeout(() => void stop_overdue_rollbacks(() => Math.max(now(), deadline_epoch)), window * 1000).unref();
-      store.append_output(job_id, `${by} stopped the switch after it activated; told its watchdog to roll back, and the job ends with its outcome\n`);
-      store.add_event(job.deployment_id, now(), "warning", `${by} stopped job #${job_id} (${job.kind}) after it activated; its watchdog rolls the host back`);
+      setTimeout(() => void stop_overdue_rollbacks(() => Math.max(now(), deadline_epoch)), guarded.seconds * 1000).unref();
+      store.append_output(job_id, `${by} stopped the switch ${when}; told its watchdog to roll back, and the job ends with its outcome\n`);
+      store.add_event(job.deployment_id, now(), "warning", `${by} stopped job #${job_id} (${job.kind}) ${when}; its watchdog rolls the host back`);
       return {
         ok: true, job_id, rolling_back: true,
-        message: `Job #${job_id} had activated under its watchdog, so the watchdog was told to roll back; the job ends with its outcome, or is stopped outright after ${window} seconds`,
+        message: `Job #${job_id} ${guarded.activated ? "had activated" : "was switching"} under its watchdog, so the watchdog was told to roll back; the job ends with its outcome, or is stopped outright after ${guarded.seconds} seconds`,
       };
     }
     store.append_output(job_id, `Could not tell the watchdog to roll back (${signalled}), so the run is stopped outright\n`);
@@ -159,17 +160,19 @@ export async function stop_overdue_rollbacks(now: () => number): Promise<void> {
   }
 }
 
-// How long a guarded switch that has activated without an outcome may take to end once its watchdog is told to roll
-// back, in seconds, or null for any other job.
-function guarded_window(command: string, output: string): number | null {
+// How long a guarded switch whose watchdog has started, without an outcome yet, may take to end once its watchdog is told
+// to roll back, in seconds, and whether it had activated; null for any other job. A switch stopped before its activation
+// ends is rolled back too, since stopping its run could leave the host half switched: the switch skips an activation
+// it has not begun, and its watchdog waits for one under way to end before it rolls back.
+function guarded_window(command: string, output: string): { seconds: number; activated: boolean } | null {
   if (watch_token(command) === null) return null;
   const operation = operation_of(command);
   const inner = operation === null ? null : innermost(operation);
   if (inner?.kind !== "switch" || !inner.watch) return null;
   const verdict = switch_verdict(output, command_marker_token(command));
-  if (!verdict.activated || verdict.outcome !== null) return null;
+  if (!(verdict.watching || verdict.activated) || verdict.outcome !== null) return null;
   // The run waits this long for the watchdog's outcome after the activation, which bounds the rollback too.
-  return inner.watch.activation_timeout + inner.watch.confirm_window + 120;
+  return { seconds: inner.watch.activation_timeout + inner.watch.confirm_window + 120, activated: verdict.activated };
 }
 
 // Tells a guarded switch's watchdog to roll back, answering null once it has, or why it could not.
@@ -182,7 +185,7 @@ async function signal_rollback(agents: AgentPool, host: string | null, token: st
   }
 }
 
-// Stops the run itself, ending every process in its unit, the watchdog of a guarded switch among them.
+// Stops the run itself, ending every process in its unit; a guarded switch's watchdog runs in a unit of its own and lives on.
 async function hard_stop(store: Store, agents: AgentPool, job: Job, by: string, now: () => number, note: string): Promise<StopOutcome> {
   const job_id = job.id;
   const refuse = (message: string): StopOutcome => ({ ok: false, message, job_id });

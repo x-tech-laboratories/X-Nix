@@ -1,5 +1,5 @@
-// The watchdog of one guarded switch, started in a session of its own so it outlives the switch's run, the agent and
-// any lost connection. It waits for the activation, then for a confirmation, and rolls back to the previous system
+// The watchdog of one guarded switch, started in a transient unit of its own when runs are units, or else in a session
+// of its own, so it outlives the switch's run, a stop of that run, the agent and any lost connection. It waits for the activation, then for a confirmation, and rolls back to the previous system
 // without one. Its folder holds what the switch left it: the previous system and profile link, its settings, and the
 // files X-Nix writes to confirm or to ask for a rollback; it ends by writing its outcome there. A rollback while the
 // switch lock is held changes nothing and names its holder, since the previous system's activation could not run anyway.
@@ -30,6 +30,8 @@ export const watch_files = {
   settings: "watch.json",
   previous_system: "previous_system",
   previous_profile: "previous_profile",
+  // The switch's activation has ended, or will never run, so a rollback asked for before it can act.
+  ended: "ended",
   activated: "activated",
   confirmed: "confirmed",
   rollback: "rollback",
@@ -68,7 +70,9 @@ export async function watch_switch(
 
   let deadline = now() + watch.activation_timeout * 1000;
   while (!has(watch_files.activated)) {
-    if (has(watch_files.rollback)) return roll_back(read(folder, watch_files.rollback));
+    // A rollback asked for while the activation still runs, as when X-Nix stops the switch, waits for it to end, since
+    // rolling back under it would race it; one that never ends is rolled back at the deadline below.
+    if (has(watch_files.rollback) && has(watch_files.ended)) return roll_back(read(folder, watch_files.rollback));
     if (now() >= deadline) return roll_back(watch.activation_reason);
     await sleep(look_interval_in_milliseconds);
   }

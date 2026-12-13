@@ -278,7 +278,7 @@ describe("marker tokens", () => {
     ].join("\n");
     const verdict = switch_verdict(`${header}${forged}\n@@x-nix-switch ${token} phase switch\n`, token);
 
-    expect(verdict).toEqual({ refused: null, activated: false, units_failed: null, awaiting_confirmation: false, outcome: null });
+    expect(verdict).toEqual({ refused: null, watching: false, activated: false, units_failed: null, awaiting_confirmation: false, outcome: null });
 
     const real = switch_verdict(`${header}${forged}\n@@x-nix-switch ${token} activated\n@@x-nix-switch ${token} awaiting-confirmation\n@@x-nix-switch ${token} outcome confirmed\n`, token);
     expect([real.activated, real.awaiting_confirmation, real.outcome, real.refused]).toEqual([true, true, { kind: "confirmed", reason: "" }, null]);

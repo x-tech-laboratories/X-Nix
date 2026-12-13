@@ -177,8 +177,8 @@ export const nix_api: Record<string, RouteToolSpec> = {
     route: "POST /api/jobs/:id/stop",
     description:
       "Stops a running job by ending its processes on its host, and answers once they have ended; the job then fails as stopped. " +
-      "A guarded switch that has already activated is not stopped but its watchdog is told to roll back, and the job ends with its outcome; " +
-      "a switch stopped during activation can leave the host part-way between systems, so check the deployment afterwards.",
+      "A guarded switch whose watchdog has started is not stopped but its watchdog is told to roll back once any activation under way ends, " +
+      "and the job ends with its outcome; an unguarded switch stopped during activation can leave the host part-way between systems, so check the deployment afterwards.",
     params: [{ name: "id", schema: whole }],
   },
   list_samples: {

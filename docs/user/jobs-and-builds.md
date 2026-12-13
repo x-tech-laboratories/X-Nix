@@ -42,11 +42,12 @@ they have not within a few seconds. The job then fails as stopped by whoever pre
 it. A job still waking its host is called off before it starts. Stopping a switch while it activates can leave
 the host part-way between systems.
 
-A guarded switch (with `magic_rollback` or health checks) keeps its watchdog inside the job's run, so stopping the run
-would also end the watchdog and leave the new system running with nothing to roll it back. Stop on a guarded switch
-that has already activated, and has no outcome yet, therefore tells its watchdog to roll back instead, naming who
-stopped it, and the job ends by itself with the watchdog's outcome, usually rolled back. The run is stopped outright
-only when the watchdog cannot be told, which the answer and the history say, or when no outcome has come within the
+A guarded switch (with `magic_rollback` or health checks) has a watchdog on the host that rolls a stopped switch back.
+Stop on a guarded switch whose watchdog has started, and that has no outcome yet, therefore tells its watchdog to roll
+back instead of ending the run, naming who stopped it: a switch that has not begun its activation skips it, one still
+activating finishes first, since cutting an activation short could leave the host part-way between systems, and the
+watchdog then rolls back to the previous system. The job ends by itself with the watchdog's outcome. The run is stopped
+outright only when the watchdog cannot be told, which the answer and the history say, or when no outcome has come within the
 watchdog's own window (`activation_timeout`, the confirmation window and two minutes). Stop again meanwhile is refused.
 
 ### Stalled jobs

@@ -265,7 +265,18 @@ describe("stopping a guarded switch", () => {
     expect(harness.store.job(job_id)!.output).toContain("the watch folder is gone");
   });
 
-  it("before the activation is a plain stop", async () => {
+  it("once its watchdog has started, before the activation ends, tells the watchdog to roll back too", async () => {
+    const { harness, inject, job_id, run } = await guarded_switch(["phase watch", "phase switch"]);
+
+    const stopped = await inject("POST", `/api/jobs/${job_id}/stop`);
+
+    expect(stopped.json().message).toContain("was switching under its watchdog, so the watchdog was told to roll back");
+    expect(harness.agent.operations.find((operation) => operation.kind === "signal_rollback")).toMatchObject({ reason: "Stopped by admin before the activation ended" });
+    expect(run.alive).toBe(true);
+    expect(harness.store.job(job_id)!.output).toContain("stopped the switch under its watchdog");
+  });
+
+  it("before its watchdog starts is a plain stop", async () => {
     const { harness, inject, job_id, run } = await guarded_switch([]);
 
     expect((await inject("POST", `/api/jobs/${job_id}/stop`)).json().message).toBe(`Stopped job #${job_id}`);
