@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-13
 
+- docs: describe the deployment's job state machine and superseding in the flows, and put the agent-without-root stages 3 to 5 on the roadmap
 - docs(api): list the fleet run's approve route, soak and approve, the host's wake action, /api/me and single sign-on, and describe MCP and OpenAPI from the route table
 - docs: bring the developer guide's architecture, modules, data model and development pages up to the move onto X-App's base app
 - docs: correct the server's environment table, and document the base app's config keys, single sign-on, the agent's own files, troubleshooting and upgrading

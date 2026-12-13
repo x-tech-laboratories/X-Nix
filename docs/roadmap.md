@@ -26,6 +26,23 @@ Every X-app runs the X-App plugin host, so others can add to it without changing
 (a job started or ended, a switch verified or rolled back), its providers (where a notification goes) and a Plugins
 section on Settings, through X-App's `plugins`, `plugin_folder` and `server/plugin_files`.
 
+## Security
+
+### An agent without root
+
+[An agent without root](/developer/agent-without-root/) plans taking root away from the agent's user in stages; stages
+1 and 2 (only the sudo rules a host uses, and the host's own commands) are built. Still to do:
+
+- **Stage 3: typed operations.** Replace each privileged `programs` use (reboot, next boot, rollback, collection,
+  stopping lock holders, inhibiting sleep, the switch's steps) with an operation that names what it wants, so the agent
+  builds and checks every privileged command line itself, and refuses `sudo` in `programs`.
+- **Stage 4: a root activation helper.** A small socket-activated root service that activates only closures signed by
+  the host's trusted keys, or built from an allowed flake at a signed commit, and does the other privileged actions,
+  so the agent's sudo rules can go. Today's `allowedFlakes` and `requireSignedCommits` bind X-Nix's own operations but
+  not a compromised server process, which can still run programs as the agent's user.
+- **Stage 5: pull-only mode.** `pull.only = true`: the agent never takes a switch from the server, only from Git
+  through the helper, so a compromised server can do nothing to a host's system.
+
 ## Quality
 
 ### The page's calls through the route table
