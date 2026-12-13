@@ -50,6 +50,36 @@ export interface NixWorld {
   server_name: string;
 }
 
+// ── Log ──────────────────────────────────────────────────────────────────────
+
+// Where the services write what they start with and what they prune. X-App's base server has no logger of its own and
+// writes its lines to standard output and error, which the journal keeps, so X-Nix's lines go the same way by default.
+export interface ServerLog {
+  info(message: string): void;
+  warn(message: string): void;
+  error(message: string): void;
+}
+
+export const console_log: ServerLog = {
+  info: (message) => console.info(message),
+  warn: (message) => console.warn(message),
+  error: (message) => console.error(message),
+};
+
+// What the server says as its services start: what it watches, and what its environment leaves out.
+export function startup_notes(facts: {
+  webhook: boolean; config_path: string | null; server_key_fingerprint: string | null; hosts: number; flakes: number; deployments: number; caches: number;
+}): { level: "info" | "warn"; message: string }[] {
+  const notes: { level: "info" | "warn"; message: string }[] = [];
+  if (facts.webhook) notes.push({ level: "info", message: "The push webhook takes deliveries at /api/webhook" });
+  if (!facts.config_path) notes.push({ level: "warn", message: "X_NIX_CONFIG is not set, so there are no deployments to watch" });
+  notes.push(facts.server_key_fingerprint === null
+    ? { level: "warn", message: "X_NIX_SERVER_KEY_FILE is not set, so agents can tell this server only by its TLS certificate" }
+    : { level: "info", message: `Agents that list this server's key check it by ${facts.server_key_fingerprint}` });
+  notes.push({ level: "info", message: `Watching ${facts.hosts} hosts, ${facts.flakes} flakes, ${facts.deployments} deployments and ${facts.caches} caches` });
+  return notes;
+}
+
 // ── Settings ─────────────────────────────────────────────────────────────────
 
 // X-Nix's own settings, from the environment the NixOS module sets; signing in is the base app's, from the config file.
@@ -85,20 +115,22 @@ export function read_nix_settings(variables: NodeJS.ProcessEnv = process.env): N
 
 // A server key file that is named but cannot be used stops the server before it starts, so agents are never left
 // checking nothing by mistake.
-export function read_named_server_key(file: string | null): ServerKey | null {
+export function read_named_server_key(file: string | null, log: ServerLog = console_log): ServerKey | null {
   if (!file) return null;
   try {
     return read_server_key(file);
   } catch (error) {
     if (!(error instanceof ServerKeyError)) throw error;
-    console.error(error.message);
+    log.error(error.message);
     process.exit(2);
   }
 }
 
 // ── Services ─────────────────────────────────────────────────────────────────
 
-export async function nix_services(context: HostContext, settings: NixSettings = read_nix_settings(), server_key: ServerKey | null = read_named_server_key(settings.server_key_file)): Promise<HostServices> {
+export async function nix_services(
+  context: HostContext, settings: NixSettings = read_nix_settings(), server_key: ServerKey | null = read_named_server_key(settings.server_key_file), log: ServerLog = console_log,
+): Promise<HostServices> {
   const { server_name } = settings;
   const state_directory = context.profile;
   const config_path = context.config_file;
@@ -200,13 +232,13 @@ export async function nix_services(context: HostContext, settings: NixSettings =
   hub.on("disconnect", announce);
 
   // History older than the retention is pruned now and then, keeping what anything still names.
-  const stop_pruning = keep_pruning(store, settings.history_retention_seconds, (message) => console.info(message));
+  const stop_pruning = keep_pruning(store, settings.history_retention_seconds, (message) => log.info(message));
 
-  if (webhook !== undefined) console.info("The push webhook takes deliveries at /api/webhook");
-  if (!config_path) console.warn("X_NIX_CONFIG is not set, so there are no deployments to watch");
-  if (server_key === null) console.warn("X_NIX_SERVER_KEY_FILE is not set, so agents can tell this server only by its TLS certificate");
-  else console.info(`Agents that list this server's key check it by ${hub.server_key_fingerprint()}`);
-  console.info(`Watching ${hosts.size} hosts, ${flakes.length} flakes, ${deployments.length} deployments and ${caches.length} caches`);
+  const notes = startup_notes({
+    webhook: webhook !== undefined, config_path, server_key_fingerprint: server_key === null ? null : hub.server_key_fingerprint(),
+    hosts: hosts.size, flakes: flakes.length, deployments: deployments.length, caches: caches.length,
+  });
+  for (const { level, message } of notes) log[level](message);
 
   poller.start();
   fleet.start_timer();
