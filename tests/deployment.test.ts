@@ -511,8 +511,7 @@ describe("job polling", () => {
 
 describe("building elsewhere", () => {
   // A deployment whose cache builds on another host, as Orbit builds for the fleet.
-  function with_builder(values: Record<string, unknown> = {}) {
-    const store = new Store(":memory:");
+  function with_builder(values: Record<string, unknown> = {}, store = new Store(":memory:")) {
     const agent = new FakeAgent();
     const cache = new Cache(cache_settings({ id: "fleet", name: "Fleet", host: "builder", flake: "/etc/nixos", configurations: ["host"], cache_url: "https://cache.example/fleet/", info_url: false }), {
       store, agents: new AgentPool("host", agent), now: () => clock.now,
@@ -573,13 +572,14 @@ describe("building elsewhere", () => {
   });
 
   it("keeps showing a build's output in its waiting switch after the build's stored output was cut", async () => {
-    const harness = with_builder();
+    // A store that cuts output past 16,000 characters, as a real one does past 16 MiB.
+    const harness = with_builder({}, new Store(":memory:", { max_length: 16_000, head_length: 2_000, tail_length: 8_000 }));
     const outcome = await harness.deployment.act("switch");
     const build = harness.builder.last_run('"kind":"cache_build"')!;
-    const lines = (megabytes: number) => `${"x".repeat(99)}\n`.repeat((megabytes * 2 ** 20) / 100);
+    const lines = (thousands: number) => `${"x".repeat(99)}\n`.repeat(thousands * 10);
     harness.builder.write(build, lines(12));
     await harness.deployment.cycle();
-    expect(harness.deployment.evaluation().switch_wait?.copied).toBeGreaterThan(12 * 10 ** 6);
+    expect(harness.deployment.evaluation().switch_wait?.copied).toBe(12_000);
 
     harness.builder.write(build, `${lines(6)}after the cut\n`);
     await harness.deployment.cycle();

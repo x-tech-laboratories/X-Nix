@@ -11,7 +11,7 @@ import { Flake } from "../src/server/flake.ts";
 import type { Host } from "../src/server/host.ts";
 import { Poller } from "../src/server/poller.ts";
 import { stop_overdue_rollbacks, type AgentRunView } from "../src/server/runs.ts";
-import { max_job_output_length } from "../src/server/store.ts";
+import { Store } from "../src/server/store.ts";
 import { switch_mark } from "../src/shared/operations.ts";
 import { job_loader } from "../src/web/views/jobs.tsx";
 import { clock, FakeAgent, generations_result, make_deployment, metadata, result, type Harness } from "./fake_agent.ts";
@@ -174,7 +174,7 @@ describe("/api/fleet/select", () => {
 
 describe("/api/jobs/:id", () => {
   it("answers only the output after a point, which the job page adds to what it has, and the whole again after a cut", async () => {
-    const harness = make_deployment();
+    const harness = make_deployment({}, { store: new Store(":memory:", { max_length: 16_000, head_length: 2_000, tail_length: 8_000 }) });
     const id = harness.store.create_job({ deployment_id: "host-deploy", kind: "build", command: "{}", agent: null, run_id: null, trigger: "manual", started_epoch: 1 });
     harness.store.append_output(id, "one\n");
     const { inject } = await start_app(harness);
@@ -193,7 +193,7 @@ describe("/api/jobs/:id", () => {
       expect((await load()).output).toBe("one\n");
       harness.store.append_output(id, "two\n");
       expect((await load()).output).toBe("one\ntwo\n");
-      harness.store.append_output(id, "x".repeat(max_job_output_length));
+      harness.store.append_output(id, "x".repeat(harness.store.output_limits.max_length));
       const cut = await load();
       expect(cut.output).toBe(harness.store.job(id)!.output);
       expect(requested).toEqual([`/api/jobs/${id}`, `/api/jobs/${id}?from=4&cuts=0`, `/api/jobs/${id}?from=8&cuts=0`]);

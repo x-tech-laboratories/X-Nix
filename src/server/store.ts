@@ -116,12 +116,15 @@ const event_metrics: readonly Metric[] = ["collection_freed_bytes"];
 // How long samples are kept.
 export const sample_retention_in_seconds = 180 * 86400;
 
-// The most characters of output a job keeps; past it the middle is cut, keeping the beginning and the end.
-export const max_job_output_length = 16 * 2 ** 20;
+// How much output a job keeps: past max_length characters its middle is cut, keeping head_length of the beginning and
+// tail_length of the end, together well under the limit so a cut is rare. Tests give a store smaller ones.
+export interface OutputLimits {
+  max_length: number;
+  head_length: number;
+  tail_length: number;
+}
 
-// How much of the beginning and of the end a cut keeps, together well under the limit so a cut is rare.
-export const kept_output_head_length = 2 * 2 ** 20;
-export const kept_output_tail_length = 8 * 2 ** 20;
+export const job_output_limits: OutputLimits = { max_length: 16 * 2 ** 20, head_length: 2 * 2 ** 20, tail_length: 8 * 2 ** 20 };
 
 // The line a cut leaves where the middle of a job's output was.
 export const output_cut_line = "[X-Nix cut the middle of this output here, as the whole was too long to keep]\n";
@@ -305,13 +308,15 @@ export class Store {
   // Each statement prepared once, by its SQL; the SQL varies only with the count of a list or a limit, so they are few.
   private readonly statements = new Map<string, StatementSync>();
   private readonly job_listeners = new Set<(owner_id: string) => void>();
+  readonly output_limits: OutputLimits;
 
   // The connection, for the accounts X-Libs keeps in the same database.
   get sql(): DatabaseSync {
     return this.database;
   }
 
-  constructor(path: string) {
+  constructor(path: string, output_limits: OutputLimits = job_output_limits) {
+    this.output_limits = output_limits;
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.database = new DatabaseSync(path);
     this.database.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
@@ -425,8 +430,8 @@ export class Store {
     const progress = text.split("\n").map((line) => line.trim()).filter(Boolean).pop()?.slice(0, 200) ?? null;
     const stored = this.statement("SELECT output_length FROM jobs WHERE id = ?").get(job_id) as { output_length: number } | undefined;
     if (stored === undefined) return;
-    if (stored.output_length + text.length > max_job_output_length) {
-      const output = cut_output(this.output_from(job_id, 0) + text);
+    if (stored.output_length + text.length > this.output_limits.max_length) {
+      const output = cut_output(this.output_from(job_id, 0) + text, this.output_limits);
       this.statement("DELETE FROM job_output WHERE job_id = ?").run(job_id);
       this.statement("INSERT INTO job_output (job_id, start, text) VALUES (?, 0, ?)").run(job_id, output);
       this.run(`UPDATE jobs SET output_length = ?, output_cuts = output_cuts + 1, progress = COALESCE(?, progress),
@@ -756,13 +761,13 @@ function without_check_times(key: string, value: unknown): unknown {
 
 // Output past the limit with its middle cut at whole lines: the beginning up to an earlier cut or the head length, the cut
 // line, and the end.
-export function cut_output(output: string): string {
+export function cut_output(output: string, { head_length, tail_length }: OutputLimits = job_output_limits): string {
   const earlier_cut = output.indexOf(output_cut_line);
-  const cut_before = earlier_cut !== -1 && earlier_cut <= kept_output_head_length;
-  let head = cut_before ? output.slice(0, earlier_cut) : output.slice(0, kept_output_head_length);
+  const cut_before = earlier_cut !== -1 && earlier_cut <= head_length;
+  let head = cut_before ? output.slice(0, earlier_cut) : output.slice(0, head_length);
   if (!cut_before && head.includes("\n")) head = head.slice(0, head.lastIndexOf("\n") + 1);
   const rest = cut_before ? output.slice(earlier_cut + output_cut_line.length) : output.slice(head.length);
-  let tail = rest.slice(-kept_output_tail_length);
+  let tail = rest.slice(-tail_length);
   if (tail.length < rest.length && tail.includes("\n")) tail = tail.slice(tail.indexOf("\n") + 1);
   const ended_head = head === "" || head.endsWith("\n") ? head : `${head}\n`;
   return `${ended_head}${output_cut_line}${tail}`;
