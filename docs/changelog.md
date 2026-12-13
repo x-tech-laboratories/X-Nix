@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-13
 
+- test: raise the coverage floor to 90% of statements
 - feat(web): tell every chart in words for a screen reader, as a table of its readings or a line's latest, lowest and highest, open the map as a list of its boxes and lines, give a colour-only status its word, and name the row in each repeated row button
 - feat(fleet): let an admin freeze the whole fleet with a reason, holding every automatic switch and skipping scheduled Builds, Build alls, flake updates, input checks and push updates until thawed, with a banner over every page, a note in each deployment's history and a metric
 - feat(deployment): let a deployment, or the fleet for every deployment, keep automatic switches to maintenance windows of days and times of day in the server's or a configured time zone, a due switch waiting for the next window with the page saying when it opens
