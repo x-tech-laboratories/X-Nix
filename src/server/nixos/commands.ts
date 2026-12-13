@@ -100,7 +100,12 @@ export const update_branch = "x-nix/flake-update";
 
 // Updates every input of the lock, refetching each branch it follows rather than trusting nix's cached lookup of it,
 // which may be up to an hour old; with attributes to check, the new lock is written or pushed only once they pass.
-export function update_operation(settings: FlakeSettings, attributes: string[] = []): Operation {
+// Stopped once it runs past `update_timeout`.
+export function update_operation(settings: FlakeSettings, attributes: string[] = []): TimedOperation {
+  return timed(settings.update_timeout, untimed_update_operation(settings, attributes));
+}
+
+function untimed_update_operation(settings: FlakeSettings, attributes: string[]): Operation {
   const check: UpdateCheck | null = settings.check_update === "none" || attributes.length === 0 ? null : { attributes, build: settings.check_update === "build" };
   // sudo keeps NIX_CONFIG only when asked, so the access tokens reach nix running as root.
   const keep_nix_config = settings.require_sudo && settings.access_tokens_file !== null;

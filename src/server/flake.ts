@@ -18,7 +18,7 @@ import { AgentError, type AgentPool } from "./agents/agent.ts";
 import { level_of_status, worse, type FlakeSettings, type Status } from "./config.ts";
 import { latest_slot, type Message } from "./deployment.ts";
 import { with_marker_token, type RemoteHeads } from "../shared/operations.ts";
-import { can_update, metadata_operation, remote_heads_operation, update_operation } from "./nixos/commands.ts";
+import { can_update, metadata_operation, remote_heads_operation, timed_out_exit_code, update_operation } from "./nixos/commands.ts";
 import { parse_metadata, resolve_ref, short_revision, type LockedInput } from "./nixos/flake.ts";
 import { follow, start_run, track_wake } from "./runs.ts";
 import type { Job, Store } from "./store.ts";
@@ -372,7 +372,8 @@ export class Flake {
   }
 
   private async poll_job(job: Job): Promise<void> {
-    const followed = await follow(this.store, this.agents, job, this.now);
+    const timed_out = (exit_code: number) => (exit_code === timed_out_exit_code ? `Timed out after ${format_duration(this.settings.update_timeout)}` : null);
+    const followed = await follow(this.store, this.agents, job, this.now, timed_out);
     if (followed.outcome === "unreachable") {
       this.store.add_event(this.id, this.now(), "warning", `Could not poll the running update: ${followed.error}`);
       return;

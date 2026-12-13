@@ -63,7 +63,7 @@ describe("the sudo rules", () => {
   it("allow copying the checked lock over a local checkout's, and no other copy", async () => {
     const checkout = mkdtempSync(join(tmpdir(), "x-nix-checkout-"));
     writeFileSync(join(checkout, "flake.lock"), "old");
-    const operation = update_operation(flake_settings({ id: "config", url: checkout }), ["packages.x86_64-linux.tool"]) as LocalUpdateOperation;
+    const operation = update_operation(flake_settings({ id: "config", url: checkout }), ["packages.x86_64-linux.tool"]).operation as LocalUpdateOperation;
     const ran: string[][] = [];
     const program: RunProgram = async (_context, argv, _options?: ProgramOptions): Promise<ProgramResult> => {
       ran.push(argv);

@@ -211,7 +211,8 @@ export class Cache {
   }
 
   private async poll_job(job: Job): Promise<void> {
-    const timed_out = (exit_code: number) => (exit_code === timed_out_exit_code && job.kind === "check" ? `Timed out after ${format_duration(this.settings.timeout)}` : null);
+    const limit = job.kind === "check" ? this.settings.timeout : this.settings.build_timeout;
+    const timed_out = (exit_code: number) => (exit_code === timed_out_exit_code ? `Timed out after ${format_duration(limit)}` : null);
     const followed = await follow(this.store, this.agents, job, this.now, timed_out, build_translation(this.store, job, this.now));
     if (followed.outcome === "unreachable") {
       this.store.add_event(this.id, this.now(), "warning", `Could not poll the running ${job.kind}: ${followed.error}`);

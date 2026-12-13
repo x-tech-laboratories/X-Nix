@@ -93,6 +93,8 @@ export interface FlakeSettings {
   job_poll: number;
   // The longest one read of the flake's metadata may take.
   timeout: number;
+  // The longest an update may run before it is killed.
+  update_timeout: number;
   max_input_age: number | null;
   update_at: TimeOfDay | null;
   // How often the inputs' remotes are asked whether they moved, starting an update when one did; null never asks.
@@ -227,6 +229,8 @@ export interface CacheSettings {
   job_poll: number;
   // The longest a check may run before it is killed.
   timeout: number;
+  // The longest a build, Build all or push may run before it is killed.
+  build_timeout: number;
   nix_bin: string;
   nix_args: string[];
   build_args: string[];
@@ -426,6 +430,7 @@ export function flake_settings(entry: unknown, index = 0): FlakeSettings {
     interval: read.duration("interval", "1h"),
     job_poll: read.duration("job_poll", "30s"),
     timeout: read.duration("timeout", "2m"),
+    update_timeout: read.duration("update_timeout", "2h"),
     max_input_age: read.optional_duration("max_input_age"),
     update_at: read.time_of_day("update_at"),
     input_check_interval: values.input_check_interval === null ? null : read.duration("input_check_interval", "1m"),
@@ -548,6 +553,7 @@ export function cache_settings(entry: unknown, index = 0, flakes = new Map<strin
     interval: read.duration("interval", "1h"),
     job_poll: read.duration("job_poll", "30s"),
     timeout: read.duration("timeout", "30m"),
+    build_timeout: read.duration("build_timeout", "8h"),
     nix_bin: read.text("nix_bin") ?? "nix",
     nix_args: read.list("nix_args", ["--extra-experimental-features", "nix-command flakes"]),
     build_args: read.list("build_args", ["--keep-going", "--print-build-logs"]),

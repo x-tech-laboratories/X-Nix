@@ -271,15 +271,16 @@ describe("the update", () => {
   it("updates a local flake in place, unchecked when nothing names it or checks are off", () => {
     const in_place = { kind: "programs", steps: [{ argv: ["sudo", "-n", ...nix, "flake", "update", "--flake", "/etc/nixos", "--refresh"] }] };
 
-    expect(update_operation(flake())).toEqual(in_place);
-    expect(update_operation(flake({ check_update: "none" }), attributes)).toEqual(in_place);
+    expect(update_operation(flake())).toMatchObject({ kind: "timed", seconds: 2 * 3600 });
+    expect(update_operation(flake()).operation).toEqual(in_place);
+    expect(update_operation(flake({ check_update: "none" }), attributes).operation).toEqual(in_place);
   });
 
   it("checks a local flake's new lock before writing it, building by default and only evaluating with check_update evaluate", () => {
-    expect(update_operation(flake(), attributes)).toEqual({
+    expect(update_operation(flake(), attributes).operation).toEqual({
       kind: "local_update", nix, path: "/etc/nixos", sudo: true, keep_nix_config: false, check: { attributes, build: true },
     });
-    expect((update_operation(flake({ check_update: "evaluate" }), attributes) as LocalUpdateOperation).check.build).toBe(false);
+    expect((update_operation(flake({ check_update: "evaluate" }), attributes).operation as LocalUpdateOperation).check.build).toBe(false);
     expect(flake().check_update).toBe("build");
     expect(() => flake({ check_update: "sometimes" })).toThrow(ConfigError);
   });
@@ -287,7 +288,7 @@ describe("the update", () => {
   it("writes a local lock only once every attribute evaluates against it", async () => {
     const checkout = mkdtempSync(join(tmpdir(), "x-nix-checkout-"));
     writeFileSync(join(checkout, "flake.lock"), "old");
-    const operation = update_operation(flake({ url: checkout, require_sudo: false, check_update: "evaluate" }), [...attributes, "packages.x86_64-linux.tool"]) as LocalUpdateOperation;
+    const operation = update_operation(flake({ url: checkout, require_sudo: false, check_update: "evaluate" }), [...attributes, "packages.x86_64-linux.tool"]).operation as LocalUpdateOperation;
     // nix writes the new lock where it is told to.
     const lock_of = (argv: string[]) => (argv.includes("--output-lock-file") ? void writeFileSync(argv[argv.indexOf("--output-lock-file") + 1], "new") : undefined);
     const failing = fake_context((argv) => (lock_of(argv), argv.includes("eval") && argv.at(-1)!.includes("tool") ? { exit_code: 1 } : {}));
@@ -307,7 +308,7 @@ describe("the update", () => {
   });
 
   it("does not push a github: flake's lock that fails its check", async () => {
-    const operation = update_operation(flake(github), attributes) as GithubUpdateOperation;
+    const operation = update_operation(flake(github), attributes).operation as GithubUpdateOperation;
     const { context, ran, output } = fake_context((argv) => (argv.includes("diff") ? { exit_code: 1 } : argv.includes("build") ? { exit_code: 1 } : {}));
 
     expect(await github_update(context, operation)).toBe(1);
@@ -316,7 +317,7 @@ describe("the update", () => {
   });
 
   it("updates a github: flake unprivileged, pushing over SSH with pinned host keys", async () => {
-    const operation = update_operation(flake(github)) as GithubUpdateOperation;
+    const operation = update_operation(flake(github)).operation as GithubUpdateOperation;
     const environments: (string | undefined)[] = [];
     const { context, ran } = fake_context();
     const program = context.program;
@@ -335,7 +336,7 @@ describe("the update", () => {
   });
 
   it("clones the flake's branch and commits as the configured author", async () => {
-    const operation = update_operation(flake({ ...github, url: "github:owner/config/dev", commit_author: "Bot <bot@example.com>", commit_message: "build: bump inputs" }));
+    const operation = update_operation(flake({ ...github, url: "github:owner/config/dev", commit_author: "Bot <bot@example.com>", commit_message: "build: bump inputs" })).operation;
     const { context, ran } = fake_context((argv) => (argv.includes("update")
       ? { stderr: "• Updated input 'nixpkgs':\n" }
       : argv.includes("diff") ? { exit_code: 1 } : {}));
@@ -350,7 +351,7 @@ describe("the update", () => {
   });
 
   it("signs a github: flake's update commit with commit_signing_key, so pull mode with allowed signers can deploy it", async () => {
-    const operation = update_operation(flake({ ...github, commit_signing_key: "/var/lib/x-nix/signing_key" })) as GithubUpdateOperation;
+    const operation = update_operation(flake({ ...github, commit_signing_key: "/var/lib/x-nix/signing_key" })).operation as GithubUpdateOperation;
     const { context, ran } = fake_context((argv) => (argv.includes("diff") ? { exit_code: 1 } : {}));
 
     expect(operation.signing_key).toBe("/var/lib/x-nix/signing_key");
@@ -361,7 +362,7 @@ describe("the update", () => {
   });
 
   it("puts the update on the branch's new tip when the branch moved during the check but kept its lock", async () => {
-    const operation = update_operation(flake({ ...github, commit_signing_key: "/var/lib/x-nix/signing_key" })) as GithubUpdateOperation;
+    const operation = update_operation(flake({ ...github, commit_signing_key: "/var/lib/x-nix/signing_key" })).operation as GithubUpdateOperation;
     let pushes = 0;
     const { context, ran, output } = fake_context((argv) => {
       if (argv.includes("diff")) return { exit_code: 1 };
@@ -384,7 +385,7 @@ describe("the update", () => {
   });
 
   it("leaves the update to the next run when the branch changed its own lock during the check", async () => {
-    const operation = update_operation(flake(github)) as GithubUpdateOperation;
+    const operation = update_operation(flake(github)).operation as GithubUpdateOperation;
     const { context, ran, output } = fake_context((argv) => {
       if (argv.includes("diff") || argv.includes("push")) return { exit_code: 1 };
       if (argv.includes("--abbrev-ref")) return { stdout: "main\n" };
@@ -399,7 +400,7 @@ describe("the update", () => {
   });
 
   it("gives up after three refused pushes", async () => {
-    const operation = update_operation(flake(github)) as GithubUpdateOperation;
+    const operation = update_operation(flake(github)).operation as GithubUpdateOperation;
     const { context, ran } = fake_context((argv) => {
       if (argv.includes("diff") || argv.includes("push")) return { exit_code: 1 };
       if (argv.some((word) => word.endsWith(":flake.lock"))) return { stdout: "aaa\naaa\n" };
@@ -434,17 +435,17 @@ describe("the update", () => {
     };
 
     it("is asked for per flake, which needs a github: flake and an access_tokens_file", () => {
-      const operation = inner_config(update_operation(flake(as_pull_request))) as GithubUpdateOperation;
+      const operation = inner_config(update_operation(flake(as_pull_request)).operation) as GithubUpdateOperation;
 
       expect(operation.pull_request).toEqual({ repository: "owner/config", head: "x-nix/flake-update", token_file });
-      expect((inner_config(update_operation(flake({ ...github, access_tokens_file: token_file }))) as GithubUpdateOperation).pull_request).toBeNull();
+      expect((inner_config(update_operation(flake({ ...github, access_tokens_file: token_file })).operation) as GithubUpdateOperation).pull_request).toBeNull();
       expect(() => flake({ ...github, land_update: "pull_request" })).toThrow(/access_tokens_file/);
       expect(() => flake({ land_update: "pull_request", access_tokens_file: token_file })).toThrow(/github: flake/);
       expect(() => flake({ ...github, land_update: "sometimes" })).toThrow(ConfigError);
     });
 
     it("pushes the commit to its own branch and opens a pull request to the flake's branch", async () => {
-      const operation = inner_config(update_operation(flake(as_pull_request))) as GithubUpdateOperation;
+      const operation = inner_config(update_operation(flake(as_pull_request)).operation) as GithubUpdateOperation;
       const { context, ran, output } = fake_context(changed_lock);
       const github_api = fake_github([]);
 
@@ -460,7 +461,7 @@ describe("the update", () => {
     });
 
     it("brings the pull request already open up to date instead of opening another", async () => {
-      const operation = inner_config(update_operation(flake(as_pull_request))) as GithubUpdateOperation;
+      const operation = inner_config(update_operation(flake(as_pull_request)).operation) as GithubUpdateOperation;
       const { context, output } = fake_context(changed_lock);
       const github_api = fake_github([{ number: 7, html_url: "https://github.com/owner/config/pull/7" }], { status: 200, body: {} });
 
@@ -473,7 +474,7 @@ describe("the update", () => {
     });
 
     it("fails with GitHub's answer when it refuses, and before pushing when the file holds no github.com token", async () => {
-      const operation = inner_config(update_operation(flake(as_pull_request))) as GithubUpdateOperation;
+      const operation = inner_config(update_operation(flake(as_pull_request)).operation) as GithubUpdateOperation;
       const refused = fake_context(changed_lock);
       expect(await github_update(refused.context, operation, fake_github([], { status: 403, body: { message: "Resource not accessible" } }).fetcher)).toBe(1);
       expect(refused.output()).toContain('GitHub refused to open the pull request: 403 {"message":"Resource not accessible"}');
@@ -491,7 +492,7 @@ describe("the update", () => {
     // A clone succeeds, and diff says the lock is unchanged.
     const { context, output } = fake_context((argv) => (argv.includes("update") ? { exit_code: status, stderr: "Updated input 'nixpkgs'\n" } : {}));
 
-    expect(await github_update(context, update_operation(flake(github)) as GithubUpdateOperation)).toBe(expected);
+    expect(await github_update(context, update_operation(flake(github)).operation as GithubUpdateOperation)).toBe(expected);
     expect(output().split("Updated input 'nixpkgs'").length - 1).toBe(1);
     expect(output().includes("Every input is already current")).toBe(status === 0);
   });
@@ -504,12 +505,12 @@ describe("an access_tokens_file", () => {
   const tokens = { access_tokens_file: file };
 
   it("is handed to nix by path for the read and the update, sudo keeping NIX_CONFIG", () => {
-    const update = update_operation(flake(tokens));
+    const update = update_operation(flake(tokens)).operation;
 
     expect(metadata_operation(flake(tokens))).toMatchObject({ kind: "nix_config", file, operation: { kind: "programs" } });
     expect(update).toMatchObject({ kind: "nix_config", file });
     expect((inner_config(update) as { steps: { argv: string[] }[] }).steps[0].argv.slice(0, 3)).toEqual(["sudo", "-n", "--preserve-env=NIX_CONFIG"]);
-    expect(inner_config(update_operation(flake({ ...tokens, url: "github:owner/config", push_ssh_key: "/k" }))).kind).toBe("github_update");
+    expect(inner_config(update_operation(flake({ ...tokens, url: "github:owner/config", push_ssh_key: "/k" })).operation).kind).toBe("github_update");
     expect(metadata_operation(flake()).kind).toBe("programs");
   });
 

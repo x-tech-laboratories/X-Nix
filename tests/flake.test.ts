@@ -163,7 +163,7 @@ describe("the update", () => {
   it("pushes a github: flake back with its key, and refuses one without", async () => {
     const keyed = make_flake({ url: "github:owner/config", push_ssh_key: "/var/lib/x-nix/deploy_key" });
     expect((await keyed.flake.update()).ok).toBe(true);
-    expect(JSON.parse(keyed.flake.running_job()!.command)).toMatchObject({ kind: "github_update", ssh_url: "git@github.com:owner/config.git" });
+    expect(JSON.parse(keyed.flake.running_job()!.command)).toMatchObject({ kind: "timed", seconds: 7200, operation: { kind: "github_update", ssh_url: "git@github.com:owner/config.git" } });
 
     const keyless = make_flake({ url: "github:owner/config" });
     const refused = await keyless.flake.update();
