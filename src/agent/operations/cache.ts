@@ -190,10 +190,20 @@ export async function cache_check(context: Context, operation: CacheCheckOperati
   const { cache } = operation;
   const { metadata, locked } = await read_flake(context, cache, "drop");
   let refresh = cache.refresh && locked === null;
-  for (const target of operation.targets) {
-    const evaluated = locked === null ? target : { ...target, installable: `${locked}#${target.attribute}` };
-    if (await check_target(context, cache, evaluated, refresh)) refresh = false;
+  const pending = operation.targets.map((target) => (locked === null ? target : { ...target, installable: `${locked}#${target.attribute}` }));
+  // A flake still to be fetched afresh is fetched by one evaluation at a time, until one succeeds.
+  while (refresh && pending.length > 0) {
+    if (await check_target(context, cache, pending.shift()!, true)) refresh = false;
   }
+  // The rest are evaluated and checked side by side, each answered from nix's evaluation cache for a revision checked
+  // before, passing on whole lines so their output never interleaves mid-line.
+  const lined = { ...context, out: whole_lines(context.out), err: whole_lines(context.err) };
+  const worker = async () => {
+    for (let target = pending.shift(); target !== undefined; target = pending.shift()) await check_target(lined, cache, target, false);
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(operation.eval_workers ?? 1, pending.length)) }, worker));
+  lined.out.flush();
+  lined.err.flush();
   report(context, flake_report_name, "metadata", metadata.stdout.trim());
   return 0;
 }

@@ -102,7 +102,9 @@ function spec(settings: CacheSettings): CacheSpec {
 
 // The check of every target, then the flake's metadata, stopped once it runs past `timeout`.
 export function check_operation(settings: CacheSettings): Operation {
-  const check: CacheCheckOperation = { kind: "cache_check", cache: spec(settings), targets: targets(settings).map(([name]) => target_of(settings, name)) };
+  const check: CacheCheckOperation = {
+    kind: "cache_check", cache: spec(settings), targets: targets(settings).map(([name]) => target_of(settings, name)), eval_workers: settings.eval_workers,
+  };
   return timed(settings.timeout, check);
 }
 

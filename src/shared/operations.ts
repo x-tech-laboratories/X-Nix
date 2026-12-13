@@ -365,6 +365,8 @@ export interface CacheCheckOperation {
   kind: "cache_check";
   cache: CacheSettings;
   targets: CacheTarget[];
+  // How many targets are evaluated and checked at once; absent from an older server's check, which checks one at a time.
+  eval_workers?: number;
 }
 
 // Builds one target, pushes it, then checks it.

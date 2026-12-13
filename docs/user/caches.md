@@ -19,6 +19,9 @@ fetches a remote flake once and evaluates every target from that one commit, so 
 before reads each system from nix's evaluation cache instead of evaluating it again (see
 [What an evaluation costs](/user/deployments/#what-an-evaluation-costs)).
 
+Up to `eval_workers` targets are evaluated and checked at once, each with nix itself rather than nix-eval-jobs, so a
+commit checked before is still read from nix's evaluation cache.
+
 The check works on what changed. Each host remembers, for every target, the closure the cache last held all of. A
 target whose system is unchanged since then is not walked or asked about again, and of a changed system only the paths
 the remembered closure lacked are asked about, so a one-line change costs a query of the few paths it made. Once a day
@@ -107,7 +110,7 @@ read with one, so it shows the status it answered with.
 | `max_supersede_delay` | `30m`                        | How long jobs may keep being superseded before one runs to its end.     |
 | `drop_pushed`    | none                              | Targets kept only in the cache once fully pushed.                       |
 | `eval_jobs_bin`  | `nix-eval-jobs`                   | The program Build all evaluates every target with.                      |
-| `eval_workers`   | `4`                               | How many targets Build all evaluates at once.                           |
+| `eval_workers`   | `4`                               | How many targets Build all, and each check, evaluates at once.          |
 | `info_url`       | `<cache_url>/nix-cache-info` for an http cache | The cache server's nix-cache-info, or `false` to not read it. |
 | `health_url`     | none                              | The cache server's health check; any 2xx answer is healthy.             |
 | `metrics_url`    | none                              | The cache server's Prometheus metrics, such as `/metrics`.              |

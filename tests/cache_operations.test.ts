@@ -149,6 +149,34 @@ describe("check", () => {
 
 // ── Kept only in the cache ───────────────────────────────────────────────────
 
+describe("parallel check", () => {
+  it("evaluates up to eval_workers targets at once and reports every one", async () => {
+    const ran = scripted((argv) => {
+      if (has(argv, "eval")) return { stdout: argv.at(-1)!.includes("Beta") ? beta : alpha };
+      if (has(argv, "-r")) return { stdout: `${alpha}\n` };
+      return undefined;
+    });
+    let running = 0;
+    let most = 0;
+    const program = ran.context.program;
+    ran.context.program = async (context, argv, options) => {
+      const evaluating = argv.includes("--derivation") || argv.includes("eval");
+      if (evaluating) most = Math.max(most, ++running);
+      try {
+        if (evaluating) await new Promise((resolve) => setTimeout(resolve, 10));
+        return await program(context, argv, options);
+      } finally {
+        if (evaluating) running--;
+      }
+    };
+    await cache_check(ran.context, check_of({ configurations: ["Alpha", "Beta", "Gamma"], eval_workers: 2 }));
+    expect(most).toBe(2);
+    const report = parse_report(ran.output(), null);
+    expect([...report.targets.keys()].sort()).toEqual(["Alpha", "Beta", "Gamma"]);
+    expect(report.targets.get("Beta")?.target).toBe(beta);
+  });
+});
+
 describe("kept only in the cache", () => {
   async function check_alpha(local: boolean, missing = "", link_to: string | null = alpha, list: string | null = null) {
     const folder = mkdtempSync(join(tmpdir(), "x-nix-cache-"));
