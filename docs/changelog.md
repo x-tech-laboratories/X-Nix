@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- test: raise the coverage floor to 71% of branches
 - test: raise the coverage floor to 65% of functions
 - perf(eval): evaluate the systems of every deployment due to evaluate the same flake on the same host in one pass, which the others wait for and then read from nix's evaluation cache
 - perf(deployment): build the derivation the last evaluation named, in a Build and in a switch on the host that holds it, rather than evaluating the flake again with nix build or nixos-rebuild, and ask the cache for the evaluated system without evaluating it first
