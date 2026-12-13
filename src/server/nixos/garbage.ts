@@ -142,7 +142,7 @@ export function finished_collection(output: string, succeeded: boolean, error: s
 // ── Command ──────────────────────────────────────────────────────────────────
 
 // The same collection the timer runs.
-export function collect_argv(gc: GcSettings, require_sudo: boolean): Argv {
+function collect_argv(gc: GcSettings, require_sudo: boolean): Argv {
   return [...(require_sudo ? ["sudo", "-n"] : []), gc.gc_bin, ...gc.gc_args];
 }
 
@@ -265,7 +265,7 @@ export function format_bytes(bytes: number): string {
 }
 
 // Nix's rendered "44.4 GiB" yield as bytes.
-export function bytes_from(amount: string, unit: string): number | null {
+function bytes_from(amount: string, unit: string): number | null {
   const factor = size_units[unit.toLowerCase()];
   const value = Number(amount);
   return factor === undefined || !Number.isFinite(value) ? null : value * factor;

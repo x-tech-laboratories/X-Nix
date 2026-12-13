@@ -86,7 +86,7 @@ export function metadata_operation(settings: FlakeSettings): Operation {
 }
 
 // Has nix read the flake's access_tokens_file, so forges count its API calls against the account rather than the address.
-export function with_access_tokens(settings: Pick<FlakeSettings, "access_tokens_file">, operation: Operation): Operation {
+function with_access_tokens(settings: Pick<FlakeSettings, "access_tokens_file">, operation: Operation): Operation {
   return settings.access_tokens_file === null ? operation : { kind: "nix_config", file: settings.access_tokens_file, operation };
 }
 
@@ -96,7 +96,7 @@ export function remote_heads_operation(remotes: InputRemote[]): RemoteHeadsOpera
 }
 
 // The branch a github: flake's update lands on when it opens a pull request; each update replaces it.
-export const update_branch = "x-nix/flake-update";
+const update_branch = "x-nix/flake-update";
 
 // Updates every input of the lock, refetching each branch it follows rather than trusting nix's cached lookup of it,
 // which may be up to an hour old; with attributes to check, the new lock is written or pushed only once they pass.

@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- refactor: share the copied clip, colour, store path name, number and file reading helpers, drop dead code, and keep exports no other file uses private to their module
 - test: raise the coverage floor to 70% of branches
 - test: raise the coverage floor to 78% of lines and 64% of functions
 - test: cover the page table's lazily loaded views and titles, and the host rows and closure titles moved out of the views

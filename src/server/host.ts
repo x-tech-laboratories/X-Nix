@@ -28,6 +28,7 @@ import { command_marker_token, with_marker_token, type Operation } from "../shar
 
 export { host_action_ids, type HostActionId } from "../shared/action_ids.ts";
 import type { HostActionId } from "../shared/action_ids.ts";
+import { clip } from "../shared/text.ts";
 
 
 // What the last cycle read from the host.
@@ -420,10 +421,4 @@ export class Host {
     else this.store.add_event(this.id, this.now(), "error", `Collection failed: ${finished.error}`);
     await this.read();
   }
-}
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
-function clip(text: string, length: number): string {
-  return text.trim().slice(0, length);
 }

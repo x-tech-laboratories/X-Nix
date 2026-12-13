@@ -123,7 +123,7 @@ export const max_selector_length = 1000;
 export const max_selector_terms = 100;
 
 // The terms of a selector, split on spaces and commas, such as "web-* @canary".
-export function selector_terms(selector: string): string[] {
+function selector_terms(selector: string): string[] {
   return selector.split(/[\s,]+/).filter(Boolean);
 }
 
@@ -176,7 +176,7 @@ export function selector_matches(selector: string, settings: Pick<DeploymentSett
 }
 
 // The index of the first stage whose selector picks the deployment, or null when no stage names it.
-export function first_stage(stages: string[], settings: Pick<DeploymentSettings, "id" | "name" | "tags">): number | null {
+function first_stage(stages: string[], settings: Pick<DeploymentSettings, "id" | "name" | "tags">): number | null {
   const found = stages.findIndex((stage) => selector_matches(stage, settings));
   return found === -1 ? null : found;
 }

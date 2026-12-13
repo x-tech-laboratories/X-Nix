@@ -164,12 +164,12 @@ export function parse_ls_remote(stdout: string, branch: string): string | null {
   return null;
 }
 
-export function ls_remote_operation(settings: PullSettings, remote: PullRemote): Operation {
+function ls_remote_operation(settings: PullSettings, remote: PullRemote): Operation {
   return { kind: "programs", steps: [{ argv: [settings.git_bin, "ls-remote", "--exit-code", remote.url.replace(/^git\+/, ""), `refs/heads/${remote.branch}`] }] };
 }
 
 // The flake reference of the branch fixed at the revision.
-export function pulled_flake(remote: PullRemote, revision: string): string {
+function pulled_flake(remote: PullRemote, revision: string): string {
   const url = remote.url.startsWith("git+") ? remote.url : `git+${remote.url}`;
   return `${url}${url.includes("?") ? "&" : "?"}ref=${encodeURIComponent(`refs/heads/${remote.branch}`)}&rev=${revision}`;
 }

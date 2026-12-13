@@ -378,6 +378,6 @@ export class Provisioner {
 }
 
 // The owner an install's jobs and events are kept under, apart from a deployment, flake or cache of the host's name.
-export function install_owner(host: string): string {
+function install_owner(host: string): string {
   return `install:${host}`;
 }

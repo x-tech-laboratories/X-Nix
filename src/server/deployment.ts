@@ -64,6 +64,7 @@ import {
 export type ScheduledKind = "build";
 export { action_ids, type ActionId } from "../shared/action_ids.ts";
 import type { ActionId } from "../shared/action_ids.ts";
+import { clip } from "../shared/text.ts";
 
 
 // The actions that run as a job of their own kind.
@@ -1667,10 +1668,6 @@ function job_noun(kind: JobKind): string {
     diff: "closure diff",
   };
   return nouns[kind] ?? kind;
-}
-
-function clip(text: string, length: number): string {
-  return text.trim().slice(0, length);
 }
 
 function capitalise(word: string): string {

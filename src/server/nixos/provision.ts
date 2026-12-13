@@ -55,9 +55,6 @@ export interface MediaRecord {
   format: MediaFormat;
 }
 
-
-export const media_format_labels: Record<MediaFormat, string> = { iso: "Installer ISO", netboot: "Netboot (iPXE)", kexec: "Kexec tarball" };
-
 // ── Checking ─────────────────────────────────────────────────────────────────
 
 const name_pattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/;
@@ -113,7 +110,7 @@ const configuration_pattern = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 const flake_query_keys = new Set(["ref", "rev", "allRefs", "dir", "host"]);
 
 // A flake reference as the allowlist compares it: its repository for a remote flake, else the reference without its query and trailing slashes.
-export function flake_key(flake: string): string {
+function flake_key(flake: string): string {
   const repository = repository_of(flake);
   if (repository !== null) return repository.repository;
   return without_trailing_slashes(flake.split("?", 1)[0]);

@@ -124,7 +124,7 @@ export interface OutputLimits {
   tail_length: number;
 }
 
-export const job_output_limits: OutputLimits = { max_length: 16 * 2 ** 20, head_length: 2 * 2 ** 20, tail_length: 8 * 2 ** 20 };
+const job_output_limits: OutputLimits = { max_length: 16 * 2 ** 20, head_length: 2 * 2 ** 20, tail_length: 8 * 2 ** 20 };
 
 // The line a cut leaves where the middle of a job's output was.
 export const output_cut_line = "[X-Nix cut the middle of this output here, as the whole was too long to keep]\n";

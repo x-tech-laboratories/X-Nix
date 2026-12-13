@@ -40,7 +40,7 @@ const metrics_shown = 20;
 // ── Parsing ──────────────────────────────────────────────────────────────────
 
 // The `Key: value` lines of a nix-cache-info file.
-export function parse_cache_info(text: string): Record<string, string> {
+function parse_cache_info(text: string): Record<string, string> {
   const fields: Record<string, string> = {};
   for (const line of text.split("\n")) {
     const match = /^([A-Za-z]+):\s*(.*)$/.exec(line.trim());
@@ -72,7 +72,7 @@ function bare_name(sample: MetricSample): string {
 // ── Probing ──────────────────────────────────────────────────────────────────
 
 // Whether the cache names any endpoint to read.
-export function has_server_urls(settings: CacheSettings): boolean {
+function has_server_urls(settings: CacheSettings): boolean {
   return settings.info_url !== null || settings.health_url !== null || settings.metrics_url !== null;
 }
 

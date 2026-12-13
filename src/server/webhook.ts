@@ -75,7 +75,7 @@ export function push_matches(push: Push, deployment: Deployment): boolean {
 }
 
 // Whether the push moved the branch a flake reference follows.
-export function follows_push(push: Push, flake: string): boolean {
+function follows_push(push: Push, flake: string): boolean {
   const followed = repository_of(flake);
   if (followed === null || !push.repositories.has(followed.repository)) return false;
   if (followed.branch !== null) return followed.branch === push.branch;
@@ -83,7 +83,7 @@ export function follows_push(push: Push, flake: string): boolean {
 }
 
 // Whether the push moved the branch a flake input's remote follows.
-export function input_follows_push(push: Push, remote: InputRemote): boolean {
+function input_follows_push(push: Push, remote: InputRemote): boolean {
   const reference = `git+${remote.url}${remote.ref === null ? "" : `?ref=${encodeURIComponent(remote.ref)}`}`;
   return follows_push(push, reference);
 }

@@ -8,6 +8,7 @@
 
 import type { PlannedPath } from "../../shared/build_plan.ts";
 import type { DerivationsOperation } from "../../shared/operations.ts";
+import { store_path_name as path_name, strip_colours } from "../../shared/text.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -241,10 +242,6 @@ export function summarise(progress: BuildProgress): string {
   return parts.join("; ");
 }
 
-export function is_build_activity(activity: Activity): boolean {
-  return activity.type === activity_types.build;
-}
-
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 // The parsed line as nix's structured log entry when every field read has the type nix writes, otherwise null.
@@ -283,14 +280,4 @@ function derivation_name(path: string): string {
   return path_name(path).replace(/\.drv$/, "");
 }
 
-function path_name(path: string): string {
-  const base = path.split("/").pop() ?? path;
-  return /^[0-9a-z]{32}-/.test(base) ? base.slice(33) : base;
-}
 
-// The escape sequences nix colours its output with, built from the escape character so no control character is written.
-const colour_pattern = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
-
-function strip_colours(text: string): string {
-  return text.replaceAll(colour_pattern, "");
-}

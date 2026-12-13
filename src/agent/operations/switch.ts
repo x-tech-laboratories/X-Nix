@@ -31,7 +31,7 @@ const watchdog_program = fileURLToPath(new URL("../watchdog.ts", import.meta.url
 
 // Each watchdog's unit, when runs are units, is `x-nix-watchdog-<token>.service`, the name the sudo rules allow; its
 // environment file sits in the switch's folder.
-export const watchdog_unit_prefix = "x-nix-watchdog";
+const watchdog_unit_prefix = "x-nix-watchdog";
 const watchdog_environment_file = "environment";
 const watchdog_unit_timeout_in_milliseconds = 30_000;
 
@@ -47,7 +47,7 @@ const nix_lock_patience_in_milliseconds = 60_000;
 const nix_lock_grace_in_milliseconds = 10_000;
 
 // switch-to-configuration's status when the new system is active but some units failed to start; the health checks decide then.
-export const units_failed_status = 4;
+const units_failed_status = 4;
 
 // ── Switch ───────────────────────────────────────────────────────────────────
 

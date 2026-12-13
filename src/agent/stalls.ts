@@ -17,7 +17,7 @@ import { mark_prefix, stall_mark } from "../shared/operations.ts";
 export const nix_database_lock = "/nix/var/nix/db/big-lock";
 export const switch_lock = "/run/nixos/switch-to-configuration.lock";
 
-export const known_locks: Record<string, KnownLock> = {
+const known_locks: Record<string, KnownLock> = {
   [nix_database_lock]: {
     name: "the Nix store database",
     hint:

@@ -8,6 +8,7 @@
 import type { DeploymentSettings } from "../config.ts";
 import { accepted_prefix, diff_mark, marker_words, type Operation } from "../../shared/operations.ts";
 import { nix } from "./commands.ts";
+import { finite_number, strip_colours } from "../../shared/text.ts";
 
 export { diff_mark, is_store_path } from "../../shared/operations.ts";
 
@@ -155,12 +156,12 @@ export function parse_closure(json: string, root: string): ClosureTree {
   const entries = path_info_entries(json);
   const index = new Map<string, number>();
   // The root comes first, and the rest from the largest closure down.
-  entries.sort((first, second) => (first.path === root ? -1 : second.path === root ? 1 : (number(second.info.closureSize) - number(first.info.closureSize))));
+  entries.sort((first, second) => (first.path === root ? -1 : second.path === root ? 1 : ((finite_number(second.info.closureSize) ?? 0) - (finite_number(first.info.closureSize) ?? 0))));
   entries.forEach((entry, position) => index.set(entry.path, position));
   const paths = entries.map((entry): ClosurePath => ({
     path: entry.path,
-    nar_size: number(entry.info.narSize),
-    closure_size: number(entry.info.closureSize),
+    nar_size: finite_number(entry.info.narSize) ?? 0,
+    closure_size: finite_number(entry.info.closureSize) ?? 0,
     references: (Array.isArray(entry.info.references) ? entry.info.references : [])
       .map((reference) => index.get(full_path(String(reference))))
       .filter((position): position is number => position !== undefined && entries[position].path !== entry.path),
@@ -195,13 +196,4 @@ function full_path(path: string): string {
   return path.startsWith("/") ? path : `/nix/store/${path}`;
 }
 
-function number(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
 
-// The escape sequences nix colours its output with, built from the escape character so no control character is written.
-const colour_pattern = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
-
-function strip_colours(text: string): string {
-  return text.replaceAll(colour_pattern, "");
-}

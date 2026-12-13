@@ -10,6 +10,7 @@ import { bytes } from "@x-tech-laboratories/x-app/web/format";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useState } from "react";
 import { api, type ClosurePath, type ClosureTree, type Host } from "../api.ts";
+import { store_path_name as path_name } from "../../shared/text.ts";
 import { closure_title, opened_after, shown_rows, type PathRow } from "../closure_rows.ts";
 
 // How many paths the largest-paths table lists.
@@ -116,8 +117,3 @@ function ClosureTreeView({ tree }: { tree: ClosureTree }) {
   );
 }
 
-// A store path's name without its hash, such as `glibc-2.40`.
-function path_name(path: string): string {
-  const base = path.split("/").pop() ?? path;
-  return /^[0-9a-z]{32}-/.test(base) ? base.slice(33) : base;
-}

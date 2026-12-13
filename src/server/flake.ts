@@ -18,14 +18,13 @@ import { AgentError, type AgentPool } from "./agents/agent.ts";
 import { level_of_status, worse, type FlakeSettings, type Status } from "./config.ts";
 import { latest_slot, type Message } from "./deployment.ts";
 import { with_marker_token, type RemoteHeads } from "../shared/operations.ts";
+import { clip } from "../shared/text.ts";
 import { can_update, metadata_operation, remote_heads_operation, timed_out_exit_code, update_operation } from "./nixos/commands.ts";
 import { parse_metadata, resolve_ref, short_revision, type LockedInput } from "./nixos/flake.ts";
 import { follow, start_run, track_wake } from "./runs.ts";
 import type { Job, Store } from "./store.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
-
-export type FlakeActionId = "update";
 
 // What the last read of the flake found.
 export interface FlakeReading {
@@ -392,10 +391,6 @@ export class Flake {
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-
-function clip(text: string, length: number): string {
-  return text.trim().slice(0, length);
-}
 
 function parse_heads(raw: string): RemoteHeads[] | null {
   try {

@@ -8,7 +8,7 @@ import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 import { api, type ActionOutcome, type Boot, type BootEntry, type Host, type Job } from "../api.ts";
 import { error_toast, JobsTable } from "./shared.tsx";
 
-export const loader_names: Record<Boot["loader"], string> = { "systemd-boot": "systemd-boot", grub: "GRUB", efi: "EFI firmware", none: "None found" };
+const loader_names: Record<Boot["loader"], string> = { "systemd-boot": "systemd-boot", grub: "GRUB", efi: "EFI firmware", none: "None found" };
 
 // ── Tab ──────────────────────────────────────────────────────────────────────
 

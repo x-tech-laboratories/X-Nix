@@ -9,18 +9,18 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { accessSync, chmodSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { hardware_mark, media_mark, missing_tool_exit_code, type InstallOperation, type MediaOperation } from "../../shared/operations.ts";
 import { marker, on_path, type Context } from "../programs.ts";
-import { real } from "./reads.ts";
+import { read_text, real } from "./reads.ts";
 
 // ── Install ──────────────────────────────────────────────────────────────────
 
 // The folders above the key, each with the mode the new system keeps for it, since nixos-anywhere copies modes.
-export function key_folders(agent_key_path: string): { path: string; mode: number }[] {
+function key_folders(agent_key_path: string): { path: string; mode: number }[] {
   const parts = agent_key_path.split("/").filter(Boolean).slice(0, -1);
   return parts.map((_, index) => ({ path: parts.slice(0, index + 1).join("/"), mode: index === parts.length - 1 ? 0o700 : 0o755 }));
 }
@@ -90,7 +90,7 @@ export async function install(context: Context, operation: InstallOperation): Pr
     argv.push(...operation.extra_args);
 
     const installed = await context.program(context, argv, { echo: true, env: environment });
-    const generated = operation.generate_hardware_config ? read_text(hardware) : "";
+    const generated = operation.generate_hardware_config ? (read_text(hardware) ?? "") : "";
     if (generated !== "") say(`${marker(context, hardware_mark)}\n${generated}\n${marker(context, hardware_mark)} end`);
     return installed.exit_code;
   } finally {
@@ -119,7 +119,7 @@ export function pinned_ssh_options(known_hosts: string): string[] {
 }
 
 // An `ssh` that runs the real one with the pinned options first, for nixos-anywhere, ssh-copy-id and nix copy to find on the PATH.
-export function pinned_ssh_script(ssh: string, known_hosts: string): string {
+function pinned_ssh_script(ssh: string, known_hosts: string): string {
   const quoted = [ssh, ...pinned_ssh_options(known_hosts)].map((word) => `'${word.replaceAll("'", "'\\''")}'`);
   return `#!/bin/sh\nexec ${quoted.join(" ")} "$@"\n`;
 }
@@ -130,13 +130,6 @@ function make_folder(path: string, mode: number): void {
   chmodSync(path, mode);
 }
 
-function read_text(path: string): string {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return "";
-  }
-}
 
 // ── Media ────────────────────────────────────────────────────────────────────
 

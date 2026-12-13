@@ -89,7 +89,7 @@ export function locate_operation(store_path: string, path: string): Operation {
 }
 
 // Reads one piece of a file, as base64 so it travels as text.
-export function piece_operation(path: string, block: number): Operation {
+function piece_operation(path: string, block: number): Operation {
   return { kind: "piece", path, offset: block * block_size_in_bytes, length: blocks_per_piece * block_size_in_bytes };
 }
 

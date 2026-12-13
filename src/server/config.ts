@@ -23,17 +23,17 @@ const status_severity: Record<Status, number> = { online: 0, info: 1, unavailabl
 // Where Build and a switch build: on the host it switches, on the server, or on the first of the ranked hosts that is there.
 export type DirectOn = "host" | "server" | "ranked";
 
-export const direct_on_values: DirectOn[] = ["host", "server", "ranked"];
+const direct_on_values: DirectOn[] = ["host", "server", "ranked"];
 
 // What a flake's update does to every deployment and cache naming the flake before it writes the new lock.
 export type CheckUpdate = "evaluate" | "build" | "none";
 
-export const check_update_values: CheckUpdate[] = ["evaluate", "build", "none"];
+const check_update_values: CheckUpdate[] = ["evaluate", "build", "none"];
 
 // How a github: flake's update lands its new lock: pushed to the branch the flake follows, or as a pull request to it.
 export type LandUpdate = "push" | "pull_request";
 
-export const land_update_values: LandUpdate[] = ["push", "pull_request"];
+const land_update_values: LandUpdate[] = ["push", "pull_request"];
 
 export const level_of_status: Record<Status, "info" | "warning" | "error"> = { online: "info", info: "info", unavailable: "warning", warning: "warning", failed: "error" };
 

@@ -41,7 +41,7 @@ export function overdue_text(store: Store, job: Job, now: number): string | null
 
 // The run's last word on what it waits for, or else the last thing it said about its stall, from the marker lines that
 // carry the job's marker token, or the bare ones of an agent that prints none.
-export function stall_note(output: string, token: string | null): string | null {
+function stall_note(output: string, token: string | null): string | null {
   const prefix = accepted_prefix(output, stall_mark, token);
   const notes = output.split("\n").map((line) => marker_words(line, prefix)?.trim()).filter((note): note is string => note !== undefined && note !== "");
   return notes.findLast((note) => note.includes(" waits for ")) ?? notes.at(-1) ?? null;

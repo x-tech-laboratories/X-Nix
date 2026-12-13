@@ -253,7 +253,7 @@ const sample_buckets_in_seconds = [300, 900, 1800, 3600, 7200, 10_800, 21_600, 4
 const points_per_series = 500;
 
 // The most samples one answer holds, the newest kept, whatever the period and the number of hosts.
-export const max_samples_answered = 100_000;
+const max_samples_answered = 100_000;
 
 // The shortest span that keeps a period to the points a chart shows, so a month of five-minute readings of every host
 // is not sent whole.
