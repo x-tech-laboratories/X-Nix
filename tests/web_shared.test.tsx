@@ -33,15 +33,15 @@ const draw = (element: React.ReactElement) => text_of(renderToStaticMarkup(eleme
 
 describe("the badges", () => {
   it("words each status, and a status not read yet", () => {
-    expect(draw(<StatusBadge status={null} />)).toBe("Not read yet");
-    expect(draw(<StatusBadge status="online" />)).toBe("OK");
-    expect(draw(<StatusBadge status="unavailable" />)).toBe("Unreachable");
+    expect(draw(<StatusBadge status={null} />)).toBe("Not checked");
+    expect(draw(<StatusBadge status="online" />)).toBe("Online");
+    expect(draw(<StatusBadge status="unavailable" />)).toBe("Offline");
     expect(renderToStaticMarkup(<StatusBadge status="failed" />)).toContain("Failed");
   });
 
   it("names a fleet run's and a fleet host's state", () => {
-    expect(draw(<FleetRunBadge state="stopped" />)).toBe("stopped");
-    expect(draw(<FleetHostBadge state="verifying" />)).toBe("verifying");
+    expect(draw(<FleetRunBadge state="stopped" />)).toBe("Stopped");
+    expect(draw(<FleetHostBadge state="verifying" />)).toBe("Verifying");
   });
 });
 
@@ -59,12 +59,12 @@ describe("a deployment's drift", () => {
   });
 
   it("shows what the deployment waits on", () => {
-    expect(draw(<WaitingOn deployment={deployment("orbit", { reading: null })} />)).toBe("Not read yet");
+    expect(draw(<WaitingOn deployment={deployment("orbit", { reading: null })} />)).toBe("Not checked");
     expect(draw(<WaitingOn deployment={deployment("orbit")} />)).toBe("Nothing");
     expect(draw(<WaitingOn deployment={deployment("orbit", { reading: reading({ up_to_date: false }), sync_pending: true })} />)).toBe("Rebuild Sync");
     expect(draw(<WaitingOn deployment={deployment("orbit", {
       reading: reading({ status: "unavailable", current: null, up_to_date: null }), evaluation: evaluation({ eval_error: "x" }),
-    })} />)).toBe("Unreachable Evaluation failed");
+    })} />)).toBe("Offline Evaluation failed");
     expect(draw(<WaitingOn deployment={deployment("orbit", { reading: reading({ up_to_date: null }) })} />)).toBe("Not evaluated yet");
   });
 });

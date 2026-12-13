@@ -86,7 +86,7 @@ function BuildsTable({ builds }: { builds: BuildRecord[] }) {
       { label: "Build", cell: (build) => <a href={link(["jobs", String(build.job_id)])} title="Its log">#{build.job_id}</a> },
       { label: "For", cell: (build) => <a href={link(["builds"], { owner: build.owner_id })}>{build.owner_id}</a> },
       { label: "Target", cell: (build) => <a href={link(["builds"], { owner: build.owner_id, target: build.target })}>{build.target}</a> },
-      { label: "Result", cell: (build) => <Badge tone={build.succeeded ? "good" : "bad"}>{build.succeeded ? "built" : "failed"}</Badge> },
+      { label: "Result", cell: (build) => <Badge tone={build.succeeded ? "good" : "bad"}>{build.succeeded ? "Built" : "Failed"}</Badge> },
       { label: "Finished", cell: (build) => <Age epoch={build.finished_epoch} /> },
       { label: "Took", cell: (build) => duration(Math.max(0, build.finished_epoch - build.started_epoch)) },
       { label: "Store path and products", cell: (build) => <Products build={build} /> },

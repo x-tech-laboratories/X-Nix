@@ -147,9 +147,9 @@ function ProgressView({ progress, running }: { progress: BuildProgress; running:
       {running && activities.length > 0 && (
         <ul className="activities">
           {building.map((activity, index) => (
-            <li key={`build-${index}`}><Badge tone="info">building</Badge><code>{activity.name}</code>{activity.phase && <span className="muted small">{activity.phase}</span>}</li>
+            <li key={`build-${index}`}><Badge tone="info">Building</Badge><code>{activity.name}</code>{activity.phase && <span className="muted small">{activity.phase}</span>}</li>
           ))}
-          {downloading.map((activity, index) => <li key={`download-${index}`}><Badge>downloading</Badge><code>{activity.name}</code></li>)}
+          {downloading.map((activity, index) => <li key={`download-${index}`}><Badge tone="info">Downloading</Badge><code>{activity.name}</code></li>)}
         </ul>
       )}
     </Stack>
@@ -159,8 +159,8 @@ function ProgressView({ progress, running }: { progress: BuildProgress; running:
 // ── Derivations ──────────────────────────────────────────────────────────────
 
 const planned_labels: Record<PlannedState, [text: string, tone: Tone]> = {
-  waiting: ["waiting", "none"], building: ["building", "info"], built: ["built", "good"], failed: ["failed", "bad"],
-  "dependency-failed": ["dependency failed", "warn"], fetching: ["fetching", "info"], fetched: ["fetched", "good"], stopped: ["stopped", "warn"],
+  waiting: ["Waiting", "none"], building: ["Building", "info"], built: ["Built", "good"], failed: ["Failed", "bad"],
+  "dependency-failed": ["Dependency failed", "warn"], fetching: ["Fetching", "info"], fetched: ["Fetched", "good"], stopped: ["Stopped", "none"],
 };
 
 // Past this many planned paths, the tree opens only its top rows at first.
@@ -195,7 +195,7 @@ function PlanStatus({ row, running }: { row: PlanRow; running: boolean }) {
   }
   const { state, phase, kind } = row.planned;
   // A path still waiting once the build has ended was never reached.
-  if (state === "waiting" && !running) return <Badge>{kind === "build" ? "not built" : "not fetched"}</Badge>;
+  if (state === "waiting" && !running) return <Badge tone="none">{kind === "build" ? "Not built" : "Not fetched"}</Badge>;
   return <><StateBadge labels={planned_labels} state={state} />{phase &&<span className="muted small"> {phase}</span>}</>;
 }
 

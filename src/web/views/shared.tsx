@@ -1,6 +1,6 @@
 // What several views show the same way: drift, waiting badges, actions with their confirmations, package diffs and jobs.
 
-import { Badge, Chips } from "@x-tech-laboratories/x-app/web/react/badges";
+import { Badge, Chips, MonitorBadge, WordBadge } from "@x-tech-laboratories/x-app/web/react/badges";
 import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
 import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { JobsTable as SharedJobsTable } from "@x-tech-laboratories/x-app/web/react/jobs";
@@ -67,14 +67,14 @@ export function drift_state(deployment: Deployment): [text: string, tone: "good"
 // What the deployment waits on before it runs what its flake describes: a rebuild for drift, a sync for a fresh evaluation.
 export function WaitingOn({ deployment }: { deployment: Deployment }) {
   const reading = deployment.reading;
-  if (reading === null) return <Badge>Not read yet</Badge>;
+  if (reading === null) return <MonitorBadge status={null} />;
   const badges: ReactNode[] = [];
-  if (reading.status === "unavailable" && reading.current === null) badges.push(<Badge key="unreachable" tone="warn">Unreachable</Badge>);
+  if (reading.status === "unavailable" && reading.current === null) badges.push(<WordBadge key="unreachable" word="offline" />);
   if (deployment.evaluation.eval_error !== null) badges.push(<Badge key="failed" tone="bad">Evaluation failed</Badge>);
   if (reading.up_to_date === false) badges.push(<Badge key="rebuild" tone="warn" title="The flake evaluates to another closure; a switch brings the host there">Rebuild</Badge>);
   if (deployment.sync_pending) badges.push(<Badge key="sync" tone="info" title="A fresh evaluation is running or due">Sync</Badge>);
   if (badges.length === 0 && reading.up_to_date === true) badges.push(<Badge key="nothing" tone="good">Nothing</Badge>);
-  if (badges.length === 0) badges.push(<Badge key="unevaluated">Not evaluated yet</Badge>);
+  if (badges.length === 0) badges.push(<Badge key="unevaluated" tone="none">Not evaluated yet</Badge>);
   return <Chips inline>{badges}</Chips>;
 }
 
