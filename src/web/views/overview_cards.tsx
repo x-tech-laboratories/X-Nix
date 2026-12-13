@@ -13,7 +13,7 @@ import { link } from "@x-tech-laboratories/x-app/web/router";
 import { api, type Job, type Status } from "../api.ts";
 import { StatusBadge } from "../ui.tsx";
 import { JobTimeline, load_recent_jobs, outcome_parts, periods, type Period } from "./charts.tsx";
-import { host_presence, host_rows, row_status, type Row } from "./hosts.tsx";
+import { host_presence, host_rows, row_status, type Row } from "../host_rows.ts";
 import { MapCard } from "./map.tsx";
 import { drift_state, JobsTable, live } from "./shared.tsx";
 import { last_collection_tone } from "./store.tsx";

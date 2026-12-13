@@ -128,6 +128,12 @@ agent performs operations exactly as a remote agent does.
 | `settings.tsx`   | `#/settings` (and the old `#/users`) | Theme, about, MCP address, backups, users and tokens.    |
 | X-Libs views     | `#/account`                         | `AccountView`; Users and Tokens are `users_settings` on Settings. |
 
+`pages.tsx` loads every view but the Overview with `React.lazy` the first time its page opens, under a `Suspense`
+skeleton, so the first page waits only for its own code. What page titles and the Overview's cards need from other
+pages lives outside the views, in `host_rows.ts` (hosts with their deployments, host tabs) and `closure_rows.ts`
+(closure titles), so importing it does not pull a view into the first chunk. `config/vite.config.ts` also puts React
+in a chunk of its own, which stays cached across releases.
+
 ## What comes from X-Libs
 
 | X-Libs module                                   | Used for                                                            |

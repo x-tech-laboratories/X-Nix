@@ -6,7 +6,7 @@ import {
   build_row, builds_set, cache_history_set, cache_row, caches_set, deployment_row, deployments_set, flake_row, flakes_set, history_rows, host_row, hosts_set,
   job_row, jobs_set, store_history_set, store_metrics,
 } from "./dashboard_data.ts";
-import { host_presence, host_rows } from "./views/hosts.tsx";
+import { host_presence, host_rows } from "./host_rows.ts";
 import { needs_attention } from "./views/overview_cards.tsx";
 
 // The earliest moment to ask the server for, in its seconds; everything it keeps when a card sets no period.

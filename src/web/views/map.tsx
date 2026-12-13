@@ -7,7 +7,7 @@ import { FlowMap, FlowMapZoom, use_flow_map, type FlowColumn, type FlowLink, typ
 import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { api, type Cache, type Deployment, type Flake, type Host, type Status } from "../api.ts";
-import { row_status } from "./hosts.tsx";
+import { row_status } from "../host_rows.ts";
 import { drift_state, live } from "./shared.tsx";
 
 // ── Building ─────────────────────────────────────────────────────────────────

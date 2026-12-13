@@ -8,22 +8,45 @@ import type { AppPages, AppSubpage } from "@x-tech-laboratories/x-app/app/web/ap
 import { use_route } from "@x-tech-laboratories/x-app/web/react/shell";
 import { use_resource } from "@x-tech-laboratories/x-app/web/react/states";
 
+import { Skeleton } from "@x-tech-laboratories/x-app/web/react/states";
+import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
+
 import { app } from "../app.ts";
 import { api, type Cache, type Flake, type Host } from "./api.ts";
-import { BuildsView } from "./views/builds.tsx";
-import { CacheView, CachesView } from "./views/cache.tsx";
-import { closure_title, ClosureView } from "./views/closure.tsx";
-import { FlakesView, FlakeView } from "./views/flakes.tsx";
-import { FleetRunView } from "./views/fleet.tsx";
-import { DeploymentRedirect, host_tabs, HostsView, HostView, tab_labels, type HostTab } from "./views/hosts.tsx";
-import { JobsView, JobView } from "./views/jobs.tsx";
+import { closure_title } from "./closure_rows.ts";
 import { data_sources } from "./dashboard_sources.ts";
 import { default_dashboard } from "./default_dashboard.ts";
+import { host_tabs, tab_labels, type HostTab } from "./host_rows.ts";
 import { OverviewView } from "./views/overview.tsx";
 import { ready_cards } from "./views/overview_cards.tsx";
-import { ProvisionView } from "./views/provision.tsx";
 import { general_sections } from "./views/settings.tsx";
 import { live } from "./views/shared.tsx";
+
+// ── Loading ──────────────────────────────────────────────────────────────────
+
+// A view loaded only once its page first opens, so the first page need not wait for every other page's code.
+function later<Props extends object>(load: () => Promise<ComponentType<Props>>): ComponentType<Props> {
+  return lazy(async () => ({ default: await load() }));
+}
+
+const BuildsView = later(async () => (await import("./views/builds.tsx")).BuildsView);
+const CacheView = later(async () => (await import("./views/cache.tsx")).CacheView);
+const CachesView = later(async () => (await import("./views/cache.tsx")).CachesView);
+const ClosureView = later(async () => (await import("./views/closure.tsx")).ClosureView);
+const FlakeView = later(async () => (await import("./views/flakes.tsx")).FlakeView);
+const FlakesView = later(async () => (await import("./views/flakes.tsx")).FlakesView);
+const FleetRunView = later(async () => (await import("./views/fleet.tsx")).FleetRunView);
+const DeploymentRedirect = later(async () => (await import("./views/hosts.tsx")).DeploymentRedirect);
+const HostsView = later(async () => (await import("./views/hosts.tsx")).HostsView);
+const HostView = later(async () => (await import("./views/hosts.tsx")).HostView);
+const JobsView = later(async () => (await import("./views/jobs.tsx")).JobsView);
+const JobView = later(async () => (await import("./views/jobs.tsx")).JobView);
+const ProvisionView = later(async () => (await import("./views/provision.tsx")).ProvisionView);
+
+// A page's view, with a skeleton shown while its code loads.
+function loading(view: (parts: string[]) => ReactNode): (parts: string[]) => ReactNode {
+  return (parts) => <Suspense fallback={<Skeleton />}>{view(parts)}</Suspense>;
+}
 
 // ── Items ────────────────────────────────────────────────────────────────────
 
@@ -76,17 +99,17 @@ export const nix_pages: AppPages & { app: App } = {
   brand_icon: "icon.svg",
   pages: [
     { id: "overview", label: "Overview", view: () => <OverviewView />, dashboard: { data_sources, ready_cards, initial: default_dashboard, place: "only" } },
-    { id: "flakes", label: "Flakes", view: (parts) => (parts[0] ? <FlakeView id={parts[0]} /> : <FlakesView />), use_items: use_flake_rows, title: (parts) => (parts[0] ? `Flake · ${parts[0]}` : null) },
-    { id: "cache", label: "Cache", view: (parts) => (parts[0] ? <CacheView id={parts[0]} /> : <CachesView />), use_items: use_cache_rows, title: (parts) => (parts[0] ? `Cache · ${parts[0]}` : null) },
-    { id: "hosts", label: "Hosts", view: (parts) => <HostPage parts={parts} />, use_items: use_host_rows, title: host_title },
-    { id: "jobs", label: "Jobs", view: (parts) => <JobsPage parts={parts} />, title: (parts) => (parts[0] && /^\d+$/.test(parts[0]) ? `Job ${parts[0]}` : null) },
-    { id: "provision", label: "Provision", view: () => <ProvisionView /> },
+    { id: "flakes", label: "Flakes", view: loading((parts) => (parts[0] ? <FlakeView id={parts[0]} /> : <FlakesView />)), use_items: use_flake_rows, title: (parts) => (parts[0] ? `Flake · ${parts[0]}` : null) },
+    { id: "cache", label: "Cache", view: loading((parts) => (parts[0] ? <CacheView id={parts[0]} /> : <CachesView />)), use_items: use_cache_rows, title: (parts) => (parts[0] ? `Cache · ${parts[0]}` : null) },
+    { id: "hosts", label: "Hosts", view: loading((parts) => <HostPage parts={parts} />), use_items: use_host_rows, title: host_title },
+    { id: "jobs", label: "Jobs", view: loading((parts) => <JobsPage parts={parts} />), title: (parts) => (parts[0] && /^\d+$/.test(parts[0]) ? `Job ${parts[0]}` : null) },
+    { id: "provision", label: "Provision", view: loading(() => <ProvisionView />) },
     // Older addresses, whose pages now live under another row, which they light up.
-    { id: "builds", label: "Builds", in_sidebar: false, active_as: "jobs", view: () => <BuildsPage /> },
-    { id: "deployments", label: "Hosts", in_sidebar: false, active_as: "hosts", view: (parts) => (parts[0] ? <DeploymentRedirect id={parts[0]} page={parts[1]} /> : <HostsView />), title: (parts) => parts[0] ?? null },
-    { id: "fleet", label: "Hosts", in_sidebar: false, active_as: "hosts", view: (parts) => (parts[0] && /^\d+$/.test(parts[0]) ? <FleetRunView id={Number(parts[0])} /> : <HostsView />), title: (parts) => (parts[0] ? `Fleet run ${parts[0]}` : null) },
-    { id: "store", label: "Hosts", in_sidebar: false, active_as: "hosts", view: (parts) => <HostPage parts={parts[0] ? [parts[0], "store"] : []} />, title: (parts) => (parts[0] ? `${tab_labels.store} · ${parts[0]}` : null) },
-    { id: "boot", label: "Hosts", in_sidebar: false, active_as: "hosts", view: (parts) => <HostPage parts={parts[0] ? [parts[0], "boot"] : []} />, title: (parts) => (parts[0] ? `${tab_labels.boot} · ${parts[0]}` : null) },
+    { id: "builds", label: "Builds", in_sidebar: false, active_as: "jobs", view: loading(() => <BuildsPage />) },
+    { id: "deployments", label: "Hosts", in_sidebar: false, active_as: "hosts", view: loading((parts) => (parts[0] ? <DeploymentRedirect id={parts[0]} page={parts[1]} /> : <HostsView />)), title: (parts) => parts[0] ?? null },
+    { id: "fleet", label: "Hosts", in_sidebar: false, active_as: "hosts", view: loading((parts) => (parts[0] && /^\d+$/.test(parts[0]) ? <FleetRunView id={Number(parts[0])} /> : <HostsView />)), title: (parts) => (parts[0] ? `Fleet run ${parts[0]}` : null) },
+    { id: "store", label: "Hosts", in_sidebar: false, active_as: "hosts", view: loading((parts) => <HostPage parts={parts[0] ? [parts[0], "store"] : []} />), title: (parts) => (parts[0] ? `${tab_labels.store} · ${parts[0]}` : null) },
+    { id: "boot", label: "Hosts", in_sidebar: false, active_as: "hosts", view: loading((parts) => <HostPage parts={parts[0] ? [parts[0], "boot"] : []} />), title: (parts) => (parts[0] ? `${tab_labels.boot} · ${parts[0]}` : null) },
   ],
   default_page: "overview",
   general_settings: general_sections,

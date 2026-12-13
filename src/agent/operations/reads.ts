@@ -4,7 +4,7 @@
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, statfsSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, opendir } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, resolve } from "node:path";
 
@@ -104,26 +104,46 @@ async function version_from_tool(context: Context): Promise<string | null> {
 // ── Store ────────────────────────────────────────────────────────────────────
 
 export async function store_probe(context: Context, operation: StoreProbeOperation): Promise<number> {
-  const service = await systemd_properties(context, operation.unit, ["ActiveState", "Result", "InactiveEnterTimestamp"]);
-  const timer = await systemd_properties(context, operation.timer, ["LoadState", "ActiveState", "NextElapseUSecRealtime"]);
-  const journal = (pattern: string) => last_journal_line(context, operation.unit, pattern);
+  const journal = (pattern: string, since: number | null = null) => last_journal_line(context, operation.unit, pattern, since);
+  const [service, timer, outcome, paths, roots] = await Promise.all([
+    systemd_properties(context, operation.unit, ["ActiveState", "Result", "InactiveEnterTimestamp"]),
+    systemd_properties(context, operation.timer, ["LoadState", "ActiveState", "NextElapseUSecRealtime"]),
+    journal("Finished |Failed with result"),
+    count_entries(operation.store),
+    count_entries("/nix/var/nix/gcroots/auto"),
+  ]);
+  // A run's summary and error lines come just before its outcome line, so they are looked for only around the last run,
+  // rather than back through the whole journal when there are none, which is the usual case for errors.
+  const since = run_start(outcome, service.get("InactiveEnterTimestamp") ?? "");
+  const [summary, error] = await Promise.all([journal("store paths deleted", since), journal("error:", since)]);
   const fields: GcFields = {
     hostname: hostname(),
     ...filesystem(operation.store),
-    paths: count_entries(operation.store),
-    roots: count_entries("/nix/var/nix/gcroots/auto"),
+    paths,
+    roots,
     svc_state: service.get("ActiveState") ?? "",
     svc_result: service.get("Result") ?? "",
     svc_exit: service.get("InactiveEnterTimestamp") ?? "",
     timer_load: timer.get("LoadState") ?? "",
     timer_state: timer.get("ActiveState") ?? "",
     timer_next: timer.get("NextElapseUSecRealtime") ?? "",
-    summary: await journal("store paths deleted"),
-    outcome: await journal("Finished |Failed with result"),
-    error: await journal("error:"),
+    summary,
+    outcome,
+    error,
     profiles: profiles(),
   };
   return print(context, fields);
+}
+
+// How long before the end of the last collection its summary and error lines may be, matching the server's window for
+// taking them as that run's.
+const collection_window_in_seconds = 300;
+
+// The epoch from which to look for the last collection's lines: shortly before the earlier of its outcome line and the
+// unit's last stop, or null to look through the whole journal when neither is known.
+function run_start(outcome: string, stopped: string): number | null {
+  const epochs = [Number(outcome.split(" ", 1)[0]), Number(stopped.replace(/^@/, ""))].filter((epoch) => Number.isFinite(epoch) && epoch > 0);
+  return epochs.length === 0 ? null : Math.floor(Math.min(...epochs)) - collection_window_in_seconds;
 }
 
 function filesystem(path: string): Pick<GcFields, "size_bytes" | "used_bytes" | "avail_bytes"> {
@@ -135,10 +155,13 @@ function filesystem(path: string): Pick<GcFields, "size_bytes" | "used_bytes" | 
   }
 }
 
-// How many entries a folder holds, leaving out hidden ones as ls does; null when it cannot be read.
-function count_entries(folder: string): number | null {
+// How many entries a folder holds, leaving out hidden ones as ls does; null when it cannot be read. The store holds
+// hundreds of thousands, so they are read in batches off the event loop rather than in one blocking call.
+async function count_entries(folder: string): Promise<number | null> {
   try {
-    return readdirSync(folder).filter((name) => !name.startsWith(".")).length;
+    let count = 0;
+    for await (const entry of await opendir(folder, { bufferSize: 1024 })) if (!entry.name.startsWith(".")) count += 1;
+    return count;
   } catch {
     return null;
   }
@@ -155,8 +178,8 @@ async function systemd_properties(context: Context, unit: string, names: string[
   return values;
 }
 
-async function last_journal_line(context: Context, unit: string, pattern: string): Promise<string> {
-  const argv = ["journalctl", "-u", unit, "-o", "short-unix", "--no-pager", "-n", "1", "-g", pattern];
+async function last_journal_line(context: Context, unit: string, pattern: string, since: number | null): Promise<string> {
+  const argv = ["journalctl", "-u", unit, "-o", "short-unix", "--no-pager", ...(since === null ? [] : [`--since=@${since}`]), "-n", "1", "-g", pattern];
   const result = await context.program(context, argv, { stdout: "keep", stderr: "drop" });
   return result.stdout.trim().split("\n").pop() ?? "";
 }

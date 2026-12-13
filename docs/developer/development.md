@@ -49,9 +49,11 @@ Run one file with `npx vitest run tests/deployment.test.ts`, or one test with `-
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request: `npm ci`, `npm audit signatures`,
-`npm run build`, `npm run coverage`, a check that any raised coverage floor is committed, and `npm run lint`. `main`
-changes only through pull requests with passing CI. Each workflow's token can only read the repository, unless a job
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request. Its `ci` job runs `npm ci`,
+`npm run lint` (first, so a lint error fails fast), `npm audit signatures`, `npm run build`, `npm run coverage` and a
+check that any raised coverage floor is committed; it installs Nix because the tests parse the install media's
+expressions with `nix-instantiate`. Its `nix` job runs `nix build ./nix#default ./nix#agent` with the Nix store kept
+between runs by `cache-nix-action`, keyed on `nix/` and the npm locks. `main` changes only through pull requests with passing CI. Each workflow's token can only read the repository, unless a job
 needs more: Pages publishing and Dependabot auto-merge.
 
 ## Dependabot

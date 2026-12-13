@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { switch_verdict } from "../src/server/nixos/switch.ts";
 import { collect_job_ids, kept_events_per_owner, kept_fleet_runs, kept_per_kind, prune_history } from "../src/server/retention.ts";
-import { cut_output, kept_output_head_length, kept_output_tail_length, max_job_output_length, output_cut_line, Store, type JobKind } from "../src/server/store.ts";
+import { cut_output, output_cut_line, Store, type JobKind, type OutputLimits } from "../src/server/store.ts";
 import { switch_mark } from "../src/shared/operations.ts";
 
 const day = 86400;
@@ -23,16 +23,19 @@ function finished_job(store: Store, owner: string, kind: JobKind, epoch: number,
 // ── Output ───────────────────────────────────────────────────────────────────
 
 describe("a job's output", () => {
+  // The limits scaled down a thousandfold, which cuts the same way without building megabytes of output.
+  const limits: OutputLimits = { max_length: 16_000, head_length: 2_000, tail_length: 8_000 };
+
   it("keeps its beginning and end once it passes the limit, cut at whole lines, with the run's offset left alone", () => {
-    const store = new Store(":memory:");
+    const store = new Store(":memory:", limits);
     const id = finished_job(store, "web", "switch", now, "running");
     const line = `${"x".repeat(99)}\n`;
-    store.append_output(id, `first line\n${line.repeat(kept_output_head_length / 100 + 10)}`, 10);
-    for (let round = 0; round < 3; round++) store.append_output(id, line.repeat(max_job_output_length / 100 / 2), 20 + round);
+    store.append_output(id, `first line\n${line.repeat(limits.head_length / 100 + 10)}`, 10);
+    for (let round = 0; round < 3; round++) store.append_output(id, line.repeat(limits.max_length / 100 / 2), 20 + round);
     store.append_output(id, `${switch_mark} activated\n${switch_mark} outcome rolled-back Health checks failed\n`, 99);
 
     const job = store.job(id)!;
-    expect(job.output.length).toBeLessThanOrEqual(max_job_output_length);
+    expect(job.output.length).toBeLessThanOrEqual(limits.max_length);
     expect(job.output.startsWith("first line\n")).toBe(true);
     expect(job.output.split(output_cut_line)).toHaveLength(2);
     expect(job.output.split("\n").every((text) => text === "" || text === output_cut_line.trim() || text.length === 99 || text.startsWith(switch_mark) || text === "first line")).toBe(true);
@@ -41,12 +44,12 @@ describe("a job's output", () => {
   });
 
   it("is cut to the head and the tail even when it has no line breaks at all", () => {
-    const cut = cut_output("a".repeat(kept_output_head_length + kept_output_tail_length + 100));
-    expect(cut).toBe(`${"a".repeat(kept_output_head_length)}\n${output_cut_line}${"a".repeat(kept_output_tail_length)}`);
-    expect(cut_output(`${cut}${"b".repeat(100)}`).split(output_cut_line)[0]).toBe(`${"a".repeat(kept_output_head_length)}\n`);
+    const cut = cut_output("a".repeat(limits.head_length + limits.tail_length + 100), limits);
+    expect(cut).toBe(`${"a".repeat(limits.head_length)}\n${output_cut_line}${"a".repeat(limits.tail_length)}`);
+    expect(cut_output(`${cut}${"b".repeat(100)}`, limits).split(output_cut_line)[0]).toBe(`${"a".repeat(limits.head_length)}\n`);
   });
   it("is kept in the pieces it came in, read on from where a page left off until a cut moves it", () => {
-    const store = new Store(":memory:");
+    const store = new Store(":memory:", limits);
     const id = finished_job(store, "web", "build", now, "running");
     store.append_output(id, "one\n");
     store.append_output(id, "", 5);
@@ -60,7 +63,7 @@ describe("a job's output", () => {
     expect(store.output_tail(id, 3)).toBe("ee\n");
     expect(store.sql.prepare("SELECT COUNT(*) AS pieces FROM job_output WHERE job_id = ?").get(id)).toEqual({ pieces: 3 });
 
-    store.append_output(id, "x".repeat(max_job_output_length));
+    store.append_output(id, "x".repeat(limits.max_length));
     const cut = store.job(id)!;
     expect(cut.output_cuts).toBe(1);
     expect(cut.output_length).toBe(cut.output.length);
