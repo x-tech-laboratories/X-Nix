@@ -55,6 +55,26 @@ once built. It ends by checking every target, and the cache's page lists how eac
 With `build_at`, Build all runs daily in place of that cycle's check. The modules put `nix-eval-jobs` on the PATH; a
 host without it fails the job with a message saying so.
 
+## Pushing every path as it is built
+
+Build, Push and Build all push a target only once its whole build ends, so the dependencies a failed or stopped build
+already realized never reach the cache, and the next attempt builds them again. To push every path the moment it lands
+in the store, enable `services.x-nix-watch-store` on each host that builds for the cache, in either the server or the
+agent module. It runs `attic watch-store` there as a service; it has to run on the building host, since it only sees
+that host's own store:
+
+```nix
+services.x-nix-watch-store = {
+  enable = true;
+  endpoint = "https://attic.example/";
+  cache = "fleet";
+  tokenFile = "/run/secrets/attic-push-token";
+};
+```
+
+It pushes everything built on that host, not only the cache's targets, and holds a push token for as long as it runs.
+Paths signed by an upstream cache are left out, as with `push_command`. Uploads run at low priority so builds come first.
+
 ## Deployments built by a cache
 
 A deployment naming a cache in `cache` is built by it: the deployment's Build runs the cache's build of its
@@ -94,7 +114,7 @@ read with one, so it shows the status it answered with.
 | `missing_limit`  | `50`                              | How many missing paths each target lists.                               |
 | `pending_status` | `warning`                         | The status of a target not built, or not fully pushed.                  |
 | `interval`       | `1h`                              | How often the check runs.                                               |
-| `job_poll`       | `30s`                             | How often a running job is read. Output and the run's end show at once.                                        |
+| `job_poll`       | `30s`                             | How often a running job is read. New output and the run's end are read at once.                                        |
 | `timeout`        | `30m`                             | How long a check may run.                                               |
 | `build_timeout`  | `8h`                              | How long a build, Build all or push may run.                            |
 | `nix_bin`        | `nix`                             | The nix program.                                                        |

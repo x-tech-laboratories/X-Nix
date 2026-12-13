@@ -15,6 +15,7 @@ version.
 - feat(jobs): attach to every running job's run, so new output or its end shows within a second instead of after job_poll
 - feat(cache): evaluate and check up to eval_workers targets at once, keeping nix's evaluation cache
 - feat(cache): check only what changed, skipping a target whose closure the cache held all of and asking only about the paths a changed closure adds, with a whole check daily
+- feat(cache): push every store path to Attic as soon as it is built, with an attic watch-store service on building hosts
 - docs(roadmap): add what the review left open: builds kept for an unchanged system, more evaluated-derivation builds, a fuller freeze, roles scoped by tag, a clean stop mid-cycle, redrawn diagrams and CI on flake updates
 - docs: describe the deployment's job state machine and superseding in the flows, and put the agent-without-root stages 3 to 5 on the roadmap
 - docs(api): list the fleet run's approve route, soak and approve, the host's wake action, /api/me and single sign-on, and describe MCP and OpenAPI from the route table
