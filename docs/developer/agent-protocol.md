@@ -87,6 +87,7 @@ programs with argument vectors through `src/agent/programs.ts`.
 | `piece`        | One base64 piece of a product file.                                        | Product download   |
 | `derivations`  | Which planned paths each planned derivation needs, read from `.drv` files. | Live build tree    |
 | `cache_holds`  | Whether a cache holds a store path.                                        | Switch from cache  |
+| `freeze_runs`  | Freezes or thaws runs, with the Nix daemon processes building for them.    | Force start        |
 | `closure_diff` | `nix store diff-closures`, closure sizes, and `nix-diff` when no package changed, between marker lines. | Switch preview |
 | `remote_heads` | Where each Git remote's refs point, via `git ls-remote`.                   | Flake input check  |
 | `programs`     | Runs a list of programs, stopping at the first failure.                    | Many: metadata, reboot, next boot, closure sizes, collection |

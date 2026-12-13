@@ -38,7 +38,7 @@ export const operation_runner: TaskRunner<Operation> = {
 // ── Units ────────────────────────────────────────────────────────────────────
 
 // Each run's unit is `x-nix-run-<run id>.service`, the name the sudo rules allow.
-const run_unit_prefix = "x-nix-run";
+export const run_unit_prefix = "x-nix-run";
 
 // What the module sets for the runs' units: the slice they share and properties copied from the agent's own unit.
 export interface RunUnitSettings {

@@ -27,13 +27,15 @@
 // ── The job state machine ──
 //
 // At most one main job (update, build, a switch kind, rollback, collect) runs per deployment, with an evaluation beside
-// it. Each cycle does the first of these that applies:
+// it. Each cycle first thaws what was frozen for a force started job that has ended, then does the first of these that
+// applies:
 //
 //   1. A main job is running: poll it (deployment/switch_run.ts). Two kinds of job have no run of their own yet, and
 //      the stored evaluation names them instead:
 //        switch_wait   a switch building elsewhere first, moving build -> push -> its own run (deployment/switch_wait.ts);
 //        held_build    a Build waiting for another system build on its host to end (deployment/held_build.ts).
-//      Each is cleared once its run starts, or when it fails or is stopped (stop_before_start). Once any job ends,
+//      Each is cleared once its run starts, or when it fails or is stopped (stop_before_start); force_start starts
+//      either at once, freezing the host's other runs (deployment/force_start.ts). Once any job ends,
 //      the next cycle evaluates afresh.
 //   2. auto_switch_due: start the automatic switch the last cycle armed (deployment/auto_switch.ts).
 //   3. superseded_build: a Build a newer revision stopped starts again once that revision is evaluated
@@ -61,6 +63,7 @@ import { launch_auto_switch } from "./deployment/auto_switch.ts";
 import { DeploymentCore, type CoreOptions } from "./deployment/core.ts";
 import { launch_scheduled, scheduled_due } from "./deployment/daily.ts";
 import { cache_check_unread, due_for_evaluation, sync_pending } from "./deployment/evaluation.ts";
+import { force_start, thaw_once } from "./deployment/force_start.ts";
 import { hold_build, release_held_build } from "./deployment/held_build.ts";
 import { capitalise, is_switch_kind, job_noun, launch_guarded, note_switch_end, operation_for, record_failed_launch } from "./deployment/jobs.ts";
 import * as reads from "./deployment/reads.ts";
@@ -169,6 +172,7 @@ export class Deployment extends DeploymentCore {
   // unless an evaluation is already running.
   cycle(options: { force_eval?: boolean } = {}): Promise<void> {
     return this.serial(async () => {
+      await thaw_once(this.store, this.agents);
       if (options.force_eval && this.running_evaluation() === null) this.request_evaluation();
       const job = this.running_job();
       if (job !== null) {
@@ -257,6 +261,12 @@ export class Deployment extends DeploymentCore {
       const note = stopped.ok ? `, and its build #${step}` : `; its build #${step} could not be stopped: ${stopped.message}`;
       return { ok: true, message: `Stopped job #${job_id}${note}`, job_id };
     });
+  }
+
+  // Starts a held Build, or a switch waiting to build, now, freezing what else evaluates or builds on its build host
+  // until it ends (see deployment/force_start.ts); answers null when the job is neither.
+  force_start(job_id: number, by: string): Promise<ActionOutcome | null> {
+    return this.serial(() => force_start(this, job_id, by));
   }
 
   // ── Reads from the host ──────────────────────────────────────────────────

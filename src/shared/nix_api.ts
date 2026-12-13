@@ -196,6 +196,13 @@ export const nix_api: Record<string, RouteToolSpec> = {
       "and the job ends with its outcome; an unguarded switch stopped during activation can leave the host part-way between systems, so check the deployment afterwards.",
     params: [{ name: "id", schema: whole }],
   },
+  force_start_job: {
+    route: "POST /api/jobs/:id/force-start",
+    description:
+      "Starts a job that waits for its host now: a held Build, or a switch waiting to build. Every other evaluation, update, check, build or push " +
+      "running on that host is frozen, with the Nix daemon processes working for it, and thawed once the forced job ends. Activations are never frozen.",
+    params: [{ name: "id", schema: whole }],
+  },
   list_samples: {
     route: "GET /api/samples",
     description: "Lists readings over time, comma-separated metrics from " + metric_names.join(", ") + ", for one owner or everyone.",

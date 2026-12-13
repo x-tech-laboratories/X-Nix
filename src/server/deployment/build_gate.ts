@@ -16,7 +16,8 @@ export class BuildHostGate {
   // builds nothing. A job's host is named by its agent, the server's own (own_host) for null.
   blocker(store: Store, host: string, own_host: string): string | null {
     if (this.starting.has(host)) return "another build is starting there";
-    const other = store.running_jobs(system_build_kinds).find((candidate) => candidate.run_id !== null && (candidate.agent ?? own_host) === host);
+    // A build frozen for a force started job builds nothing until that job ends.
+    const other = store.running_jobs(system_build_kinds).find((candidate) => candidate.run_id !== null && candidate.frozen_by === null && (candidate.agent ?? own_host) === host);
     return other === undefined ? null : `job #${other.id} of ${other.deployment_id} is building there`;
   }
 

@@ -2,8 +2,9 @@
 // The Builds tab beside the list is builds.tsx.
 
 import { Badge, StateBadge, type Tone } from "@x-tech-laboratories/x-app/web/react/badges";
+import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
 import { JobDetails, StopJobButton } from "@x-tech-laboratories/x-app/web/react/jobs";
-import { Crumbs, PageHeading, Section, Stack, Tabs, Tile, Tiles } from "@x-tech-laboratories/x-app/web/react/layout";
+import { Crumbs, PageHeading, Section, Stack, Tabs, Tile, Tiles, type Fact } from "@x-tech-laboratories/x-app/web/react/layout";
 import { ProgressBar } from "@x-tech-laboratories/x-app/web/react/progress";
 import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
 import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
@@ -74,18 +75,33 @@ export function JobView({ id }: { id: number }) {
     await run_action(`/api/jobs/${id}/stop`, { done: () => job.reload(true), tell: plain_toast });
   };
 
+  const force_start = () => confirm_dialog({
+    title: `Force start job ${id}`,
+    message: `Start job ${id} now? Every other evaluation, update, check, build and push on ${job.data?.agent ?? "this server"} is frozen until it ends, then resumes.`,
+    confirm_label: "Force start",
+    run: async () => {
+      await run_action(`/api/jobs/${id}/force-start`, { done: () => job.reload(true), tell: plain_toast });
+    },
+  });
+  // A held Build and a switch waiting to build say so in their progress until they start.
+  const waiting = state === "running" && (job.data?.progress ?? "").startsWith("Waiting to build on");
+
   return (
     <div className="page">
       <Crumbs items={[["Jobs", link(["jobs"])], [`Job ${id}`, null]]} />
-      <PageHeading title={`Job ${id}`} actions={state === "running" && <StopJobButton job_id={id} stop={stop} message={job.data?.kind === "switch"
-        ? `Stop job ${id}? A switch stopped while it activates can leave ${job.data.deployment_id} part-way between systems.`
-        : `Stop job ${id}? Its processes on ${job.data?.agent ?? "this server"} are ended, and the job fails as stopped.`} />} />
+      <PageHeading title={`Job ${id}`} actions={state === "running" && <>
+        {waiting && <button className="accent" onClick={force_start}>Force start</button>}
+        <StopJobButton job_id={id} stop={stop} message={job.data?.kind === "switch"
+          ? `Stop job ${id}? A switch stopped while it activates can leave ${job.data.deployment_id} part-way between systems.`
+          : `Stop job ${id}? Its processes on ${job.data?.agent ?? "this server"} are ended, and the job fails as stopped.`} />
+      </>} />
       <Stack>
         <Loaded resource={job}>
           {(found) => {
             const operation = operation_text(found.command);
             return (
-              <JobDetails job={found} owner={<JobOwner job={found} />} facts={[["Runs on", found.agent ?? "this server"]]}
+              <JobDetails job={found} owner={<JobOwner job={found} />}
+                facts={[["Runs on", found.agent ?? "this server"], ...(found.frozen_by === null ? [] : [["Frozen for", <a href={link(["jobs", String(found.frozen_by)])}>job {found.frozen_by}</a>] as Fact])]}
                 command={operation === null ? undefined : { title: "Operation", text: operation }}>
                 {found.live && <LiveProgress progress={JSON.parse(found.live) as BuildProgress} running={found.state === "running"} />}
               </JobDetails>
