@@ -40,6 +40,8 @@
     with subtest("both agents dial in, the other host's over TLS with the server's signature"):
         agent.wait_for_unit("x-nix-agent.service")
         server.wait_until_succeeds("curl -sf -b /tmp/cookies http://127.0.0.1:7720/api/agents | grep -q '\"host\":\"agent\",\"status\":{'", timeout=120)
+        # The server's own agent may dial before the server listens, so it is waited for too rather than assumed back by now.
+        server.wait_until_succeeds("curl -sf -b /tmp/cookies http://127.0.0.1:7720/api/agents | grep -q '\"host\":\"server\",\"status\":{'", timeout=120)
         assert connected() == {"server": True, "agent": True}, connected()
 
     with subtest("a reload reads the config again without restarting the server"):
