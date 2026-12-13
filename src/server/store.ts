@@ -725,6 +725,12 @@ export class Store {
     limits.before_epoch, limits.kept_events_per_owner).changes);
   }
 
+  // Deletes every metric sample and hourly total, answering how many samples went.
+  clear_samples(): number {
+    this.statement("DELETE FROM sample_hours").run();
+    return Number(this.statement("DELETE FROM samples").run().changes);
+  }
+
   // Runs the work in one transaction, so a pruning pass is written at once or not at all.
   transaction<Answer>(work: () => Answer): Answer {
     this.database.exec("BEGIN");

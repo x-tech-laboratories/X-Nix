@@ -141,6 +141,13 @@ export const nix_api = route_table({
       "people, fleet runs and running jobs carry on.",
     params: [{ name: "frozen", schema: flag }, { name: "reason", schema: { type: "string", maxLength: 200 }, optional: true }],
   },
+  clear_history: {
+    route: "POST /api/history/clear",
+    description:
+      "Deletes the whole history: every finished job and its output, build, event, finished fleet run and metric sample, answering how many of each went. " +
+      "Running jobs, jobs a reading or waiting switch still names, installs, media, settings, readings and accounts are kept.",
+    params: [],
+  },
   get_fleet_run: { route: "GET /api/fleet/runs/:id", description: "Shows one fleet run and how far each deployment in it got.", params: [numbered] },
   stop_fleet_run: {
     route: "POST /api/fleet/runs/:id/stop",

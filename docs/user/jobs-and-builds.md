@@ -75,3 +75,11 @@ its store path, a link to its job and so its whole log, and the products it made
 **Products** are the files a build lists in Hydra's `nix-support/hydra-build-products`, such as an installer ISO. A
 product that is a regular file inside its build's store path downloads through the page; the machine that built it
 checks again that the file still lies inside that store path before sending it. A product collected since reads as gone.
+
+## Clearing the history
+
+An admin can delete the whole history at once with `POST /api/history/clear`, or the `clear_history` MCP tool: every
+finished job and its output, every build, event, finished fleet run and chart sample. What is still in use is kept:
+running jobs, the jobs a deployment's reading, a waiting switch or a provisioned agent key still names, and installs and
+media. Settings, readings, accounts and a fleet freeze are not history and stay as they were. Each deployment's events
+then start with one saying who cleared it.

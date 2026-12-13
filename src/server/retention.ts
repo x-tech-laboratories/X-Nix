@@ -38,6 +38,25 @@ export function prune_history(store: Store, retention_in_seconds: number, now: n
   });
 }
 
+// Clears the whole history at once, as an admin asks: every finished job and its output, build, event, finished fleet
+// run and metric sample. Kept, as the prune keeps them, are running jobs, the jobs a reading, waiting switch or
+// provisioned agent key still names, installs and media; settings, readings, accounts and the freeze are not history.
+export function clear_history(store: Store, now: number): PruneCounts & { samples: number } {
+  const limits: PruneLimits = {
+    before_epoch: now + 1, kept_per_kind: 0, kept_events_per_owner: 0, kept_fleet_runs: 0, lasting_kinds: [...lasting_kinds],
+  };
+  return store.transaction(() => {
+    const fleet_runs = store.prune_fleet_runs(limits);
+    const builds = store.prune_builds(limits);
+    const kept_ids = new Set<number>();
+    for (const document of store.referencing_documents()) collect_job_ids(document, kept_ids);
+    const jobs = store.prune_jobs(limits, kept_ids);
+    const events = store.prune_events(limits);
+    const samples = store.clear_samples();
+    return { jobs, builds, events, fleet_runs, samples };
+  });
+}
+
 // Prunes now and then on a timer, with null for a retention that keeps everything; answers a function that stops it.
 export function keep_pruning(store: Store, retention_in_seconds: number | null, log: (message: string) => void, now = () => Math.floor(Date.now() / 1000)): () => void {
   if (retention_in_seconds === null) return () => {};
