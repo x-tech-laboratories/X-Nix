@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- test: cover the page table's lazily loaded views and titles, and the host rows and closure titles moved out of the views
 - test: give the stores of the tests that cut job output limits a thousandth of the real ones, rather than building megabytes of output
 - perf(nix): build the server package from the sources, tests and config it reads, so a docs, CI or Nix change no longer rebuilds it
 - ci: lint before the build and tests so a lint error fails fast, and keep the nix job's Nix store between runs
