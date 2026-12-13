@@ -91,7 +91,7 @@ reference](/user/configuration/). The module writes them into the config file th
 | `signIn.sessionLifetime`, `signIn.rememberedLifetime` | `12h`, `30d` | How long a sign-in lasts without and with Keep me signed in. |
 | `signIn.tokenLifetime` | `90d`        | The longest a token lasts; `never` for no limit.                         |
 | `signIn.adminSecondFactor` | `true`   | Admins must set up a second factor before they change anything.          |
-| `localAgent`        | `false`         | Work on the server's own machine from the server itself rather than through its agent. |
+| `localAgent`        | `false`         | Work on the server's own machine from the server itself rather than through its agent; for development or a loopback-only single host (see [below](#what-runs-as-root)). |
 | `sudoRules`         | `localAgent`    | Install the sudo rules the built-in agent needs; see [below](#what-runs-as-root). |
 | `sudoAllow.*`       | see below       | Add or drop groups of those rules; see [Least privilege](#least-privilege). |
 
@@ -230,6 +230,10 @@ the agent or the server. The server module's unit is left unsandboxed with `loca
 system. Set `sudoRules = false` on either module to write your own, such as for a `rebuild_bin` outside the system
 profile. To limit which flakes and commits the server may switch a host to, see
 [What the server may switch to](/user/agents/#what-the-server-may-switch-to).
+
+`localAgent` makes the process that answers the web effectively root, so it is meant for development or a single host
+whose server listens only on loopback, behind a reverse proxy on the same machine. The module warns when it is combined
+with `openFirewall` or a `host` other than loopback.
 
 ### Least privilege
 
