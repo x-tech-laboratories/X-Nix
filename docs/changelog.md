@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-13
 
+- test: raise the coverage floor to 92% of lines, 89% of statements, 87% of functions and 84% of branches
 - fix(server): close a server stopped before its services started, rather than failing on the webhook it does not have yet
 - test: draw the pages' views from their loaders' answers, covering the hosts, boot, store, system, caches, flakes, jobs, builds, fleet, provisioning and overview views
 - test: cover the route table's schemas and open paths, live build progress, retention, the services' start-up and the agent's entry points
