@@ -113,5 +113,9 @@ export const nix_pages: AppPages & { app: App } = {
   ],
   default_page: "overview",
   general_settings: general_sections,
-  role_text: { viewer: "Reads everything; changes nothing.", admin: "Also builds, deploys, reboots and manages users." },
+  role_text: {
+    viewer: "Reads everything; changes nothing.",
+    operator: "Also updates flakes, builds, switches, rolls back, reboots and wakes hosts.",
+    admin: "Also provisions, pins, freezes the fleet, downloads and manages users and settings.",
+  },
 };

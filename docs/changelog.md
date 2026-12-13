@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-13
 
+- feat(auth): add an operator role, between viewer and admin, that may refresh, update flakes, build, switch, roll back, reboot, wake and stop jobs and fleet runs, but not pin, provision, download or manage users, tokens and backups
 - test(nix): run NixOS VM tests in the flake's checks and in CI: the server's health and readiness, an agent on another host dialling in over TLS and outliving a server restart, and a guarded switch rolled back on a failing health check and kept once it passes
 - test: raise the coverage floor to 92% of lines, 89% of statements, 87% of functions and 84% of branches
 - fix(server): close a server stopped before its services started, rather than failing on the webhook it does not have yet

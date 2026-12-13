@@ -485,6 +485,20 @@ describe("logging in", () => {
     expect((await server.inject({ method: "GET", url: "/api/provisioning/media/1/download?path=nixos.iso", headers })).statusCode).toBe(403);
   });
 
+  it("lets an operator run the day-to-day actions but change no settings, pins, accounts or tokens", async () => {
+    const { server, inject } = await start_app();
+    expect((await inject("POST", "/api/users", { name: "otto", role: "operator", access: null, password: "a long operator password" })).statusCode).toBe(201);
+    const login = await server.inject({ method: "POST", url: "/api/login", payload: { name: "otto", password: "a long operator password" } });
+    const headers = { cookie: String(login.headers["set-cookie"]).split(";")[0] };
+
+    expect((await server.inject({ method: "GET", url: "/api/me", headers })).json()).toMatchObject({ name: "otto", role: "operator" });
+    expect((await server.inject({ method: "POST", url: "/api/deployments/host-deploy/refresh", headers })).statusCode).toBe(200);
+    expect((await server.inject({ method: "POST", url: "/api/deployments/host-deploy/pin", headers, payload: { pin: null } })).statusCode).toBe(403);
+    expect((await server.inject({ method: "POST", url: "/api/users", headers, payload: { name: "eve", role: "admin", access: null, password: "a long other password" } })).statusCode).toBe(403);
+    expect((await server.inject({ method: "GET", url: "/api/users", headers })).statusCode).toBe(403);
+    expect((await server.inject({ method: "GET", url: "/api/builds/1/products/0", headers })).statusCode).toBe(403);
+  });
+
   it("ends the session on signing out", async () => {
     const { inject } = await start_app();
 

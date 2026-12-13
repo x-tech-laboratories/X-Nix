@@ -9,14 +9,24 @@ describe("needed", () => {
     ["GET", "/api/hosts", "/api/hosts", "any"],
     ["GET", "/api/hosts/a b", "/api/hosts/:name", "any"],
     ["GET", "/api/hosts/a%2Fb", "/api/hosts/:name", "any"],
-    ["POST", "/api/hosts/host/refresh", "/api/hosts/:name/refresh", "admin"],
+    ["POST", "/api/hosts/host/refresh", "/api/hosts/:name/refresh", "operator"],
+    ["POST", "/api/hosts/host/actions/reboot", "/api/hosts/:name/actions/:action", "operator"],
+    ["POST", "/api/deployments/d/actions/switch", "/api/deployments/:id/actions/:action", "operator"],
+    ["POST", "/api/deployments/d/rollback", "/api/deployments/:id/rollback", "operator"],
+    ["POST", "/api/fleet/runs", "/api/fleet/runs", "operator"],
+    ["POST", "/api/jobs/1/stop", "/api/jobs/:id/stop", "operator"],
+    ["POST", "/api/deployments/d/pin", "/api/deployments/:id/pin", "admin"],
+    ["POST", "/api/provisioning/install", "/api/provisioning/install", "admin"],
+    ["POST", "/api/provisioning/media", "/api/provisioning/media", "admin"],
+    ["POST", "/api/provisioning/media/1/remove", "/api/provisioning/media/:id/remove", "admin"],
+    ["POST", "/api/provisioning/agents/h/forget", "/api/provisioning/agents/:host/forget", "admin"],
     ["GET", "/api/builds/1/products/0", "/api/builds/:id/products/:index", "admin"],
     ["HEAD", "/api/builds/1/products/0", "/api/builds/:id/products/:index", "admin"],
     ["GET", "/api/builds/1/products/0%2F", "/api/builds/:id/products/:index", "admin"],
     ["GET", "/api/provisioning/media/1/download", "/api/provisioning/media/:id/download", "admin"],
     ["GET", "/api/provisioning/media/a%2Fb/download", "/api/provisioning/media/:id/download", "admin"],
   ] as const)("asks %s %s, routed to %s, for %s", (method, path, route, role) => {
-    expect(needed(method, path, route)).toEqual(role === "any" ? "any" : { role: "admin" });
+    expect(needed(method, path, route)).toEqual(role === "any" ? "any" : { role });
   });
 
   it("leaves the base app's own paths, such as MCP and the calls, to the base app", () => {
