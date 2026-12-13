@@ -14,8 +14,10 @@ npm run dev:server                       # the API on http://127.0.0.1:7720, aga
 npm run dev:web                          # the page, reaching the API through Vite's proxy
 ```
 
-`dev:server` runs `node --watch src/server/main.ts` with `X_NIX_CONFIG` defaulting to `config.example.json` and
-`X_NIX_PASSWORD_HASH_FILE` to `password.hash`. State goes to `./state`. The example config names hosts with no agents,
+`dev:server` runs `node --watch src/server/main.ts` with `X_NIX_CONFIG` defaulting to `config.example.json`,
+`X_NIX_PASSWORD_HASH_FILE` to `password.hash` and `X_NIX_LOCAL_AGENT` to `yes`. With the local agent on, the server works
+on your own machine through `sudo -n` as the built-in agent: a Switch, Reboot or Collect Garbage from the page acts on the
+machine you develop on, wherever sudo lets it. Run `X_NIX_LOCAL_AGENT=no npm run dev:server` to keep it off. State goes to `./state`. The example config names hosts with no agents,
 so only the server's own machine reads as connected; the server's own host is read for real, so run it on a NixOS
 machine to see readings.
 
@@ -23,8 +25,8 @@ machine to see readings.
 | ----------------------- | ------------------------------------------------------- |
 | `npm run dev:server`    | The server, restarting on change.                       |
 | `npm run dev:web`       | Vite's dev server for the page.                         |
-| `npm run build`         | `tsc -b` over every target, then `vite build` into `dist/`. |
-| `npm start`             | The server in production mode, serving `dist/`.         |
+| `npm run build`         | `tsc -b` over every target, then `vite build` into `out/web`. |
+| `npm start`             | The server in production mode, serving `out/web`.       |
 | `npm test`              | `vitest run`.                                           |
 | `npm run coverage`      | The tests with coverage; raises the floor in `config/vitest.config.ts`, which only rises. |
 | `npm run lint`          | `oxlint` with `.oxlintrc.json`: the correctness rules as errors and the suspicious ones as warnings, with the TypeScript, unicorn, React (hooks included), jsx-a11y, promise, import and vitest plugins. A few rules that only misfire here are off, each named in the file. |
@@ -41,7 +43,7 @@ Tests are in `tests/`, one file per behaviour, run by Vitest. They never touch a
   keeps every long run until the test ends it, plus builders for probe, store, metadata and generation answers, a fixed
   `clock`, and `make_deployment()` / `make_host()` harnesses over an in-memory `Store`.
 - Server tests drive an owner's `cycle()` and actions against `FakeAgent`, then check the store.
-- Route tests build the app with `build_app()` and call it with `app.inject()`, signing in through `/api/login`.
+- Route tests build the app with `build_app()` from `tests/helpers/nix_app.ts` and call it with `app.inject()`, signing in through `/api/login`.
 - Agent tests run operations against fake programs (`tests/reads.test.ts`, `tests/switch_operation.test.ts`,
   `tests/pull.test.ts`). A guarded switch and its watchdog take a `SwitchPace`, so the tests have them look for their
   outcome every 20 ms rather than every 2 s and 1 s. The agent's entry points (`tests/agent_main.test.ts`) and the
@@ -84,7 +86,7 @@ needs more: Pages publishing, Dependabot auto-merge and the flake update.
 
 ## Dependabot
 
-Dependabot opens weekly pull requests: one for the `x-tech` group (X-Libs and Halon together), one grouping third-party
+Dependabot opens weekly pull requests: one for the `x-tech` group (X-App, its agent package and Halon together), one grouping third-party
 patch and minor updates, one for each third-party major, and one for each GitHub Actions bump. Only the `x-tech` pull
 request merges on its own, and only once `.github/workflows/dependabot-auto-merge.yml` has passed `npm audit signatures`
 and `.github/scripts/check-provenance.ts`. That script is taken from the base branch, not from the pull request. It
@@ -111,14 +113,17 @@ it to GitHub Pages on every push to `main` that touches `docs/`.
 
 | Output                  | From                       |
 | ----------------------- | -------------------------- |
-| `packages.default`      | `nix/package.nix`: the server and the built page. |
+| `packages.default`      | X-App's `lib.package` over `nix/app.nix`: the server and the built page. |
 | `packages.agent`        | `nix/agent-package.nix`: the agent alone.          |
 | `nixosModules.default`  | `nix/module.nix`: `services.x-nix`.                |
 | `nixosModules.agent`    | `nix/agent-module.nix`: `services.x-nix-agent`.    |
-| `devShells.default`     | `shell.nix`.                                       |
+| `devShells.default`     | X-App's `lib.shell` over `nix/app.nix`; `nix/shell.nix` gives the same for `nix-shell`. |
+| `checks`                | `nix/tests`: the NixOS VM tests.                   |
 
-Both packages use `buildNpmPackage` with `importNpmLock`, which reads `package-lock.json` directly, so there is no npm
-dependency hash to keep up to date. Each wraps Node 24 around the TypeScript sources, which Node runs directly.
+`nix/app.nix` describes X-Nix to X-App's Nix lib (its name, prefix and the sources it builds from). Both packages read
+`package-lock.json` directly, so there is no npm dependency hash to keep up to date, and wrap Node 24 around the
+TypeScript sources, which Node runs directly. Both modules share `nix/runtime.nix` (the PATH, the users, waiting for
+the network, the sudo groups file).
 
 Both modules import `nix/sudo-rules.nix`, which lists every command X-Nix runs under `sudo -n`, and `nix/sudo-allow.nix`,
 the `sudoAllow` options that drop groups of those rules. A new privileged command needs a rule there, as narrow as
@@ -143,8 +148,8 @@ style already in the code:
   `list[0]`. Write `!` only where the value provably exists, with a comment saying why. Tests take a lookup they have
   just arranged with `defined()` from `tests/helpers/defined.ts`, which fails the test when it is missing, rather
   than an assertion such as `toBeNull()` that a missing value would pass.
-- Reach for X-Libs and Halon before writing a widget, helper or server piece; a piece another app could use goes into
-  X-Libs.
+- Reach for X-App and Halon before writing a widget, helper or server piece; a piece another app could use goes into
+  X-App, or into the candidates in its `docs/TODO.md`.
 
 ## How to add…
 
@@ -174,14 +179,15 @@ style already in the code:
 
 ### A page or tab
 
-1. Add a view under `src/web/views/`, built from X-Libs' layout, table, chart and dialog widgets.
-2. Route to it in `page_for()` in `src/web/main.tsx`, and add it to the sidebar in `sidebar.tsx` if it is a section.
+1. Add a view under `src/web/views/`, built from X-App's layout, table, chart and dialog widgets.
+2. Add it to the page table `nix_pages` in `src/web/pages.tsx`: a section is a page with an `id`, a `label` and a
+   lazily loaded `view`, and shows in the sidebar; a tab of a host is one of `host_tabs` in `src/web/host_rows.ts`.
 3. Read through `api.ts`; the view reloads on the change feed by itself.
 
 ### A metric
 
 Add its name to `metric_names` in `store.ts`, record it with `store.add_sample()` from the owner's cycle, and chart it
-in the view with X-Libs' charts. To offer it to dashboard cards, add its field to `store_history_set` or
+in the view with X-App's charts. To offer it to dashboard cards, add its field to `store_history_set` or
 `cache_history_set` in `src/web/dashboard_data.ts` and its name to the metrics `dashboard_sources.ts` asks for.
 
 ### Data for dashboards

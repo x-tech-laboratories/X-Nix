@@ -19,7 +19,7 @@ X-Nix is one server process, one agent process on every other managed machine, a
 
 The server's own machine runs an agent like any other, dialling in over `ws://127.0.0.1`, so the process that answers
 the web runs nothing as root and its unit is sandboxed. With `X_NIX_LOCAL_AGENT=yes` (`localAgent`) the server holds a
-`LocalAgent` from X-Libs for its own machine instead, which performs operations in the same way, so the code never has
+`LocalAgent` from X-App for its own machine instead, which performs operations in the same way, so the code never has
 to tell the two apart; `AgentPool.has_own_agent` says which it is.
 
 A runner's unit has `ExitType=cgroup`, so it lasts while the switch's watchdog does, and stopping the job with
@@ -52,8 +52,9 @@ These hold everywhere in the code; a change that breaks one needs a good reason.
    `poller.soon()`; nothing waits on a job inside a request.
 5. **The store is dumb.** `Store` knows tables, not rules. Each owner class (`Deployment`, `Host`, `Flake`, `Cache`)
    decides what its reading means and saves it whole as JSON.
-6. **Reuse X-Libs first.** Accounts, sessions, tokens, the agent hub and client, long runs, polling, backups,
-   notifications, webhooks, MCP and every widget come from X-Libs. A feature another app could use goes into X-Libs.
+6. **Reuse X-App first.** The server itself, accounts, sessions, tokens, single sign-on, the agent hub and client (the
+   client from `x-app-agent`), long runs, polling, backups, notifications, webhooks, MCP, OpenAPI and every widget come
+   from X-App. A feature another app could use goes into X-App, or into its `docs/TODO.md` candidates.
 
 ## Inside the server
 
@@ -61,19 +62,26 @@ These hold everywhere in the code; a change that breaks one needs a good reason.
 
 ### Start-up order
 
-`main.ts` builds everything in this order, because later pieces need earlier ones:
+X-Nix runs on X-App's base server. `src/app.ts` describes the app to it (`define_app`: id, ports, roles, the token
+prefix, declared tokens, and the route table `nix` from `src/shared/nix_api.ts`), and `src/server/main.ts` hands it to
+`run_server` with X-Nix's routes and services:
 
-1. Read settings from the environment (`read_server_config`) and the config file (`load_config`), and read the server
-   key `X_NIX_SERVER_KEY_FILE` names, refusing to start when it cannot be used.
-2. Take a staged restore if one waits beside the database, then open the `Store`.
-3. Set up daily backups (`sqlite_backups`, `keep_backing_up`).
-4. Make the `LocalAgent` and the `AgentPool`, give it the Wake-on-LAN settings, and make the hub that admits agents,
-   signing for them with the server key when there is one.
-5. Make the `Provisioner` and give the hub the accepted agent keys: the config's, plus the ones X-Nix made.
-6. Make a `Host`, `Cache`, `Deployment` and `Flake` for each config entry.
-7. Make the `Poller` over all of them, the `Fleet`, `OverdueJobs` and the `Webhook`, and start pruning the history (`keep_pruning`).
-8. Build the Fastify app, warn once when there is no server key, listen, then start the poller, the fleet timer and
-   the overdue watch.
+1. `main.ts` reads X-Nix's own variables (`read_nix_settings` in `services.ts`) and the server key
+   `X_NIX_SERVER_KEY_FILE` names, refusing to start when it cannot be used.
+2. `run_server` reads `X_NIX_HOST`, `X_NIX_PORT`, `X_NIX_CONFIG` and `X_NIX_PASSWORD_HASH_FILE`, opens the database the
+   config's `database` names (with its backups in `backups_folder`), opens
+   the accounts in `accounts.db` beside it, and reads single sign-on from `X_NIX_OIDC_*`.
+3. It builds the Fastify server: sign-in, the account and user routes, the change feed, MCP, OpenAPI, the backups and
+   the built page, and `nix_routes` (`routes.ts`), which registers X-Nix's REST routes (`register_nix_routes` in
+   `app.ts`) through `route_schema.ts`, the agents' socket and the webhook. These reach the services lazily, so until
+   the services start they answer "X-Nix is still starting" with 503.
+4. Once the server listens, it starts `nix_services` (`services.ts`), which loads X-Nix's config (`load_config`), opens
+   the `Store` on the same database file, makes the `LocalAgent` (with `X_NIX_LOCAL_AGENT=yes`) and the `AgentPool`,
+   the hub that admits agents (signing with the server key), the `Provisioner` and the accepted agent keys, a `Host`,
+   `Cache`, `Deployment` and `Flake` per config entry, the `Poller`, the `Fleet`, `OverdueJobs` and the `Webhook`; ties
+   store changes and agent connections to the change feed, at most once a second; starts pruning the history
+   (`keep_pruning` in `retention.ts`); logs its start-up notes; and starts the poller, the fleet timer and the overdue
+   watch. Its `stop` undoes each before the base closes the database.
 
 ### Owners
 
@@ -98,7 +106,8 @@ when something went wrong and when it recovered.
 
 ## The page
 
-The page is a single-page React app in `src/web`, built by Vite into `dist/` and served by the server in production.
-It uses the X-Libs `Shell`, router, accounts client and widgets, and Halon's styles; `app.css` holds layout only.
-Each view loads what it shows from `/api` when it opens, and `follow_changes("/api/events")` reloads it whenever the
-server announces a change. Routes are hash routes (`#/hosts/<name>/system`).
+The page is a single-page React app in `src/web` on X-App's base page (`app/web/page`), built by Vite into `out/web`
+and served by the server. `main.tsx` starts the base page, which signs in, draws the shell and its sidebar from the
+page table in `pages.tsx`, and follows the server's change feed, reloading each open view's resources whenever the
+server announces a change. Views use X-App's widgets and Halon's styles; `app.css` holds layout only. Routes are hash
+routes (`#/hosts/<name>/system`).

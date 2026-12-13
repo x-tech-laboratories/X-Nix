@@ -42,6 +42,35 @@ services.x-nix.deployments.workstation = { host = "workstation"; flake = "fleet"
 The server's own settings come from its environment or the module's options; see
 [Installing](/user/installing/#module-options).
 
+## The server's own keys
+
+X-Nix runs on X-App's base server, which reads a few keys of the same file itself. The NixOS module writes them; without
+the module, `database` and `backups_folder` are required.
+
+| Key                  | Default            | Meaning                                                                       |
+| -------------------- | ------------------ | ----------------------------------------------------------------------------- |
+| `database`           | required           | The SQLite database. Its folder also holds `accounts.db` (users, sessions and tokens) and the built-in agent's state. |
+| `backups_folder`     | required           | Where backups of the database go.                                             |
+| `session_seconds`    | until the browser closes | How long a sign-in without Keep me signed in lasts at most. The module's `signIn.sessionLifetime`. |
+| `remembered_seconds` | 400 days           | How long a sign-in with Keep me signed in lasts. The module's `signIn.rememberedLifetime`. |
+| `token_days`         | no limit           | The longest a token lasts, in days. The module's `signIn.tokenLifetime`.      |
+| `second_factor_from` | none               | The lowest role that must set up a second factor before it changes anything, such as `admin`. The module's `signIn.adminSecondFactor`. |
+| `admin_name`         | `admin`            | The user a line holding only a hash in the password file signs in as.         |
+| `proxy_user_header`  | none               | Sign in whoever a reverse proxy names in this header, such as `Remote-User`; only from `trusted_proxies`. |
+| `trusted_proxies`    | `127.0.0.1`, `::1` | The proxies whose `proxy_user_header` is believed.                            |
+| `tokens`             | none               | Read-only tokens declared for other apps; see [Tokens](/user/users-and-access/#tokens). |
+
+```json
+{
+  "database": "/var/lib/x-nix/x-nix.sqlite",
+  "backups_folder": "/var/lib/x-nix/backups",
+  "session_seconds": 43200,
+  "remembered_seconds": 2592000,
+  "token_days": 90,
+  "second_factor_from": "admin"
+}
+```
+
 ## Values
 
 - **Ids** are letters, digits, `-` and `_`. Deployments, flakes and caches share one set of ids; hosts have their own.

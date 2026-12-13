@@ -86,7 +86,7 @@ nothing to a host's system at all.
 
 ## Open questions
 
-- Stage 3: is a hello capability list the right way to tell typed-operation agents apart, and should it go into X-Libs'
+- Stage 3: is a hello capability list the right way to tell typed-operation agents apart, and should it go into X-App's
   agent protocol so other X-apps can use it?
 - Stage 4: one signing key per fleet or per host, and how does a key rotate without locking every host out? Is checking
   every path's signature fast enough on the phone, or is the toplevel's signature plus the daemon's own substituter

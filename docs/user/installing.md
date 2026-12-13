@@ -97,24 +97,28 @@ reference](/user/configuration/). The module writes them into the config file th
 
 ### Without the module
 
-`nix build` builds the `x-nix` program, which reads its settings from the environment:
+`nix build` builds the `x-nix` program, which reads its settings from the environment, or from the flag of the same
+name (`--host`, `--port`, `--config`, `--password-hash-file`, `--web-folder`); `x-nix --help` lists them:
 
 | Variable                     | Default       | Meaning                                                              |
 | ---------------------------- | ------------- | -------------------------------------------------------------------- |
-| `HOST`                       | `127.0.0.1`   | The address the server listens on.                                   |
-| `PORT`                       | `7720`        | The port the server listens on.                                      |
+| `X_NIX_CONFIG`               | required      | The JSON config file. Besides the flakes, deployments and caches, it must name `database` and `backups_folder`; see [The server's own keys](/user/configuration/#the-servers-own-keys). |
 | `X_NIX_PASSWORD_HASH_FILE`   | required      | The admins' password file.                                           |
-| `X_NIX_CONFIG`               | none          | The config file naming the flakes, deployments and caches.           |
-| `X_NIX_STATE_DIR`            | `state`       | Where the database, backups and job output live.                     |
+| `X_NIX_HOST`                 | `127.0.0.1`   | The address the server listens on.                                   |
+| `X_NIX_PORT`                 | `7720`        | The port the server listens on.                                      |
+| `X_NIX_WEB_FOLDER`           | the built page | The folder of the built page it serves.                             |
 | `X_NIX_SERVER_NAME`          | the hostname  | What the page calls the server's machine.                            |
 | `X_NIX_WEBHOOK_SECRET_FILE`  | none          | The push webhook's shared secret; the webhook is off without it.     |
 | `X_NIX_SERVER_KEY_FILE`      | none          | The server's ed25519 private key, which signs what it sends agents; without it agents tell the server only by its TLS certificate. |
 | `X_NIX_WEBHOOK_DEBOUNCE`     | `10s`         | How long after the last push to a deployment or flake it is evaluated or read. |
 | `X_NIX_HISTORY_RETENTION`    | `180d`        | How long finished jobs, builds, events and fleet runs are kept; `never` keeps them all. |
-| `X_NIX_SESSION_LIFETIME`, `X_NIX_REMEMBERED_LIFETIME` | `12h`, `30d` | How long a sign-in lasts without and with Keep me signed in. |
-| `X_NIX_TOKEN_LIFETIME`       | `90d`         | The longest a token lasts; `never` for no limit.                     |
-| `X_NIX_ADMIN_SECOND_FACTOR`  | `yes`         | `no` lets admins act without a second factor.                        |
 | `X_NIX_LOCAL_AGENT`          | `no`          | `yes` to work on this machine from the server itself rather than through its agent. |
+| `X_NIX_OIDC_*`               | none          | [Single sign-on](/user/users-and-access/#single-sign-on).           |
+
+The state lives beside the database the config names: the database itself, `accounts.db` with the users, sessions and
+tokens, and the built-in agent's folder. How long sign-ins and tokens last and who needs a second factor are keys of the
+config file too (`session_seconds`, `remembered_seconds`, `token_days`, `second_factor_from`), which the module writes
+from its `signIn` options.
 
 The config file is JSON; `config.example.json` in the repository is a complete example.
 

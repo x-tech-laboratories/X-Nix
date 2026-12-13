@@ -237,7 +237,7 @@ in
           };
         }
       '';
-      description = "The flakes X-Nix reads and updates, by id, each with the settings README.md lists; deployments and caches name one by its id in `flake`.";
+      description = "The flakes X-Nix reads and updates, by id, each with the settings listed at https://x-tech-laboratories.github.io/X-Nix/user/flakes/#settings; deployments and caches name one by its id in `flake`.";
     };
 
     deployments = mkOption {
@@ -252,7 +252,7 @@ in
           };
         }
       '';
-      description = "The deployments to watch, by id, each with the settings README.md lists.";
+      description = "The deployments to watch, by id, each with the settings listed at https://x-tech-laboratories.github.io/X-Nix/user/deployments/#settings.";
     };
 
     caches = mkOption {
@@ -267,7 +267,7 @@ in
           };
         }
       '';
-      description = "The Attic caches to watch, by id, each with the settings README.md lists; ids are shared with flakes and deployments.";
+      description = "The Attic caches to watch, by id, each with the settings listed at https://x-tech-laboratories.github.io/X-Nix/user/caches/#settings; ids are shared with flakes and deployments.";
     };
 
     hosts = mkOption {
@@ -286,8 +286,8 @@ in
         }
       '';
       description = ''
-        The machines X-Nix reaches, by the name their agent answers to, each with the settings README.md
-        lists: `agent_key`, the OpenSSH public key line of the key its `services.x-nix-agent.keyFile`
+        The machines X-Nix reaches, by the name their agent answers to, each with the settings listed at
+        https://x-tech-laboratories.github.io/X-Nix/user/hosts/#settings: `agent_key`, the OpenSSH public key line of the key its `services.x-nix-agent.keyFile`
         holds, so only a host named here can dial in on `/api/agent`; `wake_on_lan`; `keep_awake`; `gc`;
         `boot` and `require_sudo`. A host a deployment names needs no entry of its own.
       '';
@@ -302,7 +302,8 @@ in
         allowed_flakes = [ "github:example-org/" ];
       };
       description = ''
-        How the Provision page installs new hosts and builds install media, with the settings README.md lists.
+        How the Provision page installs new hosts and builds install media, with the settings listed at
+        https://x-tech-laboratories.github.io/X-Nix/user/provisioning/#settings.
         Installs and media take only the flakes `flakes`, `deployments` and `caches` name, in any form of the same
         repository; `allowed_flakes` lists more flake references, or prefixes ending in `/` that allow every
         repository under them.
@@ -319,7 +320,7 @@ in
           "@web"
         ];
       };
-      description = "How fleet runs act on many deployments at once: `parallel`, `stages` and `sync_timeout`, as README.md lists.";
+      description = "How fleet runs act on many deployments at once: `parallel`, `stages` and `sync_timeout`, as https://x-tech-laboratories.github.io/X-Nix/user/fleet/#settings lists.";
     };
 
     notifications = mkOption {
@@ -334,7 +335,7 @@ in
       ];
       description = ''
         Where X-Nix sends notifications, such as of a job running well past its time: `ntfy`, `webhook`
-        or `apprise` channels with the settings README.md lists. A `*_file` secret must be readable by
+        or `apprise` channels with the settings listed at https://x-tech-laboratories.github.io/X-Nix/user/integrations/#notifications. A `*_file` secret must be readable by
         the x-nix user; an apprise channel needs `pkgs.apprise` in `path`.
       '';
     };
@@ -430,7 +431,7 @@ in
       defaultText = lib.literalExpression "config.services.x-nix.localAgent";
       description = ''
         Whether to add the NOPASSWD sudo rules for every command X-Nix runs under `sudo -n` on this host,
-        as README.md lists, which only the built-in agent of `localAgent` needs; turn them off only to
+        as https://x-tech-laboratories.github.io/X-Nix/user/installing/#what-runs-as-root lists, which only the built-in agent of `localAgent` needs; turn them off only to
         write your own, such as for a rebuild_bin outside the system profile.
       '';
     };

@@ -90,7 +90,7 @@ npm run dev:server    # the API on http://127.0.0.1:7720, against config.example
 npm run dev:web       # the page, reaching the API through Vite's proxy
 ```
 
-Open the address `dev:web` prints and sign in as `admin`. `npm run build` type-checks and builds the page into `dist/`;
+Open the address `dev:web` prints and sign in as `admin`. `npm run build` type-checks and builds the page into `out/web`;
 `npm start` serves both on one port. `npm test` runs the tests and `npm run lint` the linter. The
 [development guide](https://x-tech-laboratories.github.io/X-Nix/developer/development/) has the rest.
 

@@ -15,13 +15,13 @@ finishes it when the run's exit status arrives or the start fails.
 
 ## Agent connection and login
 
-`src/server/agents/hub.ts`, `src/agent/agent.ts`, X-Libs `agent/client` and `server/agents/hub`.
+`src/server/agents/hub.ts`, `src/agent/agent.ts`, `x-app-agent`'s `client` and X-App's `server/agents/hub`.
 
 ![Sequence of an agent connecting and logging in to the server](/assets/diagrams/agent-login.png)
 
 ## Long runs
 
-A long run is how anything slow survives restarts. X-Libs `agent/long_runs` and `server/runs`; X-Nix's
+A long run is how anything slow survives restarts. `x-app-agent`'s `long_runs` and X-App's `server/runs`; X-Nix's
 `src/agent/tasks.ts`, `src/agent/runner.ts`, `src/server/runs.ts`.
 
 ![Sequence of a long run from start_run to finish_job](/assets/diagrams/long-runs.png)
@@ -31,7 +31,7 @@ The runner never depends on the agent or the server: either can restart, and the
 
 ## The poller
 
-`src/server/poller.ts` over X-Libs' `CyclePoller`. Every owner gets its own timer.
+`src/server/poller.ts` over X-App's `CyclePoller`. Every owner gets its own timer.
 
 ![How the poller schedules each owner's cycle](/assets/diagrams/poller.png)
 
@@ -42,11 +42,33 @@ The runner never depends on the agent or the server: either can restart, and the
 
 ![A deployment's cycle: jobs, probes and judging the reading](/assets/diagrams/deployment-cycle.png)
 
+### The job state machine
+
+At most one main job (update, build, a switch kind, rollback, collect) runs per deployment, with an evaluation beside it.
+Each cycle first thaws what was frozen for a force-started job that has ended, then does the first of these that applies:
+
+| Step | When                                  | Does                                                                        | Module                     |
+| ---- | ------------------------------------- | --------------------------------------------------------------------------- | -------------------------- |
+| 1    | A main job is running                 | Polls it; confirms or rolls back a guarded switch; judges how it ended.     | `deployment/switch_run.ts` |
+| 1a   | `evaluation.switch_wait` is set       | A switch building elsewhere first moves build → push → its own run.         | `deployment/switch_wait.ts` |
+| 1b   | `evaluation.held_build` is set        | A Build waits for another system build on its host to end.                  | `deployment/held_build.ts` |
+| 2    | The last cycle armed an automatic switch | Starts it.                                                               | `deployment/auto_switch.ts` |
+| 3    | `evaluation.superseded_build` is set  | Starts the stopped Build again once its newer revision is evaluated.        | `deployment/superseding.ts` |
+| 4    | A daily slot came round               | Starts the daily Build.                                                     | `deployment/daily.ts`      |
+| 5    | Otherwise                             | Probes the host, steps the evaluation and judges drift.                     | `deployment/reading.ts`, `deployment/evaluation.ts` |
+
+A waiting switch or held Build is a job with no run of its own yet, named by the stored evaluation; it is cleared once
+its run starts, or when it fails or is stopped (`stop_before_start`). Force start starts either at once, freezing the
+host's other evaluations and builds until it ends (`deployment/force_start.ts`, `force.ts`). Once any job ends, the next
+cycle evaluates afresh. A switch its watchdog set for the next boot leaves `deferred_switch`, and units that failed in
+the kept system leave `units_failed`, each until the running system changes; a failed switch or test leaves
+`switch_failure` at its revision until one succeeds.
+
 ### Automatic switch
 
 ![How a found drift becomes an automatic switch, or a note saying why not](/assets/diagrams/automatic-switch.png)
 
-`Fleet.auto_switch_hold()` answers for the deployment through the `auto_switch_hold` callback `main.ts` passes, so
+`Fleet.auto_switch_hold()` answers for the deployment through the `auto_switch_hold` callback `services.ts` passes, so
 `deployment.ts` never imports the fleet. With `fleet.auto_switch_staged`, a deployment of a later stage waits on every
 deployment of an earlier stage that switches automatically, follows the same remote flake and has no pin: each must have
 `evaluation.in_sync` at the same `flake_revision` for the fleet's `soak` without reading failed, and none may have
@@ -128,9 +150,27 @@ The watchdog's own states:
 
 ![A flake's cycle: reads, input checks and Update](/assets/diagrams/flake-cycle.png)
 
+## Superseding
+
+`supersede.ts`, with `deployment/superseding.ts` for deployments and `Cache.supersede()` for caches. When an update or a
+push moves a flake, `on_updated` in `services.ts` asks every deployment and cache naming it to supersede before it
+evaluates afresh:
+
+1. Skip it all without `cancel_superseded`, or when the deployment or cache is pinned: a pinned job is never stale.
+2. Find the running jobs made at another revision that may be stopped: a deployment's evaluation, Build, or an
+   automatic switch still building; a cache's check, Build or Build all. A switch's activation, a push, a switch
+   someone asked for and a fleet run's Build are never stopped.
+3. Each owner keeps a chain per job kind in memory. Once `max_supersede_delay` has passed since the chain's first stop,
+   the running job is left to end, noted in the history, and the chain starts afresh, so a flake that moves faster than it builds still lands
+   something.
+4. Stop the job's run (`stop_superseded`); the job ends with a "Superseded by revision …" reason, which its owner
+   never reads as a failure. A job whose run is still starting, or ended before the stop reached it, is left alone. A stopped Build is kept as `evaluation.superseded_build` and starts
+   again once the new revision is evaluated (step 3 of the job state machine); a stopped automatic switch is found due
+   again by the new evaluation.
+
 ## Push webhook
 
-`src/server/webhook.ts`, X-Libs `server/forge_webhook`.
+`src/server/webhook.ts`, X-App's `server/forge_webhook`.
 
 ![How the push webhook checks a delivery and what it refreshes](/assets/diagrams/push-webhook.png)
 

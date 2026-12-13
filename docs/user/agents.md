@@ -200,3 +200,14 @@ Without the module, the agent reads `X_NIX_AGENT_URL`, `X_NIX_AGENT_KEY_FILE`, `
 JSON file `X_NIX_AGENT_PULL_FILE` names
 (with `rebuild_bin`, `rebuild_args`, `require_sudo`, `git_bin`, `allowed_signers`, `allow_unsigned` and `allow_rewind` in
 snake case).
+
+The agent also reads these; the first four name JSON files the module writes from the options above. Without the module each
+is optional:
+
+| Variable                     | Written from                       | Without it                                                   |
+| ---------------------------- | ---------------------------------- | ------------------------------------------------------------ |
+| `X_NIX_AGENT_POLICY_FILE`    | `allowedFlakes`, `requireSignedCommits` | Any flake, any commit.                                  |
+| `X_NIX_AGENT_RUN_UNIT_FILE`  | `runUnits.slice`, `runUnits.properties` (`slice`, `properties`) | Each run is a process group of the agent's, not a transient unit. |
+| `X_NIX_AGENT_SUDO_FILE`      | the `sudoAllow` groups turned off (`{ "off": [...] }`) | A command whose rule is missing fails with sudo's own refusal rather than a message naming the option. |
+| `X_NIX_AGENT_HOST_FILE`      | `switchCommands`, the declared units; the module puts it at `/etc/x-nix-agent/host.json` | `/etc/x-nix-agent/host.json` is read, and none there means the server's command text runs. |
+| `X_NIX_SWITCH_FOLDERS`       | not set by the module              | The folder where switches keep their watchdog's files; the agent sets it to `switches` in its state folder, which only its user reaches, and its runs and watchdogs inherit it. |
