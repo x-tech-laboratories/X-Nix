@@ -81,8 +81,8 @@ export function watch_token(command: string): string | null {
 
 // The operation a switch job runs: the activation, with the checks and watchdog its settings ask for, kept awake with
 // inhibit_sleep.
-export function switch_job_operation(settings: DeploymentSettings, mode: SwitchMode, token: string, store_path: string | null = null): Operation {
-  const steps = store_path === null ? rebuild_steps(settings, mode) : cache_switch_steps(settings, store_path, mode);
+export function switch_job_operation(settings: DeploymentSettings, mode: SwitchMode, token: string, store_path: string | null = null, drv: string | null = null): Operation {
+  const steps = store_path === null ? rebuild_steps(settings, mode) : cache_switch_steps(settings, store_path, mode, drv);
   const guarded = mode !== "dry-activate";
   const watch = guarded && watches(settings, mode) ? switch_watch(settings, mode, token) : null;
   const defer = mode === "switch" ? switch_defer(settings, store_path) : null;
@@ -91,8 +91,8 @@ export function switch_job_operation(settings: DeploymentSettings, mode: SwitchM
   const operation: SwitchOperation = {
     kind: "switch",
     mode,
-    activation_name: store_path === null ? `nixos-rebuild ${mode}` : `The ${mode} from the cache`,
-    fetch_steps: store_path === null ? build_first : cache_fetch_steps(settings, store_path),
+    activation_name: store_path === null ? `nixos-rebuild ${mode}` : drv === null ? `The ${mode} from the cache` : `The ${mode} of the evaluated system`,
+    fetch_steps: store_path === null ? build_first : cache_fetch_steps(settings, store_path, drv),
     steps,
     post_switch: post_switch_argv(settings),
     pre_switch_checks: guarded ? settings.pre_switch_checks : [],

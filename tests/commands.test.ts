@@ -281,7 +281,7 @@ describe("the build", () => {
     { local: false, cached: false, builds: true },
   ])("skips a build the cache already holds (local $local, cached $cached)", async ({ local, cached, builds }) => {
     const { status, output } = await run_build(build_operation(settings({ cache_url: "https://cache.example/fleet" }), "host"), (argv) => {
-      if (argv.includes("eval")) return { stdout: current_closure };
+      if (argv.includes("--derivation") || argv.includes("--binding")) return evaluates()(argv);
       if (argv.includes("--store")) return { exit_code: cached ? 0 : 1 };
       if (argv.includes("path-info")) return { exit_code: local ? 0 : 1 };
       return { stdout: "built\n" };
@@ -290,6 +290,30 @@ describe("the build", () => {
     expect(status).toBe(0);
     expect(output.includes("built\n")).toBe(builds);
     expect(output.includes(`${current_closure} is already in the cache; not building it`)).toBe(!builds);
+  });
+
+  it("takes the evaluated system rather than evaluating the flake to ask the cache for it", async () => {
+    const evaluated = { target: current_closure, drv: null };
+    const { ran, output } = await run_build(build_operation(settings({ cache_url: "https://cache.example/fleet" }), "host", evaluated), (argv) => (
+      argv.includes("--store") ? {} : argv.includes("path-info") ? { exit_code: 1 } : {}
+    ));
+
+    expect(ran.some((argv) => argv.includes("--derivation") || argv.includes("eval"))).toBe(false);
+    expect(output).toContain(`${current_closure} is already in the cache; not building it`);
+  });
+
+  it("builds the derivation the evaluation named when the host holds it, and the flake when it does not", async () => {
+    const operation = build_operation(settings({ build_progress: false }), "host", { target: current_closure, drv: current_drv });
+    expect(operation).toMatchObject({ target: current_closure, drv: current_drv });
+
+    const held = await run_build(operation);
+    expect(held.ran.at(-1)!.slice(0, nix.length + 1)).toEqual([...nix, "build"]);
+    expect(held.ran.at(-1)!.at(-1)).toBe(`${current_drv}^*`);
+    expect(held.ran.at(-1)!.some((word) => word.includes("#nixosConfigurations"))).toBe(false);
+    expect(held.output).toContain(`Building ${current_drv}, the derivation the evaluation named, without evaluating the flake again`);
+
+    const collected = await run_build(operation, (argv) => (argv.includes("path-info") ? { exit_code: 1 } : {}));
+    expect(collected.ran.at(-1)!.at(-1)).toBe('/etc/nixos#nixosConfigurations."host".config.system.build.toplevel');
   });
 });
 

@@ -9,7 +9,7 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import {
-  diff_mark, eval_mark, fresh_lookup, is_store_path, show_argv, toplevel, unfetchable_exit_code, type BuildOperation, type CacheHoldsOperation,
+  diff_mark, eval_mark, fresh_lookup, is_derivation, is_store_path, show_argv, toplevel, unfetchable_exit_code, type BuildOperation, type CacheHoldsOperation,
   type ClosureDiffOperation, type EvaluateOperation, type GithubUpdateOperation, type LocalUpdateOperation, type UpdateCheck, type UpdatePullRequest,
 } from "../../shared/operations.ts";
 import { marker, on_path, type Context } from "../programs.ts";
@@ -54,7 +54,7 @@ export interface EvaluatedToplevel {
 // evaluation cache when this locked flake's toplevel was evaluated before, in a fraction of a second where `nix eval`
 // would evaluate the whole system again, as it never reads that cache; the store path is then read from the derivation.
 // A cached derivation since collected as garbage is evaluated again by nix itself.
-export async function evaluate_toplevel(context: Context, nix: string[], installable: string, args: string[], stderr: "show" | "both"): Promise<EvaluatedToplevel> {
+export async function evaluate_toplevel(context: Context, nix: string[], installable: string, args: string[], stderr: "show" | "both" | "drop"): Promise<EvaluatedToplevel> {
   const derived = await context.program(context, [...nix, "path-info", "--derivation", "--no-write-lock-file", ...args, installable], { stdout: "keep", stderr });
   const drv = derived.stdout.trim().split("\n").pop()?.trim() ?? "";
   if (derived.exit_code !== 0 || !drv.endsWith(".drv")) {
@@ -84,21 +84,24 @@ export function locked_url(metadata: string): string | null {
 // ── Build ────────────────────────────────────────────────────────────────────
 
 // Realises the host's closure without activating it, printing its store path; a closure missing here but already in the
-// cache is not downloaded just to be rooted, and any failure of that check falls through to the build.
+// cache is not downloaded just to be rooted, and any failure of that check falls through to the build. Given the
+// derivation the evaluation named, and holding it, the host builds that rather than evaluating the flake again.
 export async function build(context: Context, operation: BuildOperation): Promise<number> {
   const refresh = operation.refresh ? ["--refresh"] : [];
   const target = toplevel(operation.flake, operation.attribute ?? hostname());
   if (operation.cache_url !== null) {
-    const evaluated = await context.program(context, [...operation.nix, "eval", "--raw", "--no-write-lock-file", ...refresh, target], { stdout: "keep", stderr: "drop" });
-    const out = evaluated.stdout.trim();
-    if (evaluated.exit_code === 0 && is_store_path(out) && !(await has_path(context, operation.nix, out)) && (await has_path(context, operation.nix, out, operation.cache_url))) {
+    let out = operation.target != null && is_store_path(operation.target) ? operation.target : null;
+    out ??= (await evaluate_toplevel(context, operation.nix, target, refresh, "drop")).stdout || null;
+    if (out !== null && is_store_path(out) && !(await has_path(context, operation.nix, out)) && (await has_path(context, operation.nix, out, operation.cache_url))) {
       context.out.write(`${out} is already in the cache; not building it\n`);
       return 0;
     }
   }
+  const drv = operation.drv != null && is_derivation(operation.drv) && (await has_path(context, operation.nix, operation.drv)) ? operation.drv : null;
+  if (drv !== null) context.out.write(`Building ${drv}, the derivation the evaluation named, without evaluating the flake again\n`);
   if (operation.root_link !== null) mkdirSync(dirname(operation.root_link), { recursive: true });
   const link = operation.root_link === null ? ["--no-link"] : ["--out-link", operation.root_link];
-  const argv = [...operation.nix, "build", ...link, "--print-out-paths", ...operation.args, ...refresh, target];
+  const argv = [...operation.nix, "build", ...link, "--print-out-paths", ...operation.args, ...(drv === null ? [...refresh, target] : [`${drv}^*`])];
   return (await context.program(context, argv, { echo: true })).exit_code;
 }
 

@@ -72,7 +72,12 @@ What a switch activates is tied to the evaluation in three ways:
 
 - Every build, a plain Build included, uses `evaluated_settings()`: a remote flake fixed at `evaluation.flake_revision`,
   so a branch that moves after the evaluation never changes what is built. A cache's build of the deployment gets the
-  same fixed flake.
+  same fixed flake. `evaluated_system()` (core.ts) answers `evaluation.target` and `target_drv` while that evaluation
+  fully succeeded, is of today's `eval_operation()` and fixed a commit: `build_operation()` passes both to the agent,
+  which builds `<drv>^*` when its store holds the derivation and asks `cache_url` for the target without evaluating, and
+  `known_target()` returns the derivation when the switching host holds it but not the target, so
+  `switch_job_operation(…, target, drv)` builds it in its fetch steps and activates the target, as a switch from the
+  cache does, with no `nixos-rebuild` evaluation.
 - `built_refusal()` lets `advance_push()` and `start_switch()` go on only when the path the build reported is a store
   path equal to the current `evaluation.target`; otherwise `refuse_built()` fails the switch job with both paths, records
   the event and requests an evaluation, before any operation reaches the switching host. `parse_report()` drops a

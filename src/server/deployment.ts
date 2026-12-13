@@ -71,7 +71,9 @@ import { probe_cycle } from "./deployment/reading.ts";
 import { action_refusal, ask_about_revision, pin_refusal, revision_refusal } from "./deployment/refusals.ts";
 import { rebuild_due, rebuild_superseded, supersede } from "./deployment/superseding.ts";
 import { poll_job } from "./deployment/switch_run.ts";
-import { known_target, known_target_operation, preempt_wait, save_wait, wait_for_dependencies, waiting_build } from "./deployment/switch_wait.ts";
+import {
+  known_target, known_target_note, known_target_operation, preempt_wait, save_wait, wait_for_dependencies, waiting_build, type KnownTarget,
+} from "./deployment/switch_wait.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -219,7 +221,7 @@ export class Deployment extends DeploymentCore {
     if (action === "build" && building !== null) return { ok: true, message: `Build already running, job #${building}`, job_id: building };
     preempt_wait(this, action, building);
     let operation = operation_for(this, action);
-    let known: string | null = null;
+    let known: KnownTarget | null = null;
     if (is_switch_kind(action)) {
       const waiting = await wait_for_dependencies(this, action, operation, trigger, building);
       if (waiting !== null) return waiting;
@@ -235,7 +237,7 @@ export class Deployment extends DeploymentCore {
       const job_id = record_failed_launch(this, action, operation, trigger, launched.error);
       return { ok: false, message: `Could not start the ${job_noun(action)}: ${launched.error}`, job_id };
     }
-    if (known !== null) this.store.append_output(launched.job_id, `${known} is already built; switching to it without evaluating the flake again\n`);
+    if (known !== null) this.store.append_output(launched.job_id, known_target_note(known));
     return { ok: true, message: `${capitalise(job_noun(action))} started`, job_id: launched.job_id };
   }
 

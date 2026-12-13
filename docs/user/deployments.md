@@ -112,6 +112,9 @@ unavailable.
 
 Build, daily or by hand, builds the commit X-Nix last evaluated for a remote flake, so it builds the system the page
 names as the target even after the branch moved on; before any evaluation it builds the pin, or else the branch head.
+For a remote flake whose last evaluation succeeded, the build host is handed the system and the derivation that
+evaluation named: when it holds that derivation (as the host that evaluated does) it builds it without evaluating the
+flake again, and with `cache_url` it asks the cache for that system without evaluating it first.
 With a `cache`, Build runs that cache's build of the system at that commit, and pushes what it built. No action ever waits on a cache being healthy: a cache only speeds things up.
 
 ## Switch, boot, test, dry-activate
@@ -135,8 +138,9 @@ of the derivations (a host without `nix-diff` says so). When the new system is n
 
 A switch built on the switching host itself first looks for the system X-Nix last evaluated: when the host's store
 already holds it, or `cache_url` holds it and the host can fetch all of it (as once a cache's Build all built and pushed
-it), the switch fetches and activates that store path without evaluating the flake again, and its output says so.
-Otherwise, and always with `target_host` or `build_host`, or while a fresh evaluation runs or is due, it runs
+it), the switch fetches and activates that store path without evaluating the flake again, and its output says so. When
+the host holds only the derivation the evaluation named, as the host that evaluated its own remote flake does, the
+switch builds that derivation and activates the result, again without evaluating the flake. Otherwise, and always with `target_host` or `build_host`, or while a fresh evaluation runs or is due, it runs
 `nixos-rebuild` straight away. For a
 remote flake it builds and switches the commit X-Nix last evaluated, not whatever the branch holds by then, so a push
 between the build and the activation cannot make the activation build a newer system against `activation_timeout`. A

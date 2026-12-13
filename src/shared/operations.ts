@@ -191,6 +191,10 @@ export interface BuildOperation extends NixSettings {
   // The link that roots the build, replaced by each build; none keeps no root.
   root_link: string | null;
   cache_url: string | null;
+  // The system and its derivation the last evaluation of this commit named, so the build need not evaluate the flake
+  // again; absent from servers that do not send them, and either may be null when unknown.
+  target?: string | null;
+  drv?: string | null;
 }
 
 // What the watchdog and the guarded switch need to know to roll a switch back.

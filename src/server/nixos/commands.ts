@@ -6,7 +6,7 @@
 import type { RunResult } from "../agents/agent.ts";
 import type { DeploymentSettings, FlakeSettings } from "../config.ts";
 import {
-  accepted_prefix, eval_mark, is_store_path, marker_words, type Argv, type BuildOperation, type CacheHoldsOperation, type EvaluateOperation, type Operation, type RemoteHeadsOperation,
+  accepted_prefix, eval_mark, is_derivation, is_store_path, marker_words, type Argv, type BuildOperation, type CacheHoldsOperation, type EvaluateOperation, type Operation, type RemoteHeadsOperation,
   type Step, type TimedOperation, type UpdateCheck,
 } from "../../shared/operations.ts";
 import { github_repository, local_path, refs_to_ask, type InputRemote } from "./flake.ts";
@@ -148,8 +148,9 @@ function progress(settings: Pick<DeploymentSettings, "build_progress">): string[
   return settings.build_progress ? progress_args : [];
 }
 
-// Realises the host's closure without activating it, so a later switch substitutes instead of building.
-export function build_operation(settings: DeploymentSettings, attribute: string | null): BuildOperation {
+// Realises the host's closure without activating it, so a later switch substitutes instead of building; given the system
+// the last evaluation named, the agent builds its derivation rather than evaluating the flake again.
+export function build_operation(settings: DeploymentSettings, attribute: string | null, evaluated: EvaluatedSystem | null = null): BuildOperation {
   return {
     kind: "build",
     nix: nix(settings),
@@ -160,7 +161,14 @@ export function build_operation(settings: DeploymentSettings, attribute: string 
     // One link per deployment, so each build replaces the garbage-collector root the last one held.
     root_link: settings.build_root_dir === null ? null : `${settings.build_root_dir.replace(/\/+$/, "")}/${settings.id}`,
     cache_url: settings.cache_url,
+    ...(evaluated === null ? {} : { target: evaluated.target, drv: evaluated.drv }),
   };
+}
+
+// The system an evaluation named and the derivation that builds it, when the evaluating host named one.
+export interface EvaluatedSystem {
+  target: string;
+  drv: string | null;
 }
 
 // ── Switch ───────────────────────────────────────────────────────────────────
@@ -198,19 +206,22 @@ export function rebuild_build_steps(settings: DeploymentSettings): Step[] {
 // Fetches the evaluated closure and activates it in the mode asked, so the host neither evaluates nor builds. The daemon
 // fetches the closure from the host's substituters, the cache among them, taking from upstream what the cache left out;
 // it substitutes for anyone, so only activation needs sudo.
-export function cache_switch_steps(settings: DeploymentSettings, store_path: string, mode: SwitchMode): Step[] {
+export function cache_switch_steps(settings: DeploymentSettings, store_path: string, mode: SwitchMode, drv: string | null = null): Step[] {
   const steps: Step[] = [];
   // Only switch and boot make the closure the system profile's next generation, which the boot loader lists.
   if (mode === "switch" || mode === "boot") steps.push({ argv: [...sudo(settings), "nix-env", "-p", system_profile, "--set", store_path] });
   steps.push({ argv: [...sudo(settings), `${store_path}/bin/switch-to-configuration`, mode] });
-  return [...cache_fetch_steps(settings, store_path), ...steps.map((step) => ({ ...step, argv: [...settings.switch_wrapper, ...step.argv] }))];
+  return [...cache_fetch_steps(settings, store_path, drv), ...steps.map((step) => ({ ...step, argv: [...settings.switch_wrapper, ...step.argv] }))];
 }
 
-// Fetches the closure and checks the host holds all of it, changing nothing the host runs.
-export function cache_fetch_steps(settings: DeploymentSettings, store_path: string): Step[] {
+// Fetches the closure and checks the host holds all of it, changing nothing the host runs. Given the derivation the
+// evaluation named, it builds that, fetching what the host's substituters hold, without evaluating the flake.
+export function cache_fetch_steps(settings: DeploymentSettings, store_path: string, drv: string | null = null): Step[] {
   if (!is_store_path(store_path)) throw new Error(`'${store_path}' is not a store path`);
+  if (drv !== null && !is_derivation(drv)) throw new Error(`'${drv}' is not a derivation`);
+  const realise = drv === null ? [store_path] : [...settings.build_args, `${drv}^*`];
   const steps: Step[] = [
-    { argv: [...nix(settings), "build", "--no-link", ...progress(settings), store_path] },
+    { argv: [...nix(settings), "build", "--no-link", ...progress(settings), ...realise] },
     { argv: [...nix(settings), "path-info", "--recursive", store_path], quiet: true },
   ];
   return steps.map((step) => ({ ...step, argv: [...settings.switch_wrapper, ...step.argv] }));
