@@ -361,6 +361,7 @@ describe("actions", () => {
     const job = harness.store.job(harness.store.jobs()[0].id)!;
     expect([job.kind, job.state, job.error]).toEqual(["switch", "failed", "The job could not be started"]);
     expect(job.output).toBe("Could not start sh.\n");
+    expect(harness.deployment.evaluation().switch_failure?.reason).toContain("Could not start sh.");
   });
 
   it("reboots the host itself as root and keeps it in the history", async () => {
@@ -668,6 +669,18 @@ describe("building elsewhere", () => {
 
     expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "failed", error: "The job could not be started" });
     expect(harness.deployment.evaluation().held_build).toBeUndefined();
+  });
+
+  it("keeps a switch whose own run could not start after its build as the deployment's failed switch", async () => {
+    const harness = with_builder();
+    const outcome = await harness.deployment.act("switch");
+    harness.agent.start_error = new AgentError("Could not start sh.");
+    harness.builder.end(harness.builder.last_run('"kind":"cache_build"')!, `${target_closure}\n`, 0);
+
+    await harness.deployment.cycle();
+
+    expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "failed", error: "The job could not be started" });
+    expect(harness.deployment.evaluation().switch_failure?.reason).toContain("Could not start sh.");
   });
 
   it("activates boot and test from what the build pushed too", async () => {

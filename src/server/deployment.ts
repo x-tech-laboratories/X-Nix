@@ -1116,6 +1116,8 @@ export class Deployment {
       this.store.append_output(job.id, `${(error as Error).message}\n`);
       this.store.finish_job(job.id, "failed", null, "The job could not be started", this.now());
       this.store.add_event(this.id, this.now(), "error", `Could not start the ${job_noun(job.kind)}: ${(error as Error).message}`);
+      // A fleet's later stages wait on the outcome, so the switch is failed at this revision.
+      this.note_switch_end(job.kind, `Could not start the ${job_noun(job.kind)}: ${(error as Error).message}`);
       return;
     }
     this.store.set_progress(job.id, "Switching");
@@ -1357,6 +1359,7 @@ export class Deployment {
     this.store.append_output(job_id, `${error}\n`);
     this.store.finish_job(job_id, "failed", null, "The job could not be started", this.now());
     this.store.add_event(this.id, this.now(), "error", `Could not start the ${job_noun(kind)}: ${error}`);
+    this.note_switch_end(kind, `Could not start the ${job_noun(kind)}: ${error}`);
     return job_id;
   }
 
