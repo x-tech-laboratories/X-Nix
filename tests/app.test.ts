@@ -2,7 +2,7 @@ import { connect } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 
-import { type CacheView, type DeploymentView, type FlakeView, type HealthAnswer, type HostView } from "../src/server/app.ts";
+import { sample_bucket_seconds, type CacheView, type DeploymentView, type FlakeView, type HealthAnswer, type HostView } from "../src/server/app.ts";
 import { build_app, hash_password, parse_accounts } from "./helpers/nix_app.ts";
 import { Cache } from "../src/server/cache.ts";
 import { AgentPool } from "../src/server/agents/agent.ts";
@@ -615,15 +615,42 @@ describe("/api/samples", () => {
   it("answers the named metrics oldest first, and refuses none", async () => {
     const harness = make_deployment();
     const now = Math.floor(Date.now() / 1000);
-    harness.store.add_sample("host:host", "store_paths", now - 60, 2);
-    harness.store.add_sample("host:host", "store_paths", now - 120, 1);
-    harness.store.add_sample("host:other", "store_used_percent", now - 60, 50);
+    harness.store.add_sample("host:host", "store_paths", now - 600, 2);
+    harness.store.add_sample("host:host", "store_paths", now - 1200, 1);
+    harness.store.add_sample("host:other", "store_used_percent", now - 600, 50);
     const { inject } = await start_app(harness);
 
-    const answer = (await inject("GET", "/api/samples?owner=host:host&metrics=store_paths,store_used_percent")).json<{ value: number }[]>();
+    const answer = (await inject("GET", `/api/samples?owner=host:host&metrics=store_paths,store_used_percent&since=${now - 3600}`)).json<{ value: number }[]>();
 
     expect(answer.map((sample) => sample.value)).toEqual([1, 2]);
     expect((await inject("GET", "/api/samples?metrics=nonsense")).statusCode).toBe(400);
+  });
+
+  it("averages a long period's readings over spans that keep each series to a chart's points, keeping each collection as it was", async () => {
+    const harness = make_deployment();
+    const now = Math.floor(Date.now() / 1000);
+    const start = now - 30 * 86400;
+    for (let epoch = start; epoch < now; epoch += 300) harness.store.add_sample("host:host", "store_used_percent", epoch, 50 + (epoch % 7));
+    harness.store.add_sample("host:host", "collection_freed_bytes", now - 3601, 7);
+    harness.store.add_sample("host:host", "collection_freed_bytes", now - 3599, 9);
+    const { inject } = await start_app(harness);
+
+    const answer = (await inject("GET", `/api/samples?metrics=store_used_percent,collection_freed_bytes&since=${start}`)).json<{ metric: string; epoch: number; value: number }[]>();
+
+    const used = answer.filter((sample) => sample.metric === "store_used_percent");
+    expect(sample_bucket_seconds(30 * 86400)).toBe(7200);
+    expect(used.length).toBeLessThanOrEqual(361);
+    expect(used.every((sample) => sample.epoch % 7200 === 0 && sample.value >= 50 && sample.value <= 56)).toBe(true);
+    expect(answer.filter((sample) => sample.metric === "collection_freed_bytes").map((sample) => sample.value)).toEqual([7, 9]);
+    expect(answer.map((sample) => sample.epoch)).toEqual(answer.map((sample) => sample.epoch).sort((a, b) => a - b));
+  });
+
+  it("keeps the newest readings when there are more than an answer holds", () => {
+    const harness = make_deployment();
+    for (let epoch = 1; epoch <= 5; epoch++) harness.store.add_sample("host:host", "store_paths", epoch, epoch);
+    expect(harness.store.samples({ metrics: ["store_paths"], since_epoch: 0, limit: 2 }).map((sample) => sample.value)).toEqual([4, 5]);
+    const plan = harness.store.sql.prepare("EXPLAIN QUERY PLAN SELECT owner_id FROM samples WHERE metric IN ('store_paths') AND epoch >= 0").all() as { detail: string }[];
+    expect(plan.map((row) => row.detail).join(" ")).toContain("samples_by_metric");
   });
 });
 

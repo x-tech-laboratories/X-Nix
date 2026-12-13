@@ -150,6 +150,9 @@ describe("an existing database", () => {
     database.exec(`CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, deployment_id TEXT NOT NULL, kind TEXT NOT NULL, command TEXT NOT NULL,
       agent TEXT, run_id TEXT, state TEXT NOT NULL, exit_code INTEGER, error TEXT, progress TEXT, output_offset INTEGER NOT NULL DEFAULT 0,
       output TEXT NOT NULL DEFAULT '', trigger TEXT NOT NULL, started_epoch INTEGER NOT NULL, finished_epoch INTEGER)`);
+    database.exec("CREATE TABLE samples (owner_id TEXT NOT NULL, metric TEXT NOT NULL, epoch INTEGER NOT NULL, value REAL NOT NULL, PRIMARY KEY (owner_id, metric, epoch))");
+    const hour = now - (now % 3600);
+    database.exec(`INSERT INTO samples VALUES ('host:a', 'store_paths', ${hour}, 10), ('host:a', 'store_paths', ${hour + 300}, 20), ('host:a', 'collection_freed_bytes', ${hour + 60}, 5)`);
     database.exec(`INSERT INTO jobs (deployment_id, kind, command, run_id, state, output, trigger, started_epoch) VALUES ('web', 'switch', '{}', 'run-1', 'succeeded', 'done\n', 'manual', ${now})`);
     database.close();
     return path;
@@ -162,6 +165,13 @@ describe("an existing database", () => {
       expect(store.job_by_run("run-1")).toMatchObject({ deployment_id: "web", live: null });
       const plan = store.sql.prepare("EXPLAIN QUERY PLAN SELECT id FROM jobs WHERE run_id = ? ORDER BY id DESC LIMIT 1").all("run-1") as { detail: string }[];
       expect(plan.map((row) => row.detail).join(" ")).toContain("jobs_by_run");
+      // The hours of the readings kept before are filled in, and new readings add to them.
+      const hour = now - (now % 3600);
+      store.add_sample("host:a", "store_paths", hour + 600, 30);
+      expect(store.samples({ metrics: ["store_paths", "collection_freed_bytes"], since_epoch: hour, bucket_seconds: 3600 })).toEqual([
+        { owner_id: "host:a", metric: "store_paths", epoch: hour, value: 20 },
+        { owner_id: "host:a", metric: "collection_freed_bytes", epoch: hour + 60, value: 5 },
+      ]);
     } finally {
       store.close();
     }

@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- perf(samples): answer a period's samples averaged over spans that keep each series to about 500 points, from hourly totals for long periods, at most 100,000 of them
 - perf(app): read a deployment's evaluation and reading once for its view, rather than in each of its checks
 - perf(store): write no reading, evaluation or fleet run that is unchanged, and tell no page of one whose only change is when it was checked
 - perf(store): prepare each statement once and keep it, rather than on every query

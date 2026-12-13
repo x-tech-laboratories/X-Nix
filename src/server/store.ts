@@ -93,7 +93,15 @@ export interface SampleFilter {
   owner_id?: string;
   metrics: Metric[];
   since_epoch: number;
+  // The readings of each owner's metric averaged over spans of this many seconds, each at its span's start; each
+  // reading as taken when left out. Readings of an event, such as what a collection freed, are always kept as taken.
+  bucket_seconds?: number;
+  // The most readings answered, the newest kept when there are more.
+  limit?: number;
 }
+
+// The metrics read when something happened rather than on every probe, which an average would blur.
+const event_metrics: readonly Metric[] = ["collection_freed_bytes"];
 
 // How long samples are kept.
 export const sample_retention_in_seconds = 180 * 86400;
@@ -222,6 +230,23 @@ const migrations: MigrationStep[] = [
   },
   // Finds a run's job without reading every job, as a host's runs page does for each run.
   "CREATE INDEX IF NOT EXISTS jobs_by_run ON jobs (run_id)",
+  // Reads every owner's samples of some metrics since a time, as the charts of the whole fleet do.
+  "CREATE INDEX IF NOT EXISTS samples_by_metric ON samples (metric, epoch)",
+  // Each hour's total and count of every reading taken on each probe, so a month of five-minute readings of every host is
+  // averaged from a twelfth of the rows; filled from the readings already kept.
+  [
+    `CREATE TABLE IF NOT EXISTS sample_hours (
+      owner_id TEXT NOT NULL,
+      metric TEXT NOT NULL,
+      hour INTEGER NOT NULL,
+      total REAL NOT NULL,
+      count INTEGER NOT NULL,
+      PRIMARY KEY (owner_id, metric, hour)
+    )`,
+    "CREATE INDEX IF NOT EXISTS sample_hours_by_metric ON sample_hours (metric, hour)",
+    `INSERT OR IGNORE INTO sample_hours (owner_id, metric, hour, total, count) SELECT owner_id, metric, epoch - epoch % 3600, SUM(value), COUNT(*)
+      FROM samples WHERE metric NOT IN ('collection_freed_bytes') GROUP BY owner_id, metric, epoch - epoch % 3600`,
+  ],
 ];
 
 const job_columns = "id, deployment_id, kind, command, agent, run_id, state, exit_code, error, progress, live, output_offset, trigger, started_epoch, finished_epoch";
@@ -550,22 +575,47 @@ export class Store {
 
   // ── Samples ──────────────────────────────────────────────────────────────
 
-  // Keeps one reading, once per time, dropping that owner's readings of it older than the retention.
+  // Keeps one reading, once per time, dropping that owner's readings of it older than the retention. A reading taken on
+  // every probe is also added to its hour's total, which long periods are charted from.
   add_sample(owner_id: string, metric: Metric, epoch: number, value: number): void {
-    this.statement("INSERT OR IGNORE INTO samples (owner_id, metric, epoch, value) VALUES (?, ?, ?, ?)").run(owner_id, metric, epoch, value);
-    this.statement("DELETE FROM samples WHERE owner_id = ? AND metric = ? AND epoch < ?").run(owner_id, metric, epoch - sample_retention_in_seconds);
+    const added = this.statement("INSERT OR IGNORE INTO samples (owner_id, metric, epoch, value) VALUES (?, ?, ?, ?)").run(owner_id, metric, epoch, value);
+    const oldest = epoch - sample_retention_in_seconds;
+    this.statement("DELETE FROM samples WHERE owner_id = ? AND metric = ? AND epoch < ?").run(owner_id, metric, oldest);
+    if (event_metrics.includes(metric) || Number(added.changes) === 0) return;
+    this.statement(`INSERT INTO sample_hours (owner_id, metric, hour, total, count) VALUES (?, ?, ?, ?, 1)
+      ON CONFLICT (owner_id, metric, hour) DO UPDATE SET total = total + excluded.total, count = count + 1`).run(owner_id, metric, epoch - (epoch % 3600), value);
+    this.statement("DELETE FROM sample_hours WHERE owner_id = ? AND metric = ? AND hour < ?").run(owner_id, metric, oldest - (oldest % 3600));
   }
 
   // The readings oldest first.
   samples(filter: SampleFilter): Sample[] {
-    if (filter.metrics.length === 0) return [];
-    const conditions = [`metric IN (${filter.metrics.map(() => "?").join(", ")})`, "epoch >= ?"];
-    const values: (string | number)[] = [...filter.metrics, filter.since_epoch];
-    if (filter.owner_id !== undefined) {
-      conditions.push("owner_id = ?");
-      values.push(filter.owner_id);
+    const bucket = Math.max(1, Math.trunc(filter.bucket_seconds ?? 1));
+    const events = filter.metrics.filter((metric) => event_metrics.includes(metric));
+    const probed = filter.metrics.filter((metric) => !event_metrics.includes(metric));
+    const parts: string[] = [];
+    const values: (string | number)[] = [];
+    // The conditions on a table's metric, time and owner, with their values added in order.
+    const where = (metrics: Metric[], time: string, since: number) => {
+      values.push(...metrics, since);
+      if (filter.owner_id !== undefined) values.push(filter.owner_id);
+      return `WHERE metric IN (${metrics.map(() => "?").join(", ")}) AND ${time} >= ?${filter.owner_id === undefined ? "" : " AND owner_id = ?"}`;
+    };
+    if (events.length > 0) parts.push(`SELECT owner_id, metric, epoch, value FROM samples ${where(events, "epoch", filter.since_epoch)}`);
+    if (probed.length > 0 && bucket === 1) {
+      parts.push(`SELECT owner_id, metric, epoch, value FROM samples ${where(probed, "epoch", filter.since_epoch)}`);
+    } else if (probed.length > 0 && bucket % 3600 === 0) {
+      // Whole hours are averaged from each hour's total, rather than from every reading.
+      const span = `hour - hour % ${bucket}`;
+      parts.push(`SELECT owner_id, metric, ${span} AS epoch, SUM(total) / SUM(count) AS value FROM sample_hours
+        ${where(probed, "hour", filter.since_epoch - (filter.since_epoch % 3600))} GROUP BY owner_id, metric, ${span}`);
+    } else if (probed.length > 0) {
+      const span = `epoch - epoch % ${bucket}`;
+      parts.push(`SELECT owner_id, metric, ${span} AS epoch, AVG(value) AS value FROM samples ${where(probed, "epoch", filter.since_epoch)} GROUP BY owner_id, metric, ${span}`);
     }
-    return this.statement(`SELECT owner_id, metric, epoch, value FROM samples WHERE ${conditions.join(" AND ")} ORDER BY epoch`).all(...values) as unknown as Sample[];
+    if (parts.length === 0) return [];
+    const limit = filter.limit === undefined ? -1 : Math.trunc(filter.limit);
+    const rows = this.statement(`${parts.join(" UNION ALL ")} ORDER BY epoch DESC LIMIT ${limit}`).all(...values) as unknown as Sample[];
+    return rows.reverse();
   }
 
   // ── Pruning ──────────────────────────────────────────────────────────────
