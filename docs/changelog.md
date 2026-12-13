@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-13
 
+- ci: update the flake lock daily and merge it once CI passes, and merge Dependabot's as the org's automation app
 - feat(cache): with build_pending, start Build all when a check finds targets not built, once per revision of the flake
 - feat(history): let an admin clear the whole history at once, keeping running jobs, the jobs still named, settings and readings
 - feat(jobs): attach to every running job's run, so new output or its end shows within a second instead of after job_poll

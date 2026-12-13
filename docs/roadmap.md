@@ -96,9 +96,3 @@ before it closes the store, beside the X-App fix in its `docs/TODO.md`.
 The draw.io diagrams in the developer guide (`server-modules`, `inside-the-server`, `web-modules`, `module-layers`)
 still show modules from before the move onto X-App, such as `mcp.ts`, and name X-Libs. Redraw them from the module
 tables.
-
-### CI on the weekly flake update
-
-`.github/workflows/flake-update.yml` opens its pull request with `GITHUB_TOKEN`, which starts no other workflow, so CI
-never runs on it. Add a `FLAKE_UPDATE_TOKEN` secret (a fine-grained token that may write contents and pull requests)
-and have the workflow use it.
