@@ -17,6 +17,7 @@ version.
 - fix(nix): warn when localAgent, which makes the web-facing server effectively root, is combined with openFirewall or a host other than loopback, and document it as for development or a single host
 - fix(nix): warn about an agent with no serverPublicKeys only when it dials a server on another machine, not the server's own agent over loopback
 - feat(agent): let a host limit the flakes the server may have its agent evaluate, build and switch from with allowedFlakes, and switch only to commits signed by an allowed signer with requireSignedCommits, refusing with a reason the page shows
+- test: raise the coverage floor to 71% of branches
 - test: raise the coverage floor to 65% of functions
 - perf(eval): evaluate the systems of every deployment due to evaluate the same flake on the same host in one pass, which the others wait for and then read from nix's evaluation cache
 - perf(deployment): build the derivation the last evaluation named, in a Build and in a switch on the host that holds it, rather than evaluating the flake again with nix build or nixos-rebuild, and ask the cache for the evaluated system without evaluating it first
