@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- perf(deployment): skip a timed evaluation while the flake's own later read finds the revision it evaluated, evaluating at least daily
 - perf(jobs): keep a job's output in the pieces it came in rather than rewriting it whole on each, and have the job page fetch only what follows what it has
 - perf(samples): answer a period's samples averaged over spans that keep each series to about 500 points, from hourly totals for long periods, at most 100,000 of them
 - perf(app): read a deployment's evaluation and reading once for its view, rather than in each of its checks
