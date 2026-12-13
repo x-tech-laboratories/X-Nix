@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- test: raise the coverage floor to 77% of statements and 71% of branches
 - feat(nix): keep the sandboxed server to an ordinary service's system calls and to Unix, IP and netlink sockets, hide other processes in /proc and give it no shared IPC
 - fix(nix): warn when localAgent, which makes the web-facing server effectively root, is combined with openFirewall or a host other than loopback, and document it as for development or a single host
 - fix(nix): warn about an agent with no serverPublicKeys only when it dials a server on another machine, not the server's own agent over loopback
