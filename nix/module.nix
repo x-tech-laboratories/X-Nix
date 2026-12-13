@@ -517,6 +517,20 @@ in
         LockPersonality = true;
         CapabilityBoundingSet = "";
         SystemCallArchitectures = "native";
+        # The server only listens, answers its agents and sends Wake-on-LAN packets over UDP; netlink is how Node and
+        # the C library list the network interfaces.
+        RestrictAddressFamilies = [
+          "AF_UNIX"
+          "AF_INET"
+          "AF_INET6"
+          "AF_NETLINK"
+        ];
+        # A call outside the usual service set fails with EPERM rather than killing the server, so Node falls back.
+        SystemCallFilter = [ "@system-service" ];
+        SystemCallErrorNumber = "EPERM";
+        ProtectProc = "invisible";
+        RemoveIPC = true;
+        PrivateIPC = true;
       }
       // {
         ExecStart = lib.getExe cfg.package;

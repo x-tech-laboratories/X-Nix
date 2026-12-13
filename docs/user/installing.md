@@ -235,6 +235,12 @@ profile. To limit which flakes and commits the server may switch a host to, see
 whose server listens only on loopback, behind a reverse proxy on the same machine. The module warns when it is combined
 with `openFirewall` or a `host` other than loopback.
 
+Without `localAgent`, the server's unit is also kept to the system calls of an ordinary service
+(`SystemCallFilter=@system-service`) and to Unix, IP and netlink sockets, sees only its own processes in `/proc`
+(`ProtectProc=invisible`), and has no shared IPC. The agent's unit is not sandboxed further: `sudo`, and every switch,
+build and activation it starts as root without run units, inherit the unit's sandbox, and a system call filter or a
+private mount namespace there would break them.
+
 ### Least privilege
 
 A host gets only the rules its own configuration shows it needs. The boot loader rules are those of the loader it boots
