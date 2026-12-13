@@ -14,7 +14,8 @@ import { stop_overdue_rollbacks, type AgentRunView } from "../src/server/runs.ts
 import { Store } from "../src/server/store.ts";
 import { switch_mark } from "../src/shared/operations.ts";
 import { job_loader } from "../src/web/views/jobs.tsx";
-import { clock, FakeAgent, generations_result, make_deployment, metadata, result, type Harness } from "./fake_agent.ts";
+import { clock, collect, current_closure, FakeAgent, generations_result, make_deployment, metadata, result, target_closure, type Harness } from "./fake_agent.ts";
+import type { CoverageEntry, DriftEntry } from "../src/server/summaries.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -703,6 +704,61 @@ describe("/api/caches", () => {
     expect((await inject("POST", "/api/caches/fleet/targets/Gamma/build")).statusCode).toBe(409);
     expect((await inject("POST", "/api/caches/fleet/targets/Alpha/delete")).statusCode).toBe(404);
     expect((await inject("GET", "/api/caches/nope")).statusCode).toBe(404);
+  });
+});
+
+describe("/api/drift", () => {
+  it("answers unknown before a reading, then drifted with both systems and since when", async () => {
+    const harness = make_deployment();
+    const { inject } = await start_app(harness);
+    expect((await inject("GET", "/api/drift")).json<DriftEntry[]>()).toMatchObject([{ id: "host-deploy", host: "host", state: "unknown", status: null }]);
+
+    await collect(harness);
+
+    const [entry] = (await inject("GET", "/api/drift")).json<DriftEntry[]>();
+    expect(entry).toMatchObject({ state: "drifted", status: "warning", running: current_closure, target: target_closure, drift_since_epoch: clock.now, in_sync_since_epoch: null });
+  });
+
+  it("answers in_sync once the host runs the flake's system", async () => {
+    const harness = make_deployment();
+    const { inject } = await start_app(harness);
+
+    await collect(harness, { evaluation: result(0, `${current_closure}\n`) });
+
+    expect((await inject("GET", "/api/drift")).json<DriftEntry[]>()).toMatchObject([{ state: "in_sync", running: current_closure, target: current_closure, drift_since_epoch: null }]);
+  });
+
+  it("answers eval_failed when the flake did not evaluate", async () => {
+    const harness = make_deployment();
+    const { inject } = await start_app(harness);
+
+    await collect(harness, { evaluation: result(1, "", "error: attribute missing") });
+
+    expect((await inject("GET", "/api/drift")).json<DriftEntry[]>()[0]).toMatchObject({ state: "eval_failed", eval_error: expect.stringContaining("attribute missing") });
+  });
+});
+
+describe("/api/coverage", () => {
+  it("counts each target's state, listing one no check reached as unchecked", async () => {
+    const harness = make_deployment();
+    const cache = new Cache(cache_settings({ id: "fleet", cache_url: "https://cache.example/fleet", configurations: ["Alpha", "Beta", "Gamma", "Delta"] }), { store: harness.store, agents: harness.agents, now: () => clock.now });
+    const row = { local: true, own: 10, missing: [], pushed: "", status: "online", summary: "", eval_error: null };
+    harness.store.save_cache_reading("fleet", {
+      status: "warning", checked_epoch: clock.now, messages: [], revision: "abc", evaluated_epoch: clock.now,
+      rows: [
+        { ...row, name: "Alpha", target: "/nix/store/a", built: true, missing_count: 0, pushed_ok: true },
+        { ...row, name: "Beta", target: "/nix/store/b", built: true, missing_count: 2, pushed_ok: false },
+        { ...row, name: "Gamma", target: null, built: null, missing_count: 0, pushed_ok: false, eval_error: "error: boom" },
+      ],
+    });
+    const { inject } = await start_app(harness, [cache]);
+
+    const [entry] = (await inject("GET", "/api/coverage")).json<CoverageEntry[]>();
+
+    expect(entry).toMatchObject({ id: "fleet", status: "warning", revision: "abc", counts: { pushed: 1, partly_pushed: 1, not_built: 0, eval_failed: 1, unchecked: 1 } });
+    expect(entry.targets.map((target) => [target.name, target.state, target.missing_count])).toEqual([
+      ["Alpha", "pushed", 0], ["Beta", "partly_pushed", 2], ["Gamma", "eval_failed", 0], ["Delta", "unchecked", 0],
+    ]);
   });
 });
 

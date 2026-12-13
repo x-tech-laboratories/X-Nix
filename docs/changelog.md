@@ -19,6 +19,7 @@ version.
 - ci: lint before the build and tests so a lint error fails fast, and keep the nix job's Nix store between runs
 - perf(agent): read the store's systemd units and journal at once, count its paths without blocking the agent, and look for a collection's summary and error only around its last run
 - perf(web): load each page's view the first time it opens and keep React in a chunk of its own, so no chunk passes 500 kB and the first page skips 70 kB of other views
+- feat(api): GET /api/drift and GET /api/coverage answer each deployment's drift and each cache's coverage from the last cycle, so a monitor need not evaluate the flake itself
 - test: raise the coverage floor to 75% of statements
 - test: give the server start test 30 s, as loading a server process under the whole suite's load can pass the 5 s default
 - docs: describe the counted store migrations, job output pieces, averaged samples and quiet unchanged saves
@@ -32,6 +33,7 @@ version.
 - perf(store): index jobs by run id, with the schema brought up to date by X-App's counted migrations
 - fix(host): hold a deployment's switch off after a reboot was issued, until the host's agent dials in again or ten minutes pass
 - fix(provisioning): keep install jobs and events under an install: owner, apart from a deployment, flake or cache of the host's name
+- fix(cache): Build all fetches the flake and its inputs once and evaluates the revision it locked, so nix-eval-jobs workers stop waiting on each other's fetches
 - test: raise the coverage floor to 63% of functions and 69% of branches
 - fix(overdue): forget jobs that ended, and log a look for overdue jobs that fails rather than ending the server
 - fix(provisioning): keep media built for no deployment under a media: owner, apart from a deployment, flake or cache of the configuration's name

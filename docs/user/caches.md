@@ -36,7 +36,8 @@ a flake that changes faster than it builds still gets built.
 Each target can be built or pushed by hand; the job checks that target again once it ends. Pushing a target not built
 from the latest flake builds it instead, and the build pushes it.
 
-**Build all** builds every target in one job, the way nix-fast-build does: `nix-eval-jobs` evaluates all of them in one
+**Build all** builds every target in one job, the way nix-fast-build does: it fetches the flake and its inputs once,
+so every target is evaluated from that one revision, then `nix-eval-jobs` evaluates all of them in one
 parallel pass, each target's build starts as soon as its own evaluation ends, and with a `push_command` each is pushed
 once built. It ends by checking every target, and the cache's page lists how each one ended and how long its build took.
 With `build_at`, Build all runs daily in place of that cycle's check. The modules put `nix-eval-jobs` on the PATH; a
