@@ -28,9 +28,17 @@ export function nix(settings: Pick<DeploymentSettings, "nix_bin" | "nix_args">):
   return [settings.nix_bin, ...settings.nix_args];
 }
 
-// A remote ref is only seen freshly with --refresh; a local path is read from disk every time.
+// A remote ref is only seen freshly with --refresh; a local path is read from disk every time, and a ref fixed at a
+// commit, as builds and switches take the commit last evaluated, never changes, so nix's copy of it is used as it is.
 function refreshes(flake: string): boolean {
-  return local_path(flake) === null;
+  return local_path(flake) === null && !fixed_at_commit(flake);
+}
+
+// Whether the reference names a full commit, as `?rev=` or a forge path's third part.
+export function fixed_at_commit(flake: string): boolean {
+  const [base, query = ""] = flake.split("?", 2);
+  if (/^[0-9a-f]{40}$/.test(new URLSearchParams(query).get("rev") ?? "")) return true;
+  return /^(github|gitlab|sourcehut):[^/]+\/[^/]+\/[0-9a-f]{40}$/.test(base);
 }
 
 export function sudo(settings: Pick<DeploymentSettings, "require_sudo">): Argv {
@@ -43,7 +51,8 @@ export function timed(seconds: number, operation: Operation): TimedOperation {
 
 // ── Evaluation ───────────────────────────────────────────────────────────────
 
-const eval_parts = ["eval", "metadata"] as const;
+// drv, the toplevel's derivation, is printed only by agents that know it, and only once the evaluation succeeded.
+const eval_parts = ["eval", "metadata", "drv"] as const;
 
 // Evaluates the toplevel and reads the flake's metadata, all under eval_timeout.
 export function eval_operation(settings: DeploymentSettings, attribute: string | null): TimedOperation {
@@ -53,7 +62,7 @@ export function eval_operation(settings: DeploymentSettings, attribute: string |
 
 // Splits a finished evaluation's output back into one result per command, reading only marker lines with the job's
 // marker token unless its agent prints none; one never reported on fails with `missing`.
-export function split_eval_output(output: string, missing: string, token: string | null): Record<"eval" | "metadata", RunResult> {
+export function split_eval_output(output: string, missing: string, token: string | null): Record<(typeof eval_parts)[number], RunResult> {
   const sections = new Map<string, string[]>();
   const prefix = accepted_prefix(output, eval_mark, token);
   let current: string[] | null = null;
@@ -67,7 +76,7 @@ export function split_eval_output(output: string, missing: string, token: string
     }
   }
   const text = (name: string, stream: string) => (sections.get(`${name} ${stream}`) ?? []).join("\n").trim();
-  const results = {} as Record<"eval" | "metadata", RunResult>;
+  const results = {} as Record<(typeof eval_parts)[number], RunResult>;
   for (const name of eval_parts) {
     const code = text(name, "exit");
     results[name] = /^-?\d+$/.test(code)

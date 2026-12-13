@@ -9,7 +9,7 @@ import { eval_operation, split_eval_output } from "../nixos/commands.ts";
 import { local_path, parse_metadata } from "../nixos/flake.ts";
 import type { Job } from "../store.ts";
 import type { Evaluation } from "../../shared/api_types.ts";
-import { command_marker_token } from "../../shared/operations.ts";
+import { command_marker_token, is_derivation } from "../../shared/operations.ts";
 import { clip } from "../../shared/text.ts";
 import type { DeploymentCore } from "./core.ts";
 import { follow, launch } from "./jobs.ts";
@@ -69,6 +69,7 @@ export function fold_cache_check(d: DeploymentCore, cache: Cache, name: string):
     evaluation.eval_error = `${cache.settings.name} cache: ${eval_error}`;
     evaluation.eval_unreachable = false;
   } else if (row.target !== null) {
+    if (row.target !== evaluation.target) evaluation.target_drv = null;
     evaluation.target = row.target;
     evaluation.eval_error = null;
     evaluation.eval_unreachable = false;
@@ -105,16 +106,18 @@ export async function poll_evaluation(d: DeploymentCore, job: Job): Promise<Eval
   if (followed.outcome === "running") return null;
   const finished = d.store.job(job.id)!;
   const parts = split_eval_output(finished.output, `The evaluation ended before reporting: ${finished.error ?? "no output"}`, command_marker_token(finished.command));
-  return fold_evaluation(d, parts.eval, parts.metadata, job.agent);
+  return fold_evaluation(d, parts.eval, parts.metadata, job.agent, parts.drv);
 }
 
 // Folds an evaluation and the flake metadata into the stored state, keeping the last good values of a half that failed.
-function fold_evaluation(d: DeploymentCore, eval_result: RunResult, metadata_result: RunResult, evaluated_on: string | null): Evaluation {
+function fold_evaluation(d: DeploymentCore, eval_result: RunResult, metadata_result: RunResult, evaluated_on: string | null, drv_result: RunResult | null = null): Evaluation {
   const evaluation = d.evaluation();
   evaluation.evaluated_epoch = d.now();
   const out = eval_result.stdout.trim();
   if (eval_result.exit_code === 0 && out !== "") {
     evaluation.target = out.split("\n").pop()!.trim();
+    const drv = drv_result?.exit_code === 0 ? drv_result.stdout.trim() : "";
+    evaluation.target_drv = is_derivation(drv) ? drv : null;
     evaluation.eval_error = null;
     evaluation.eval_unreachable = false;
   } else {

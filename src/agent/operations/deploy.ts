@@ -17,24 +17,68 @@ import { read_text } from "./reads.ts";
 
 // ── Evaluation ───────────────────────────────────────────────────────────────
 
-// Evaluates the toplevel and reads the flake's metadata, showing nix's progress live, then prints each one's stdout and
-// exit status after marker lines; it fails when either did.
+// Reads the flake's metadata, then evaluates the toplevel, showing nix's progress live, and prints each one's stdout and
+// exit status after marker lines, and the toplevel's derivation after its own; it fails when either did. A remote flake
+// is fetched afresh once, by the metadata read, and the toplevel is evaluated from the locked reference that read names,
+// so the revision reported is the one evaluated and the source is not fetched a second time. When the read fails, the
+// evaluation fetches the flake afresh itself.
 export async function evaluate(context: Context, operation: EvaluateOperation): Promise<number> {
-  const refresh = operation.refresh ? ["--refresh"] : [];
-  const commands = {
-    eval: [...operation.nix, "eval", "--raw", "--no-write-lock-file", ...refresh, toplevel(operation.flake, operation.attribute ?? hostname())],
-    metadata: [...operation.nix, "flake", "metadata", "--json", "--no-write-lock-file", ...refresh, operation.flake],
-  };
-  const results = [];
   const mark = marker(context, eval_mark);
-  for (const [name, argv] of Object.entries(commands)) {
-    context.out.write(`\n${mark} ${name} stderr\n`);
-    results.push({ name, ...(await context.program(context, argv, { stdout: "keep" })) });
-  }
+  const results: { name: string; exit_code: number; stdout: string }[] = [];
+  const refresh = operation.refresh ? ["--refresh"] : [];
+  context.out.write(`\n${mark} metadata stderr\n`);
+  const metadata = await context.program(context, [...operation.nix, "flake", "metadata", "--json", "--no-write-lock-file", ...refresh, operation.flake], { stdout: "keep" });
+  results.push({ name: "metadata", ...metadata });
+  const locked = operation.refresh && metadata.exit_code === 0 ? locked_url(metadata.stdout) : null;
+  context.out.write(`\n${mark} eval stderr\n`);
+  const installable = toplevel(locked ?? operation.flake, operation.attribute ?? hostname());
+  const evaluated = await evaluate_toplevel(context, operation.nix, installable, locked === null ? refresh : [], "show");
+  results.push({ name: "eval", ...evaluated });
+  if (evaluated.drv !== null) results.push({ name: "drv", exit_code: 0, stdout: evaluated.drv });
   for (const result of results) {
     context.out.write(`\n${mark} ${result.name} stdout\n${result.stdout}\n${mark} ${result.name} exit\n${result.exit_code}\n`);
   }
   return results.every((result) => result.exit_code === 0) ? 0 : 1;
+}
+
+export interface EvaluatedToplevel {
+  exit_code: number;
+  // The system's store path, or nothing when the evaluation failed.
+  stdout: string;
+  stderr: string;
+  // The derivation that builds it, or null when the evaluation failed.
+  drv: string | null;
+}
+
+// Evaluates a system's toplevel, answering its store path and derivation. `nix path-info --derivation` answers from nix's
+// evaluation cache when this locked flake's toplevel was evaluated before, in a fraction of a second where `nix eval`
+// would evaluate the whole system again, as it never reads that cache; the store path is then read from the derivation.
+// A cached derivation since collected as garbage is evaluated again by nix itself.
+export async function evaluate_toplevel(context: Context, nix: string[], installable: string, args: string[], stderr: "show" | "both"): Promise<EvaluatedToplevel> {
+  const derived = await context.program(context, [...nix, "path-info", "--derivation", "--no-write-lock-file", ...args, installable], { stdout: "keep", stderr });
+  const drv = derived.stdout.trim().split("\n").pop()?.trim() ?? "";
+  if (derived.exit_code !== 0 || !drv.endsWith(".drv")) {
+    const stderr_text = derived.exit_code === 0 ? `${derived.stderr}nix path-info printed no derivation: ${derived.stdout.trim()}` : derived.stderr;
+    return { exit_code: derived.exit_code || 1, stdout: "", stderr: stderr_text, drv: null };
+  }
+  const output = await context.program(context, [nix_store_of(nix), ...nix.slice(1), "--query", "--binding", "out", drv], { stdout: "keep", stderr });
+  if (output.exit_code !== 0) return { exit_code: output.exit_code, stdout: "", stderr: `${derived.stderr}${output.stderr}`, drv: null };
+  return { exit_code: 0, stdout: output.stdout.trim(), stderr: derived.stderr, drv };
+}
+
+// The nix-store installed beside this nix.
+export function nix_store_of(nix: string[]): string {
+  return nix[0].replace(/nix$/, "nix-store");
+}
+
+// The locked reference `nix flake metadata --json` names, fixed at the revision it fetched, or null when it names none.
+export function locked_url(metadata: string): string | null {
+  try {
+    const url: unknown = (JSON.parse(metadata) as { url?: unknown }).url;
+    return typeof url === "string" && url !== "" ? url : null;
+  } catch {
+    return null;
+  }
 }
 
 // ── Build ────────────────────────────────────────────────────────────────────

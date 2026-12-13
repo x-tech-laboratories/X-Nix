@@ -8,7 +8,7 @@ import { Deployment, latest_slot, unchanged_eval_interval_in_seconds } from "../
 import { Store } from "../src/server/store.ts";
 import {
   announcement, clock, collect, current_closure, cycle, eval_output, FakeAgent, from_flake, generations_result, kernel, make_deployment, messages_of, metadata, new_kernel, probe, result,
-  evaluated, mark_line, matching, newer_closure, rewind_drift, rewind_evaluation, rewind_schedule, shown_command, status_of, target_closure,
+  evaluated, mark_line, matching, newer_closure, rewind_drift, rewind_evaluation, rewind_schedule, shown_command, status_of, target_closure, target_drv,
 } from "./fake_agent.ts";
 import { command_marker_token, innermost, marker_token_of } from "../src/shared/operations.ts";
 
@@ -185,6 +185,17 @@ describe("evaluation timing", () => {
     await collect(harness);
 
     expect(harness.deployment.due_for_evaluation()).toBe(false);
+  });
+
+  it("keeps the derivation the evaluation names with its target, and none from an agent that names none", async () => {
+    const harness = make_deployment();
+    await collect(harness, { drv: target_drv });
+    expect(harness.deployment.evaluation()).toMatchObject({ target: target_closure, target_drv });
+
+    rewind_evaluation(harness, 7200);
+    await collect(harness);
+
+    expect(harness.deployment.evaluation()).toMatchObject({ target: target_closure, target_drv: null });
   });
 
   it("evaluates again once eval_interval has passed", async () => {

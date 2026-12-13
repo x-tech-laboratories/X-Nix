@@ -466,6 +466,11 @@ export function is_store_path(value: string): boolean {
   return /^\/nix\/store\/[0-9a-z]{32}-[A-Za-z0-9+._?=-]+$/.test(value);
 }
 
+// Whether a value is a derivation's store path.
+export function is_derivation(value: string): boolean {
+  return is_store_path(value) && value.endsWith(".drv");
+}
+
 // Asks a cache afresh: nix remembers a path the cache lacked for an hour, so one checked before its push would read as
 // missing long after.
 export const fresh_lookup = ["--option", "narinfo-cache-negative-ttl", "0"];

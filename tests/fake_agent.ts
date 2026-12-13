@@ -14,6 +14,7 @@ import { innermost, mark_prefix, marker_token_of, markers_mark, operation_of, sh
 
 export const current_closure = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-nixos-system-host-26.11";
 export const target_closure = "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-nixos-system-host-26.11";
+export const target_drv = "/nix/store/dddddddddddddddddddddddddddddddd-nixos-system-host-26.11.drv";
 export const kernel = "/nix/store/cccccccccccccccccccccccccccccccc-linux-6.18.46/bzImage";
 export const new_kernel = "/nix/store/dddddddddddddddddddddddddddddddd-linux-6.19.1/bzImage";
 
@@ -87,10 +88,12 @@ export function metadata(options: MetadataOptions = {}): RunResult {
 
 // What the evaluation prints once both of its commands have run, as an agent that knows marker tokens prints it for a
 // run with this token, or as an older agent prints it without one.
-export function eval_output(evaluation: RunResult, flake_metadata: RunResult, token: string | null = null): string {
+export function eval_output(evaluation: RunResult, flake_metadata: RunResult, token: string | null = null, drv: string | null = null): string {
   const mark = mark_prefix(eval_mark, token);
   let output = token === null ? "" : `${markers_mark} ${token}\n`;
-  for (const [name, part] of [["eval", evaluation], ["metadata", flake_metadata]] as const) {
+  const parts: [string, RunResult][] = [["eval", evaluation], ["metadata", flake_metadata]];
+  if (drv !== null) parts.push(["drv", { exit_code: 0, stdout: drv, stderr: "" }]);
+  for (const [name, part] of parts) {
     output += `${mark} ${name} stderr\n${part.stderr}\n${mark} ${name} stdout\n${part.stdout}\n${mark} ${name} exit\n${part.exit_code}\n`;
   }
   return output;
@@ -325,6 +328,8 @@ interface CollectOptions {
   probe?: RunResult;
   evaluation?: RunResult;
   metadata?: RunResult;
+  // The derivation the evaluation names, as an agent that knows it prints it.
+  drv?: string;
 }
 
 // Drives the deployment until this cycle's probe is judged, finishing any evaluation it launches with these results.
@@ -335,7 +340,7 @@ export async function collect(harness: Harness, options: CollectOptions = {}): P
   const evaluation = options.evaluation ?? result(0, `${target_closure}\n`);
   const flake_metadata = options.metadata ?? metadata();
   const exit_code = evaluation.exit_code === 0 && flake_metadata.exit_code === 0 ? 0 : 1;
-  harness.agent.end(launched, eval_output(evaluation, flake_metadata, marker_token_of(launched.operation)), exit_code);
+  harness.agent.end(launched, eval_output(evaluation, flake_metadata, marker_token_of(launched.operation), options.drv ?? null), exit_code);
   await cycle(harness);
 }
 

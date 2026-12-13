@@ -133,6 +133,8 @@ export type ScheduledKind = "build";
 export interface Evaluation {
   evaluated_epoch: number | null;
   target: string | null;
+  // The derivation that builds target, when the evaluating host named it; absent from agents and checks that do not.
+  target_drv?: string | null;
   eval_error: string | null;
   // The evaluating host never answered, which measures nothing, unlike an evaluation that ran and failed.
   eval_unreachable: boolean;

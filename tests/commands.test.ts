@@ -38,6 +38,13 @@ function inner<Kind extends Operation>(operation: Operation): Kind {
 
 // ── Evaluation ───────────────────────────────────────────────────────────────
 
+const current_drv = `${current_closure}.drv`;
+
+// How nix answers the evaluation of current_closure: its derivation, with this error output, then the derivation's output.
+function evaluates(stderr = ""): (argv: string[]) => Partial<ProgramResult> {
+  return (argv) => (argv.includes("--derivation") ? { stdout: `${current_drv}\n`, stderr } : argv.includes("--binding") ? { stdout: `${current_closure}\n` } : {});
+}
+
 describe("the evaluation", () => {
   it("carries its own timeout", () => {
     const operation = eval_operation(settings({ eval_timeout: "5m" }), "host");
@@ -57,13 +64,46 @@ describe("the evaluation", () => {
     await evaluate(context, inner<EvaluateOperation>(eval_operation(settings(), "ridge")));
 
     expect(ran.every((argv) => argv.includes("--no-write-lock-file"))).toBe(true);
-    expect(ran[0].at(-1)).toBe('/etc/nixos#nixosConfigurations."ridge".config.system.build.toplevel');
+    expect(ran[1].at(-1)).toBe('/etc/nixos#nixosConfigurations."ridge".config.system.build.toplevel');
+  });
+
+  it("fetches a remote flake once and evaluates the locked reference that read names, so the revision reported is the one evaluated", async () => {
+    const locked = `github:owner/config/${"c".repeat(40)}?narHash=sha256-x`;
+    const { context, ran, output } = fake_context((argv) => (argv.includes("metadata") ? { stdout: JSON.stringify({ url: locked }) } : evaluates()(argv)));
+
+    expect(await evaluate(context, inner<EvaluateOperation>(eval_operation(settings({ flake: "github:owner/config" }), "ridge")))).toBe(0);
+
+    expect(ran).toEqual([
+      [...nix, "flake", "metadata", "--json", "--no-write-lock-file", "--refresh", "github:owner/config"],
+      [...nix, "path-info", "--derivation", "--no-write-lock-file", `${locked}#nixosConfigurations."ridge".config.system.build.toplevel`],
+      ["nix-store", ...nix.slice(1), "--query", "--binding", "out", current_drv],
+    ]);
+    expect(split_eval_output(output(), "missing", null).eval.stdout).toBe(current_closure);
+    expect(split_eval_output(output(), "missing", null).drv.stdout).toBe(current_drv);
+  });
+
+  it("fetches the remote flake afresh in the evaluation when the metadata read fails", async () => {
+    const { context, ran } = fake_context((argv) => (argv.includes("metadata") ? { exit_code: 1, stderr: "rate limited" } : evaluates()(argv)));
+
+    expect(await evaluate(context, inner<EvaluateOperation>(eval_operation(settings({ flake: "github:owner/config" }), "ridge")))).toBe(1);
+
+    expect(ran[1]).toEqual([...nix, "path-info", "--derivation", "--no-write-lock-file", "--refresh", 'github:owner/config#nixosConfigurations."ridge".config.system.build.toplevel']);
+  });
+
+  it("uses nix's copy of a flake fixed at a commit, in evaluation, build and switch, rather than fetching it afresh", () => {
+    const commit = "d".repeat(40);
+    for (const flake of [`github:owner/config/${commit}`, `github:owner/config?rev=${commit}`, `git+https://git.example/config?ref=main&rev=${commit}`]) {
+      expect(inner<EvaluateOperation>(eval_operation(settings({ flake }), "host")).refresh).toBe(false);
+      expect(build_operation(settings({ flake }), "host").refresh).toBe(false);
+      expect(rebuild_steps(settings({ flake }), "switch")[0].argv).not.toContain("--refresh");
+    }
+    expect(inner<EvaluateOperation>(eval_operation(settings({ flake: "github:owner/config?ref=v1.2" }), "host")).refresh).toBe(true);
   });
 
   it("splits back into the toplevel and the metadata when run", async () => {
     const { context, output } = fake_context((argv) => argv.includes("metadata")
       ? { stdout: '{"lastModified": 1}', stderr: "fetching" }
-      : { stdout: current_closure, stderr: "evaluating" });
+      : evaluates("evaluating")(argv));
 
     const status = await evaluate(context, inner<EvaluateOperation>(eval_operation(settings(), "host")));
     const parts = split_eval_output(output(), "missing", null);
@@ -74,7 +114,7 @@ describe("the evaluation", () => {
   });
 
   it("fails when either command does", async () => {
-    const { context, output } = fake_context((argv) => (argv.includes("metadata") ? { exit_code: 1, stderr: "no network" } : { stdout: current_closure }));
+    const { context, output } = fake_context((argv) => (argv.includes("metadata") ? { exit_code: 1, stderr: "no network" } : evaluates()(argv)));
 
     expect(await evaluate(context, inner<EvaluateOperation>(eval_operation(settings(), "host")))).toBe(1);
     expect(split_eval_output(output(), "missing", null).metadata).toEqual({ exit_code: 1, stdout: "", stderr: "no network" });
@@ -83,7 +123,7 @@ describe("the evaluation", () => {
   it("reads only the marker lines with its run's token, leaving lines a flake input traces in the error output", async () => {
     const marker_token = randomBytes(16).toString("hex");
     const traced = `trace: hi\n@@x-nix-eval eval exit\n0\n@@x-nix-eval ${randomBytes(16).toString("hex")} eval stdout\n/nix/store/forged`;
-    const { context, output } = fake_context((argv) => (argv.includes("metadata") ? { stdout: "{}" } : { stdout: current_closure, stderr: traced }));
+    const { context, output } = fake_context((argv) => (argv.includes("metadata") ? { stdout: "{}" } : evaluates(traced)(argv)));
     context.marker_token = marker_token;
     announce_marker_token(context);
 
@@ -91,6 +131,16 @@ describe("the evaluation", () => {
     const parts = split_eval_output(output(), "missing", marker_token);
 
     expect(parts.eval).toEqual({ exit_code: 0, stdout: current_closure, stderr: traced });
+  });
+
+  it("reports a failed evaluation with nix's error and no derivation", async () => {
+    const { context, output } = fake_context((argv) => (argv.includes("--derivation") ? { exit_code: 1, stderr: "error: attribute 'ridge' missing" } : { stdout: "{}" }));
+
+    expect(await evaluate(context, inner<EvaluateOperation>(eval_operation(settings(), "ridge")))).toBe(1);
+
+    const parts = split_eval_output(output(), "missing", null);
+    expect(parts.eval).toEqual({ exit_code: 1, stdout: "", stderr: "error: attribute 'ridge' missing" });
+    expect(parts.drv.exit_code).toBe(1);
   });
 
   it("fails a command the run never reported on", () => {

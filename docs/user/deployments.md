@@ -37,6 +37,16 @@ flake, whose working tree can change under the same revision, is evaluated every
 A failed evaluation is tried again after `retry_interval`. When the running system changes between evaluations, X-Nix
 evaluates again before judging drift, so a switch made by hand does not read as drift.
 
+### What an evaluation costs
+
+Nix cannot evaluate only what a commit changed: any commit is a new flake, and its systems are evaluated afresh. What
+X-Nix avoids is fetching and evaluating the same thing twice. An evaluation of a remote flake reads `nix flake metadata`
+with `--refresh` once, which fetches the branch's newest commit, and then evaluates the locked reference that read names
+(the exact commit and its hash) without fetching again. So the commit the page reports is always the one evaluated, and
+evaluating a commit the host evaluated before is answered from nix's evaluation cache in about a second instead of
+evaluating the whole system again. Builds and switches use the commit last evaluated, which nix already holds, so they
+fetch nothing either. A local path flake is read from disk each time, as before.
+
 ### Automatic switch
 
 With `auto_switch`, a deployment switches by itself once drift has lasted `auto_switch_after`. It switches once per

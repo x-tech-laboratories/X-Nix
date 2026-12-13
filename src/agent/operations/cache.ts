@@ -21,6 +21,7 @@ import {
   type CachePushOperation, type CacheSettings, type CacheTarget,
 } from "../../shared/operations.ts";
 import { marker, on_path, person_command, type Context } from "../programs.ts";
+import { evaluate_toplevel, locked_url, nix_store_of } from "./deploy.ts";
 
 // ── Reporting ────────────────────────────────────────────────────────────────
 
@@ -36,10 +37,14 @@ function tail(text: string, length = 400): string {
 // ── Checking ─────────────────────────────────────────────────────────────────
 
 // Evaluates a target, answering its store path, or null after reporting why it could not.
+// A system's toplevel is evaluated as a deployment's is, answered from nix's evaluation cache for a revision checked
+// before; any other installable with `nix eval`, whose outPath names its first output.
 async function evaluate_target(context: Context, cache: CacheSettings, target: CacheTarget, refresh: boolean): Promise<string | null> {
-  const argv = [...cache.nix, "eval", "--raw", "--no-write-lock-file", ...(refresh ? ["--refresh"] : []), target.installable];
+  const args = refresh ? ["--refresh"] : [];
   // nix's stderr reaches the run's output as it evaluates, and is kept for the error report.
-  const result = await context.program(context, argv, { stdout: "keep", stderr: "both" });
+  const result = is_toplevel(target.attribute)
+    ? await evaluate_toplevel(context, cache.nix, target.installable, args, "both")
+    : await context.program(context, [...cache.nix, "eval", "--raw", "--no-write-lock-file", ...args, target.installable], { stdout: "keep", stderr: "both" });
   if (result.exit_code !== 0) {
     report(context, target.name, "error", tail(result.stderr));
     return null;
@@ -103,7 +108,11 @@ async function own_paths(context: Context, cache: CacheSettings, out: string): P
 
 // The nix-store installed beside the cache's nix.
 export function nix_store(cache: CacheSettings): string {
-  return cache.nix[0].replace(/nix$/, "nix-store");
+  return nix_store_of(cache.nix);
+}
+
+function is_toplevel(attribute: string): boolean {
+  return /^nixosConfigurations\.("[^"]*"|[^.]+)\.config\.system\.build\.toplevel$/.test(attribute);
 }
 
 async function check_target(context: Context, cache: CacheSettings, target: CacheTarget, refresh: boolean): Promise<boolean> {
@@ -116,16 +125,27 @@ async function check_target(context: Context, cache: CacheSettings, target: Cach
 
 // ── Check ────────────────────────────────────────────────────────────────────
 
+// Reads the flake's metadata, fetching a remote flake afresh, then evaluates every target from the locked reference it
+// names, so every target is judged at the revision reported, and a revision checked before is answered from nix's
+// evaluation cache. When the read fails, only the first evaluation that succeeds refetches the flake.
 export async function cache_check(context: Context, operation: CacheCheckOperation): Promise<number> {
   const { cache } = operation;
-  // Only the first evaluation that succeeds refetches a remote flake, so every target is judged at the same revision.
-  let refresh = cache.refresh;
+  const { metadata, locked } = await read_flake(context, cache, "drop");
+  let refresh = cache.refresh && locked === null;
   for (const target of operation.targets) {
-    if (await check_target(context, cache, target, refresh)) refresh = false;
+    const evaluated = locked === null ? target : { ...target, installable: `${locked}#${target.attribute}` };
+    if (await check_target(context, cache, evaluated, refresh)) refresh = false;
   }
-  const metadata = await context.program(context, [...cache.nix, "flake", "metadata", "--json", "--no-write-lock-file", cache.flake], { stdout: "keep", stderr: "drop" });
   report(context, flake_report_name, "metadata", metadata.stdout.trim());
   return 0;
+}
+
+// Reads the flake's metadata, fetching a remote flake afresh, answering it with the locked reference it names for a
+// remote flake, or null for a local one or when the read named none.
+async function read_flake(context: Context, cache: CacheSettings, stderr: "drop" | "both") {
+  const refresh = cache.refresh ? ["--refresh"] : [];
+  const metadata = await context.program(context, [...cache.nix, "flake", "metadata", "--json", "--no-write-lock-file", ...refresh, cache.flake], { stdout: "keep", stderr });
+  return { metadata, locked: cache.refresh && metadata.exit_code === 0 ? locked_url(metadata.stdout) : null };
 }
 
 // ── Build ────────────────────────────────────────────────────────────────────
@@ -259,18 +279,7 @@ export async function cache_build_all(context: Context, operation: CacheBuildAll
 // input"), each worker it restarts fetches them again, and a worker restarted after the branch moved would evaluate a
 // newer revision. When the fetch fails, the flake is handed on as it was and nix-eval-jobs fetches it itself.
 async function fetch_flake(context: Context, cache: CacheSettings): Promise<string> {
-  let flake = cache.flake;
-  if (cache.refresh) {
-    const metadata = await context.program(context, [...cache.nix, "flake", "metadata", "--json", "--no-write-lock-file", "--refresh", cache.flake], { stdout: "keep", stderr: "both" });
-    if (metadata.exit_code === 0) {
-      try {
-        const url: unknown = (JSON.parse(metadata.stdout) as { url?: unknown }).url;
-        if (typeof url === "string" && url !== "") flake = url;
-      } catch {
-        // Output that is not the metadata leaves the flake as it was.
-      }
-    }
-  }
+  const flake = cache.refresh ? (await read_flake(context, cache, "both")).locked ?? cache.flake : cache.flake;
   const archived = await context.program(context, [...cache.nix, "flake", "archive", "--no-write-lock-file", flake], { stdout: "drop", stderr: "both" });
   if (archived.exit_code !== 0) context.err.write("Could not fetch the flake's inputs ahead of evaluation; each nix-eval-jobs worker fetches them itself\n");
   return flake;
