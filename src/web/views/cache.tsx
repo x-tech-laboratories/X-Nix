@@ -206,13 +206,14 @@ function CacheTiles({ cache }: { cache: Cache }) {
 // The cache server's state in a word or two.
 // The tracked targets by how far each has got: pushed, built only, or not built from the latest revision.
 function TargetsDonut({ rows }: { rows: TargetRow[] }) {
+  const pushed = rows.filter((row) => row.pushed_ok).length;
   const parts = [
-    { label: "Pushed", color: "var(--status-success)", value: rows.filter((row) => row.pushed_ok).length },
+    { label: "Pushed", color: "var(--status-success)", value: pushed },
     { label: "Built, not pushed", color: "var(--series-2)", value: rows.filter((row) => !row.pushed_ok && row.built === true).length },
     { label: "Not built", color: "var(--status-warning)", value: rows.filter((row) => !row.pushed_ok && row.built === false).length },
     { label: "Not checked", color: "var(--text-tertiary)", value: rows.filter((row) => !row.pushed_ok && row.built === null).length },
   ];
-  return <Donut title="Tracked targets" parts={parts} center={`${parts[0].value} of ${rows.length}`} center_label="pushed" message="Not checked yet." />;
+  return <Donut title="Tracked targets" parts={parts} center={`${pushed} of ${rows.length}`} center_label="pushed" message="Not checked yet." />;
 }
 
 function server_word(cache: Cache): string {

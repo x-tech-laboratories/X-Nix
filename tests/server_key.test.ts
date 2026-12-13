@@ -20,6 +20,7 @@ import { Poller } from "../src/server/poller.ts";
 import { Provisioner } from "../src/server/provisioning.ts";
 import { Store } from "../src/server/store.ts";
 import { FakeAgent } from "./fake_agent.ts";
+import { before } from "../src/shared/text.ts";
 
 const server_main = join(import.meta.dirname, "../src/server/main.ts");
 const agent_main = join(import.meta.dirname, "../src/agent/main.ts");
@@ -173,7 +174,7 @@ describe("a server with a key", () => {
     const address = new URL(await app.listen({ host: "127.0.0.1", port: 0 }));
     url = `ws://127.0.0.1:${address.port}/api/agent`;
     const login = await app.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password } });
-    cookie = String(login.headers["set-cookie"]).split(";")[0];
+    cookie = before(String(login.headers["set-cookie"]), ";");
   }
 
   function start_test_agent(server_keys?: string[]): RunningAgent {

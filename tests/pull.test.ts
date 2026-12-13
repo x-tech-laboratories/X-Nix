@@ -21,6 +21,7 @@ import { max_report_field_length, max_reports_per_message, read_report, record_p
 import type { PullReport, RunResult } from "../src/shared/agent_protocol.ts";
 import type { Operation } from "../src/shared/operations.ts";
 import { clock, make_deployment, result } from "./fake_agent.ts";
+import { defined } from "./helpers/defined.ts";
 
 const first_revision = "1".repeat(40);
 const second_revision = "2".repeat(40);
@@ -62,11 +63,11 @@ describe("pull settings", () => {
     const repository = "/var/lib/x-nix-agent/pull.git";
     const git = ["git", "-C", repository];
     const fetch = [...git, "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--quiet", "--no-tags"];
-    expect(fetch_operation(settings, settings.remotes[0], second_revision, repository, false).steps.map((step) => step.argv)).toEqual([
+    expect(fetch_operation(settings, defined(settings.remotes[0]), second_revision, repository, false).steps.map((step) => step.argv)).toEqual([
       ["git", "init", "--quiet", "--bare", repository],
       [...fetch, "--", "https://git.example/config", `+${second_revision}:refs/x-nix/pulled`],
     ]);
-    expect(fetch_operation(settings, settings.remotes[0], second_revision, repository, true).steps[1].argv).toEqual([...fetch, "--unshallow", "--", "https://git.example/config", `+${second_revision}:refs/x-nix/pulled`]);
+    expect(fetch_operation(settings, defined(settings.remotes[0]), second_revision, repository, true).steps[1]?.argv).toEqual([...fetch, "--unshallow", "--", "https://git.example/config", `+${second_revision}:refs/x-nix/pulled`]);
     expect(ancestry_operation(settings, repository, first_revision, second_revision).steps.map((step) => step.argv)).toEqual([
       [...git, "merge-base", "--is-ancestor", "--", first_revision, second_revision],
     ]);
@@ -85,12 +86,12 @@ describe("pull settings", () => {
 
   it("switch to the branch fixed at the revision, and read the head ls-remote prints", () => {
     const settings = parse_pull_settings({ remotes: ["https://git.example/config"], rebuild_args: ["--option", "x y"], allow_unsigned: true }, "orbit");
-    expect(pull_switch_operation(settings, settings.remotes[0], first_revision)).toEqual({
+    expect(pull_switch_operation(settings, defined(settings.remotes[0]), first_revision)).toEqual({
       kind: "programs",
       steps: [{ argv: ["sudo", "-n", "nixos-rebuild", "switch", "--flake", `git+https://git.example/config?ref=refs%2Fheads%2Fmain&rev=${first_revision}#orbit`, "--no-update-lock-file", "--option", "x y"] }],
     });
     const locked = parse_pull_settings({ remotes: ["https://git.example/config"], rebuild_args: ["--no-update-lock-file"], require_sudo: false, allow_unsigned: true }, "orbit");
-    expect(pull_switch_operation(locked, locked.remotes[0], first_revision)).toMatchObject({
+    expect(pull_switch_operation(locked, defined(locked.remotes[0]), first_revision)).toMatchObject({
       steps: [{ argv: ["nixos-rebuild", "switch", "--flake", `git+https://git.example/config?ref=refs%2Fheads%2Fmain&rev=${first_revision}#orbit`, "--no-update-lock-file"] }],
     });
     expect(parse_ls_remote(`${first_revision}\trefs/heads/main\n`, "main")).toBe(first_revision);
@@ -159,7 +160,7 @@ describe("pull mode", () => {
     await puller.tick();
     const [report] = await puller.pending();
     expect(report).toMatchObject({ revision: second_revision, branch: "main", remote: "https://primary.example/config", exit_code: 0 });
-    expect(report.output).toContain(`rev=${second_revision}#orbit`);
+    expect(report?.output).toContain(`rev=${second_revision}#orbit`);
   });
 
   it("refuses a revision that does not descend from the deployed one only once, and reports the refusal", async () => {
@@ -181,8 +182,8 @@ describe("pull mode", () => {
     expect(JSON.parse(readFileSync(join(folder, "pull.json"), "utf8")).refused).toBe(first_revision);
     const [report] = await puller.pending();
     expect(report).toMatchObject({ revision: first_revision, exit_code: null, command: "", refused: expect.stringContaining("does not descend") });
-    expect(report.output).toContain("does not descend");
-    puller.acknowledge([report.run_id]);
+    expect(report?.output).toContain("does not descend");
+    puller.acknowledge([defined(report).run_id]);
     expect(await puller.pending()).toEqual([]);
   });
 
@@ -310,7 +311,7 @@ describe("pull mode", () => {
     await puller.tick();
     const [report] = await puller.pending();
 
-    puller.acknowledge([report.run_id]);
+    puller.acknowledge([defined(report).run_id]);
 
     expect(await puller.pending()).toEqual([]);
     expect(runs.list()).toEqual([]);
@@ -444,9 +445,9 @@ describe("a pull report", () => {
     expect(kept).toEqual(["pull-1-abc"]);
     const jobs = harness.store.jobs({ deployment_id: "host-deploy" });
     expect(jobs.map((job) => [job.kind, job.trigger, job.state, job.agent])).toEqual([["switch", "agent pull", "succeeded", "orbit"]]);
-    expect(harness.store.job(jobs[0].id)!.output).toContain("activating");
+    expect(harness.store.job(defined(jobs[0]).id)?.output).toContain("activating");
     expect(harness.store.jobs({ deployment_id: "elsewhere" })).toEqual([]);
-    expect(harness.store.events("host-deploy")[0].message).toContain("While X-Nix was unreachable, the agent switched to 222222222222 of main");
+    expect(harness.store.events("host-deploy")[0]?.message).toContain("While X-Nix was unreachable, the agent switched to 222222222222 of main");
     expect(harness.deployment.due_for_evaluation()).toBe(true);
   });
 

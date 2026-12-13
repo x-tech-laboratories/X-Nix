@@ -265,7 +265,7 @@ export async function products(context: Context, operation: ProductsOperation): 
   const found: BuildProduct[] = [];
   for (const line of list.split("\n")) {
     const [type, subtype, quoted] = line.trim().split(/\s+/);
-    if (quoted === undefined) continue;
+    if (type === undefined || subtype === undefined || quoted === undefined) continue;
     const path = quoted.replace(/^"/, "").replace(/"$/, "");
     found.push({ type, subtype, path, name: basename(path), size_bytes: size_inside(operation.store_path, path) });
   }

@@ -7,6 +7,7 @@ import { finished_collection, format_bytes, observed_collection } from "../src/s
 import { max_parsed_line_length, type GcFields } from "../src/shared/facts.ts";
 import { operation_of, switch_mark } from "../src/shared/operations.ts";
 import { clock, make_deployment, make_host, result, store_facts, type HostHarness as Harness } from "./fake_agent.ts";
+import { defined } from "./helpers/defined.ts";
 
 const gib = 2 ** 30;
 const day = 86400;
@@ -500,7 +501,7 @@ describe("a host beside its deployments", () => {
         ? [harness.deployment.act("switch"), harness.host.act("collect")]
         : [harness.host.act("collect"), harness.deployment.act("switch")];
       const [started, refused] = await Promise.all(asked);
-      expect(started.ok).toBe(true);
+      expect(started?.ok).toBe(true);
       expect(refused).toMatchObject({ ok: false, message: expect.stringContaining(first === "switch" ? "starting" : "garbage collection") });
     }
   });
@@ -624,7 +625,7 @@ describe("samples", () => {
     expect(kept.find((sample) => sample.metric === "store_paths")?.value).toBe(111121);
     const freed = kept.filter((sample) => sample.metric === "collection_freed_bytes");
     expect(freed.map((sample) => sample.epoch)).toEqual([clock.now - day]);
-    expect(freed[0].value / gib).toBeCloseTo(44.4, 1);
+    expect(defined(freed[0]).value / gib).toBeCloseTo(44.4, 1);
   });
 
   it("keeps nothing from a read that reached nothing", async () => {

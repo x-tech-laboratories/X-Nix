@@ -200,9 +200,9 @@ export class AgentPool {
   pick(ranked: (string | null)[], wake = true): string | null {
     const hosts = ranked.length === 0 ? [null] : ranked;
     const connected = hosts.findIndex((host) => this.agents.has(host ?? this.own_host));
-    if (connected !== -1) return hosts[connected];
     const wakeable = wake ? hosts.findIndex((host) => this.can_wake(host)) : -1;
-    return hosts[wakeable === -1 ? 0 : wakeable];
+    // Each index is -1 or one findIndex found, and hosts has at least the one null, so each lookup is defined.
+    return (connected !== -1 ? hosts[connected] : hosts[wakeable === -1 ? 0 : wakeable]) ?? null;
   }
 
   // Wakes a host and starts a long run on it, counting the run as starting until then; rejects with why it did not start.

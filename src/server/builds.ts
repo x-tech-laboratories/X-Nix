@@ -39,7 +39,8 @@ export function built_store_path(output: string): string | null {
   for (const line of lines) {
     if (is_store_path(line)) return line;
     const cached = /^(\/nix\/store\/\S+) is already in the cache; not building it$/.exec(line);
-    if (cached !== null && is_store_path(cached[1])) return cached[1];
+    const path = cached?.[1];
+    if (path !== undefined && is_store_path(path)) return path;
   }
   return null;
 }

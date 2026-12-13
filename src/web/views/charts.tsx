@@ -58,8 +58,12 @@ function outcome_color(state: JobState): string {
 export function JobTimeline({ jobs, period }: { jobs: Job[]; period: Period }) {
   const now = now_seconds();
   const from = now - periods[period].seconds;
-  const by_owner = new Map<string, Job[]>();
-  for (const job of jobs) by_owner.set(job.deployment_id, [...(by_owner.get(job.deployment_id) ?? []), job]);
+  const by_owner = new Map<string, [Job, ...Job[]]>();
+  for (const job of jobs) {
+    const owned = by_owner.get(job.deployment_id);
+    if (owned === undefined) by_owner.set(job.deployment_id, [job]);
+    else owned.push(job);
+  }
   const rows: TimelineRow[] = [...by_owner].sort(([first], [second]) => first.localeCompare(second)).map(([owner, owned]) => ({
     label: owner,
     href: job_owner_link(owned[0]),

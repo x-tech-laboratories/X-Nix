@@ -237,7 +237,8 @@ export function format_bytes(bytes: number): string {
 }
 
 // Nix's rendered "44.4 GiB" yield as bytes.
-function bytes_from(amount: string, unit: string): number | null {
+function bytes_from(amount: string | undefined, unit: string | undefined): number | null {
+  if (amount === undefined || unit === undefined) return null;
   const factor = size_units[unit.toLowerCase()];
   const value = Number(amount);
   return factor === undefined || !Number.isFinite(value) ? null : value * factor;

@@ -475,7 +475,7 @@ describe("building elsewhere", () => {
 
     harness.builder.end(harness.builder.last_run('"kind":"cache_build"')!, `${target_closure}\n`, 0);
     await harness.deployment.cycle();
-    expect(harness.agent.last_run("switch-to-configuration")?.run_id).toBe(job.run_id);
+    expect(harness.agent.last_run("switch-to-configuration")?.run_id).toBe(job?.run_id);
   });
 
   it("ends a switch an older X-Nix left waiting on the cache's queue", async () => {

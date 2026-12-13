@@ -10,6 +10,7 @@ import {
   type Step, type TimedOperation, type UpdateCheck,
 } from "../../shared/operations.ts";
 import { github_repository, local_path, refs_to_ask, type InputRemote } from "./flake.ts";
+import { split_once } from "../../shared/text.ts";
 
 export { eval_mark, is_store_path, timed_out_exit_code } from "../../shared/operations.ts";
 
@@ -36,7 +37,7 @@ function refreshes(flake: string): boolean {
 
 // Whether the reference names a full commit, as `?rev=` or a forge path's third part.
 export function fixed_at_commit(flake: string): boolean {
-  const [base, query = ""] = flake.split("?", 2);
+  const [base, query] = split_once(flake, "?");
   if (/^[0-9a-f]{40}$/.test(new URLSearchParams(query).get("rev") ?? "")) return true;
   return /^(github|gitlab|sourcehut):[^/]+\/[^/]+\/[0-9a-f]{40}$/.test(base);
 }
@@ -129,7 +130,7 @@ function untimed_update_operation(settings: FlakeSettings, attributes: string[])
     return with_access_tokens(settings, { kind: "programs", steps: [{ argv }] });
   }
   const repository = github_repository(settings.url)!;
-  const [name, email = ""] = settings.commit_author.split("<", 2);
+  const [name, email] = split_once(settings.commit_author, "<");
   return with_access_tokens(settings, {
     kind: "github_update", nix: nix(settings), ssh_url: repository.ssh_url, branch: repository.branch, ssh_key: settings.push_ssh_key!,
     author_name: name.trim(), author_email: email.replace(/>\s*$/, "").trim(), message: settings.commit_message, check,

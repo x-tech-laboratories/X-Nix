@@ -34,9 +34,9 @@ export function processes(proc = "/proc"): ProcessEntry[] {
     try {
       const stat = readFileSync(join(proc, name, "stat"), "utf8");
       // The command name may hold spaces and parentheses, so the fields are read after its closing one.
-      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      const [state = "", ppid, pgrp] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
       const args = readFileSync(join(proc, name, "cmdline"), "utf8").split("\0").filter((arg) => arg !== "");
-      entries.push({ pid: Number(name), ppid: Number(fields[1]), pgrp: Number(fields[2]), state: fields[0], args });
+      entries.push({ pid: Number(name), ppid: Number(ppid), pgrp: Number(pgrp), state, args });
     } catch {
       // A process gone since /proc was listed.
       continue;
@@ -67,13 +67,20 @@ export function runner_pid(all: ProcessEntry[], run_id: string): number | null {
   return runner?.pid ?? null;
 }
 
+// The process id of the client a nix-daemon worker works for, from its command line `nix-daemon <pid>`, or null for
+// any other process.
+function daemon_client(entry: ProcessEntry): string | null {
+  const [program, client, ...rest] = entry.args;
+  return program === "nix-daemon" && client !== undefined && rest.length === 0 ? client : null;
+}
+
 // The run's processes and the daemon processes working for them.
 export function run_processes(all: ProcessEntry[], run_id: string): { own: number[]; daemon: number[] } {
   const runner = runner_pid(all, run_id);
   if (runner === null) return { own: [], daemon: [] };
   const own = descendants(all, [runner]);
   const clients = new Set(own.map(String));
-  const workers = all.filter((entry) => entry.args.length === 2 && entry.args[0] === "nix-daemon" && clients.has(entry.args[1])).map((entry) => entry.pid);
+  const workers = all.filter((entry) => clients.has(daemon_client(entry) ?? "")).map((entry) => entry.pid);
   return { own, daemon: descendants(all, workers) };
 }
 
@@ -81,7 +88,10 @@ export function run_processes(all: ProcessEntry[], run_id: string): { own: numbe
 // with everything they started; left stopped they would hold the store's locks for good.
 export function orphaned_daemon(all: ProcessEntry[]): number[] {
   const alive = new Set(all.map((entry) => String(entry.pid)));
-  const workers = all.filter((entry) => entry.args.length === 2 && entry.args[0] === "nix-daemon" && entry.state === "T" && !alive.has(entry.args[1]));
+  const workers = all.filter((entry) => {
+    const client = daemon_client(entry);
+    return client !== null && entry.state === "T" && !alive.has(client);
+  });
   return descendants(all, workers.map((entry) => entry.pid));
 }
 

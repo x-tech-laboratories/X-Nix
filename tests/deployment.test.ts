@@ -11,6 +11,7 @@ import {
   evaluated, mark_line, matching, newer_closure, rewind_drift, rewind_evaluation, rewind_schedule, shown_command, status_of, target_closure, target_drv,
 } from "./fake_agent.ts";
 import { command_marker_token, innermost, marker_token_of } from "../src/shared/operations.ts";
+import { defined } from "./helpers/defined.ts";
 
 // ── Drift ────────────────────────────────────────────────────────────────────
 
@@ -344,7 +345,7 @@ describe("evaluation timing", () => {
     await cycle(harness);
 
     const job = harness.store.jobs({ include_evaluations: true })[0];
-    expect(job.error).toBe("Timed out after 10 minutes");
+    expect(job?.error).toBe("Timed out after 10 minutes");
     expect(status_of(harness)).toBe("failed");
   });
 
@@ -502,7 +503,7 @@ describe("actions", () => {
 
     expect(outcome.ok).toBe(false);
     expect(harness.deployment.running_job()).toBeNull();
-    const job = harness.store.job(harness.store.jobs()[0].id)!;
+    const job = defined(harness.store.job(defined(harness.store.jobs()[0]).id));
     expect([job.kind, job.state, job.error]).toEqual(["switch", "failed", "The job could not be started"]);
     expect(job.output).toBe("Could not start sh.\n");
     expect(harness.deployment.evaluation().switch_failure?.reason).toContain("Could not start sh.");
@@ -516,7 +517,7 @@ describe("actions", () => {
     expect(outcome.ok).toBe(true);
     expect(harness.agent.ran("sudo -n systemctl reboot")).toBe(true);
     expect(harness.deployment.running_job()).toBeNull();
-    const job = harness.store.jobs()[0];
+    const job = defined(harness.store.jobs()[0]);
     expect([job.kind, job.state, shown_command(job.command).split("\n")[1]]).toEqual(["reboot", "succeeded", "sudo -n systemctl reboot"]);
   });
 
@@ -536,7 +537,7 @@ describe("actions", () => {
 
     expect(outcome.ok).toBe(false);
     expect(outcome.message).toContain("password is required");
-    const job = harness.store.job(harness.store.jobs()[0].id)!;
+    const job = defined(harness.store.job(defined(harness.store.jobs()[0]).id));
     expect([job.state, job.output]).toEqual(["failed", "sudo: a password is required"]);
   });
 
@@ -594,7 +595,7 @@ describe("job polling", () => {
 
     await cycle(harness);
 
-    expect(harness.store.jobs()[0].state).toBe("succeeded");
+    expect(harness.store.jobs()[0]?.state).toBe("succeeded");
     expect(harness.deployment.due_for_evaluation()).toBe(true);
   });
 
@@ -970,7 +971,7 @@ describe("daily jobs", () => {
     broken.agent.start_error = new AgentError("Could not start sh.");
     await cycle(broken);
     expect(broken.deployment.scheduled_due()).toBeNull();
-    expect(broken.store.jobs()[0].state).toBe("failed");
+    expect(broken.store.jobs()[0]?.state).toBe("failed");
   });
 
   it("reject a time that is not a time of day", () => {
@@ -1047,8 +1048,8 @@ describe("safer switches", () => {
     await cycle(harness);
 
     const job = harness.store.jobs()[0];
-    expect(job.error).toBe("Rolled back to the previous system: Health check 1 (curl) failed with status 7");
-    expect(harness.store.events(harness.deployment.id)[0].message).toContain("Switch rolled back to the previous system: Health check 1");
+    expect(job?.error).toBe("Rolled back to the previous system: Health check 1 (curl) failed with status 7");
+    expect(harness.store.events(harness.deployment.id)[0]?.message).toContain("Switch rolled back to the previous system: Health check 1");
   });
 
   it("fails a switch whose checks failed with nothing to roll back, even when its run ended well", async () => {
@@ -1059,8 +1060,8 @@ describe("safer switches", () => {
       await cycle(harness);
 
       const job = harness.store.jobs()[0];
-      expect(job.state).toBe("failed");
-      expect(job.error).toBe("The checks failed, but the system had not changed, so nothing was rolled back: Health check 1 (curl) failed with status 7");
+      expect(job?.state).toBe("failed");
+      expect(job?.error).toBe("The checks failed, but the system had not changed, so nothing was rolled back: Health check 1 (curl) failed with status 7");
       expect(harness.store.events(harness.deployment.id)[0]).toMatchObject({ level: "error", message: expect.stringContaining("Switch failed: The checks failed") });
       expect(harness.deployment.evaluation().switch_failure?.reason).toContain("nothing was rolled back");
     }
@@ -1202,7 +1203,7 @@ describe("rollback", () => {
     expect(job.kind).toBe("rollback");
     expect(shown_command(job.command)).toContain("Rolling back to generation 1: the new kernel panics");
     expect(shown_command(job.command)).toContain("--switch-generation 1");
-    expect(harness.store.events(harness.deployment.id)[0].message).toBe("Rolling back to generation 1: the new kernel panics");
+    expect(harness.store.events(harness.deployment.id)[0]?.message).toBe("Rolling back to generation 1: the new kernel panics");
   });
 
   it("refuses the running generation and one that does not exist", async () => {
@@ -1325,7 +1326,7 @@ describe("a sleeping host that can be woken", () => {
     agents.add("pi", pi);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(pi.long_runs).toHaveLength(1);
-    expect(store.job(outcome.job_id!)?.run_id).toBe(pi.long_runs[0].run_id);
+    expect(store.job(outcome.job_id!)?.run_id).toBe(pi.long_runs[0]?.run_id);
   });
 
   it("fails the job with why once the host does not wake in time", async () => {
@@ -1473,7 +1474,7 @@ describe("the evaluated revision", () => {
     expect(harness.deployment.due_for_evaluation()).toBe(true);
     expect(harness.builder.long_runs).toHaveLength(0);
     expect(harness.agent.long_runs).toHaveLength(0);
-    expect(harness.store.events(harness.deployment.id)[0].message).toBe("Not switching: host evaluated revision aaaaaaaaaaaa, but reader reads the flake at bbbbbbbbbbbb; evaluating again");
+    expect(harness.store.events(harness.deployment.id)[0]?.message).toBe("Not switching: host evaluated revision aaaaaaaaaaaa, but reader reads the flake at bbbbbbbbbbbb; evaluating again");
     expect(harness.deployment.action_refusal("switch")).toContain("reader reads the flake at");
     expect(harness.deployment.action_refusal("build")).toBeNull();
 
@@ -1541,7 +1542,7 @@ describe("the evaluated revision", () => {
     builder.end(builder.last_run('"kind":"build"')!, `${newer_closure}\n`, 0);
     await harness.deployment.cycle();
 
-    expect(harness.store.job(job.id)!.state).toBe("failed");
+    expect(harness.store.job(defined(job).id)?.state).toBe("failed");
     expect(harness.agent.long_runs.some((run) => run.command.includes("switch-to-configuration"))).toBe(false);
     expect(harness.agent.operations.some((operation) => innermost(operation).kind === "switch")).toBe(false);
   });

@@ -108,6 +108,10 @@ function read(folder: string, name: string): string {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const folder = process.argv[2];
+  if (folder === undefined) {
+    process.stderr.write("Give the run's folder as the only argument\n");
+    process.exit(2);
+  }
   const sink = { write: (chunk: Buffer | string) => void process.stdout.write(chunk) };
   const context: Context = { out: sink, err: sink, signal: new AbortController().signal, own_groups: false, log: true, stdin: null, program: spawn_program };
   const outcome = await watch_switch(folder, context);

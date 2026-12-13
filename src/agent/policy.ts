@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameS
 import { dirname, join } from "node:path";
 
 import { is_store_path, type Argv, type Operation } from "../shared/operations.ts";
+import { before, group } from "../shared/text.ts";
 import type { Context } from "./programs.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
@@ -77,7 +78,7 @@ const same_repository_parameters = new Set(["rev", "ref", "narHash", "lastModifi
 // after it; any other allows the reference itself and the same repository with a path, query or fragment after it.
 export function flake_refusal(reference: string, policy: Policy): string | null {
   if (policy.allowed_flakes.length === 0) return null;
-  const base = reference.split("#", 1)[0]!;
+  const base = before(reference, "#");
   const [path = "", query = ""] = base.split("?", 2);
   const refuse = () => `This host only evaluates, builds and switches the flakes its X-Nix agent's allowedFlakes lists, and ${reference} is not one of them`;
   if (/(^|\/)\.\.?(\/|$)/.test(path.replace(/^[a-z+]+:(\/\/)?/, ""))) return refuse();
@@ -94,7 +95,7 @@ export function flake_refusal(reference: string, policy: Policy): string | null 
 
 // The commit a reference is fixed at, or null for one that follows a branch or is not in Git.
 export function revision_of(reference: string): string | null {
-  const base = reference.split("#", 1)[0]!;
+  const base = before(reference, "#");
   const [path = "", query = ""] = base.split("?", 2);
   const rev = new URLSearchParams(query).get("rev");
   if (rev !== null && /^[0-9a-f]{40}$/.test(rev)) return rev;
@@ -103,7 +104,7 @@ export function revision_of(reference: string): string | null {
 
 // The Git URL a reference's commits are fetched from, or null for a reference that is not a Git repository.
 export function git_url_of(reference: string): string | null {
-  const base = reference.split("#", 1)[0]!;
+  const base = before(reference, "#");
   const [path = "", query = ""] = base.split("?", 2);
   const host = new URLSearchParams(query).get("host");
   const forge = /^(github|gitlab|sourcehut):([^/]+)\/([^/]+)/.exec(path);
@@ -225,7 +226,7 @@ export function flakes_in(argv: Argv): string[] {
   const flakes: string[] = [];
   for (const [index, arg] of argv.entries()) {
     if (argv[index - 1] === "--flake") flakes.push(arg);
-    else if (!arg.startsWith("-") && arg.includes("#") && !is_store_path(arg.split("#", 1)[0]!) && !arg.startsWith("/nix/store/")) flakes.push(arg);
+    else if (!arg.startsWith("-") && arg.includes("#") && !is_store_path(before(arg, "#")) && !arg.startsWith("/nix/store/")) flakes.push(arg);
   }
   return flakes;
 }
@@ -236,8 +237,9 @@ export function activated_systems(argv: Argv): string[] {
   const systems: string[] = [];
   for (const [index, arg] of argv.entries()) {
     const activation = /^(\/nix\/store\/[^/]+)\/bin\/switch-to-configuration$/.exec(arg);
-    if (activation !== null) systems.push(activation[1]!);
-    if (arg === "--set" && argv[index + 1]?.startsWith("/nix/store/")) systems.push(argv[index + 1]!);
+    if (activation !== null) systems.push(group(activation, 1));
+    const next = argv[index + 1];
+    if (arg === "--set" && next?.startsWith("/nix/store/")) systems.push(next);
   }
   return systems;
 }

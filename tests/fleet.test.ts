@@ -163,7 +163,7 @@ describe("a fleet run", () => {
     expect(outcome.ok).toBe(true);
     expect(outcome.run!.started_by).toBe("admin");
     expect(states(outcome.run)).toEqual({ "web-1": "running", "web-2": "running", "web-3": "queued" });
-    expect(harnesses.get("web-1")!.store.jobs({ deployment_id: "web-1" })[0].trigger).toBe(`fleet #${outcome.run!.id}`);
+    expect(harnesses.get("web-1")!.store.jobs({ deployment_id: "web-1" })[0]?.trigger).toBe(`fleet #${outcome.run!.id}`);
     await end_job(harnesses.get("web-1")!, agent, 0, "build");
     await fleet.advance();
     expect(states(fleet.run(outcome.run!.id))).toEqual({ "web-1": "succeeded", "web-2": "running", "web-3": "running" });
@@ -214,7 +214,7 @@ describe("a fleet run", () => {
     const outcome = await fleet.start({ action: "reboot", ids: ["web-1", "web-2"] });
 
     expect(states(outcome.run)).toEqual({ "web-1": "failed", "web-2": "succeeded" });
-    expect(outcome.run!.hosts[0].message).toContain("already running");
+    expect(outcome.run!.hosts[0]?.message).toContain("already running");
     expect(outcome.run!.state).toBe("failed");
   });
 
@@ -366,7 +366,7 @@ describe("a staged rollout", () => {
 
     const ended = fleet.run(run!.id)!;
     expect(states(ended)).toEqual({ canary: "failed", "web-1": "skipped" });
-    expect(ended.hosts[0].message).toContain("Still drifting");
+    expect(ended.hosts[0]?.message).toContain("Still drifting");
     expect(ended.state).toBe("failed");
     expect(run_of(agent, "web-1")).toBeUndefined();
     clock.now = start;
@@ -409,7 +409,7 @@ describe("a staged rollout", () => {
 
     const ended = fleet.run(run!.id)!;
     expect(states(ended)).toEqual({ canary: "failed", "web-1": "skipped" });
-    expect(ended.hosts[0].message).toContain("Drifted from the flake while its stage soaked");
+    expect(ended.hosts[0]?.message).toContain("Drifted from the flake while its stage soaked");
     expect(run_of(agent, "web-1")).toBeUndefined();
     clock.now = start;
   });
@@ -425,7 +425,7 @@ describe("a staged rollout", () => {
     clock.now += 120;
     await fleet.advance();
 
-    expect(fleet.run(run!.id)!.hosts[0].message).toContain("within 1 minute");
+    expect(fleet.run(run!.id)!.hosts[0]?.message).toContain("within 1 minute");
     expect(states(fleet.run(run!.id))).toEqual({ first: "failed", second: "skipped" });
     clock.now = start;
   });

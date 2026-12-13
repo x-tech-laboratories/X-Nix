@@ -34,11 +34,6 @@ X-Nix's page runs on X-App's base page but still fetches its own REST routes wit
 table `nix` the base app serves. Move the views onto `host_table("nix")`'s calls, as the other X-apps' pages make
 theirs, so the page and MCP reach the server one way.
 
-### X-App's index checks
-
-X-App's tsconfig presets check each index (`noUncheckedIndexedAccess`), which X-Nix's code was written without, so
-`config/tsconfig.*.json` turns it off. Take on the checks and drop the override.
-
 ### A flaky agent key test
 
 The agent key test in `tests/provisioning.test.ts` has the system's OpenSSL tools read back a generated key and compares

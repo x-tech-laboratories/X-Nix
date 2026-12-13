@@ -111,6 +111,12 @@ style already in the code:
 - Comments are short, plain, one line, and say what the code does now.
 - Anything that runs on a machine is an `Operation` performed by the agent; never build a shell string.
 - Owners decide meaning; `Store` only stores.
+- Every target type-checks with X-App's presets as they are, `noUncheckedIndexedAccess` included, so an index or a
+  lookup may be missing. Guard it where it can be: `split_once()` and `before()` in `src/shared/text.ts` cut text at a
+  separator, `group()` takes a capture group that is not optional, and `[first] = list` with a check replaces
+  `list[0]`. Write `!` only where the value provably exists, with a comment saying why. Tests take a lookup they have
+  just arranged with `defined()` from `tests/helpers/defined.ts`, which fails the test when it is missing, rather
+  than an assertion such as `toBeNull()` that a missing value would pass.
 - Reach for X-Libs and Halon before writing a widget, helper or server piece; a piece another app could use goes into
   X-Libs.
 

@@ -159,7 +159,7 @@ export function parse_pull_settings(raw: unknown, host: string): PullSettings {
 export function parse_ls_remote(stdout: string, branch: string): string | null {
   for (const line of stdout.split("\n")) {
     const [revision, ref] = line.trim().split(/\s+/);
-    if (ref === `refs/heads/${branch}` && revision_pattern.test(revision)) return revision;
+    if (revision !== undefined && ref === `refs/heads/${branch}` && revision_pattern.test(revision)) return revision;
   }
   return null;
 }

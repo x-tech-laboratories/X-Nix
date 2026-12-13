@@ -100,7 +100,7 @@ describe("recording", () => {
 
     const [build] = harness.store.builds({ owner_id: "host-deploy" });
     expect(build).toMatchObject({ target: "host", store_path: target_closure, succeeded: true });
-    expect(build.products).toEqual([{ type: "file", subtype: "iso", path: `${target_closure}/iso/a.iso`, name: "a.iso", size_bytes: 42 }]);
+    expect(build?.products).toEqual([{ type: "file", subtype: "iso", path: `${target_closure}/iso/a.iso`, name: "a.iso", size_bytes: 42 }]);
   });
 
   it("keeps a failed build without reading products", async () => {

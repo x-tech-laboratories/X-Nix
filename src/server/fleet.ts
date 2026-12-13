@@ -86,8 +86,8 @@ export function glob_matches(glob: string, text: string): boolean {
   let star_index = -1;
   let star_text_index = 0;
   while (text_index < text.length) {
-    const wanted = glob_index < glob.length ? glob[glob_index] : null;
-    const character = text[text_index];
+    const wanted = glob_index < glob.length ? glob.charAt(glob_index) : null;
+    const character = text.charAt(text_index);
     const one_fits = wanted === "?" ? !line_terminators.has(character) : wanted !== "*" && wanted === character;
     if (one_fits) {
       glob_index++;
@@ -95,7 +95,7 @@ export function glob_matches(glob: string, text: string): boolean {
     } else if (wanted === "*") {
       star_index = ++glob_index;
       star_text_index = text_index;
-    } else if (star_index !== -1 && !line_terminators.has(text[star_text_index])) {
+    } else if (star_index !== -1 && !line_terminators.has(text.charAt(star_text_index))) {
       glob_index = star_index;
       text_index = ++star_text_index;
     } else {

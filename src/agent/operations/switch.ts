@@ -29,6 +29,7 @@ import { nix_database_lock } from "../stalls.ts";
 import { system_profile, watch_files, write_whole } from "../watchdog.ts";
 import { evaluate_toplevel } from "./deploy.ts";
 import { link_target, real } from "./reads.ts";
+import { before } from "../../shared/text.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 
@@ -448,6 +449,6 @@ function read_file(path: string): string {
 }
 
 function clip_line(text: string): string {
-  const line = text.split("\n")[0].trim();
+  const line = before(text, "\n").trim();
   return line.length > 80 ? `${line.slice(0, 77)}...` : line;
 }

@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- refactor: type-check every index and lookup as X-App's presets do (noUncheckedIndexedAccess), guarding each that can be missing
 - test: raise the coverage floor to 80% of lines
 - ci: have Dependabot update the documentation site's packages, and open a pull request each week that updates the flake's inputs in nix/flake.lock
 - refactor: say in each catch that only falls back why falling back is right there

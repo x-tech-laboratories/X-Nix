@@ -151,7 +151,7 @@ describe("switch operations", () => {
       'nix --extra-experimental-features nix-command flakes build --no-link --log-format internal-json -v --keep-going --print-build-logs /etc/nixos#nixosConfigurations."Orbit".config.system.build.toplevel',
     ]);
     expect(plain.fetch_steps).toEqual([]);
-    expect(plain.steps[0].argv.join(" ")).toContain("nixos-rebuild switch --flake /etc/nixos#Orbit --log-format internal-json");
+    expect(plain.steps[0]?.argv.join(" ")).toContain("nixos-rebuild switch --flake /etc/nixos#Orbit --log-format internal-json");
   });
 
   it("runs nixos-rebuild alone in each mode when nothing guards it", () => {

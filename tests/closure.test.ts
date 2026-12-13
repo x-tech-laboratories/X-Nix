@@ -216,12 +216,12 @@ describe("live build progress", () => {
         nix_line({ action: "result", id: 2, type: 104, fields: ["buildPhase"] }),
         "",
       ].join("\n"), false, 110);
-      expect(progress.planned[zlib].state).toBe("fetching");
+      expect(progress.planned[zlib]?.state).toBe("fetching");
       expect(progress.planned[drv]).toMatchObject({ state: "building", phase: "buildPhase", started_epoch: 110 });
 
       read_build_log(progress, `${nix_line({ action: "stop", id: 2 })}\n${nix_line({ action: "stop", id: 3 })}\n`, false, 130);
       expect(progress.planned[drv]).toMatchObject({ state: "built", phase: null, finished_epoch: 130 });
-      expect(progress.planned[zlib].state).toBe("fetched");
+      expect(progress.planned[zlib]?.state).toBe("fetched");
     });
 
     it("tells a failed builder from a derivation whose dependency failed, and stops what still ran at the end", () => {
@@ -235,8 +235,8 @@ describe("live build progress", () => {
         nix_line({ action: "msg", level: 0, msg: `error: Cannot build '${app}'.\n       Reason: 1 dependency failed.` }),
       ].join("\n"), true, 150);
 
-      expect(progress.planned[drv].state).toBe("failed");
-      expect(progress.planned[app].state).toBe("dependency-failed");
+      expect(progress.planned[drv]?.state).toBe("failed");
+      expect(progress.planned[app]?.state).toBe("dependency-failed");
       expect(progress.planned[zlib]).toMatchObject({ state: "stopped", finished_epoch: 150 });
     });
 
@@ -254,9 +254,9 @@ describe("live build progress", () => {
 
       read_needs(progress, asked, { [app]: [drv, zlib] });
 
-      expect(progress.planned[app].needs).toEqual([drv, zlib]);
+      expect(progress.planned[app]?.needs).toEqual([drv, zlib]);
       // One the host could not read needs nothing, so it is not asked for again.
-      expect(progress.planned[drv].needs).toEqual([]);
+      expect(progress.planned[drv]?.needs).toEqual([]);
       expect(needs_operation(progress)).toBeNull();
     });
   });

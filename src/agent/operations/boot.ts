@@ -8,6 +8,7 @@ import { basename } from "node:path";
 
 import type { Boot, BootEntry, Loader } from "../../shared/facts.ts";
 import type { Argv, BootProbeOperation } from "../../shared/operations.ts";
+import { before, group } from "../../shared/text.ts";
 import { on_path, type Context } from "../programs.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
@@ -98,11 +99,12 @@ export function grub_menu_entries(cfg: string): string[] {
     const stripped = line.trim();
     const match = /^(menuentry|submenu)\s+(['"])(.*?)\2/.exec(stripped);
     if (match && stripped.endsWith("{")) {
-      const path = [...stack.filter((title): title is string => title !== null), match[3]];
+      const title = group(match, 3);
+      const path = [...stack.filter((outer): outer is string => outer !== null), title];
       if (match[1] === "menuentry") {
         entries.push(path.join(">"));
         stack.push(null);
-      } else stack.push(match[3]);
+      } else stack.push(title);
     } else if (stripped.endsWith("{")) stack.push(null);
     else if (stripped === "}" && stack.length > 0) stack.pop();
   }
@@ -116,7 +118,7 @@ export function grub_entries(env_text: string, cfg: string): [Entry[], string | 
   const saved = env.get("saved_entry") ?? "";
   let chosen: string | null = titles[0] ?? null;
   if (titles.includes(saved)) chosen = saved;
-  else if (/^\d+$/.test(saved) && Number(saved) < titles.length) chosen = titles[Number(saved)];
+  else if (/^\d+$/.test(saved) && Number(saved) < titles.length) chosen = titles[Number(saved)] ?? null;
   return [titles.map((title) => ({ id: title, title, default: title === chosen })), env.get("next_entry") || null];
 }
 
@@ -126,8 +128,9 @@ export function efi_entries(listing: string): [Entry[], string | null] {
   for (const line of listing.split("\n")) {
     const match = /^Boot([0-9A-Fa-f]{4})\*?\s+(.*)$/.exec(line);
     if (match) {
-      const title = match[2].split("\t")[0].trim();
-      entries.push({ id: match[1].toUpperCase(), title: title || match[1], default: false });
+      const id = group(match, 1);
+      const title = before(group(match, 2), "\t").trim();
+      entries.push({ id: id.toUpperCase(), title: title || id, default: false });
     } else if (line.includes(":")) header.set(line.slice(0, line.indexOf(":")).trim(), line.slice(line.indexOf(":") + 1).trim());
   }
   const first = (header.get("BootOrder") ?? "").split(",").map((item) => item.trim().toUpperCase()).find(Boolean);

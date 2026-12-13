@@ -728,7 +728,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     if (build === null) return reply.code(404).send({ error: "No such build" });
     const product = build.products[Number(request.params.index)];
     const refusal = download_refusal(build, product);
-    if (refusal !== null) return reply.code(404).send({ error: refusal });
+    if (refusal !== null || product === undefined) return reply.code(404).send({ error: refusal ?? "No such product" });
     if (options.agents === undefined) return reply.code(503).send({ error: "No agents to read the product through" });
     const agent = await options.agents.awake(build.agent);
     const located = await locate_product(agent, build, product);

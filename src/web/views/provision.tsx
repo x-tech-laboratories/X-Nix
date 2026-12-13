@@ -221,7 +221,7 @@ function KeysTable({ agents, done }: { agents: ProvisionedAgent[]; done: () => v
 // ── Media ────────────────────────────────────────────────────────────────────
 
 function MediaFields({ deployments, done }: { deployments: Deployment[]; done: () => void }) {
-  const [deployment, set_deployment] = useState(deployments.length > 0 ? deployments[0].id : "");
+  const [deployment, set_deployment] = useState(deployments[0]?.id ?? "");
   const [busy, set_busy] = useState(false);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {

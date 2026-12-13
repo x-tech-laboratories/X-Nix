@@ -363,7 +363,7 @@ export class Store {
     const pieces = this.statement(`SELECT start, text FROM job_output WHERE job_id = ?
       AND start >= COALESCE((SELECT MAX(start) FROM job_output WHERE job_id = ? AND start <= ?), 0) ORDER BY start`).all(job_id, job_id, from) as { start: number; text: string }[];
     const whole = pieces.map((piece) => piece.text).join("");
-    return pieces.length === 0 ? "" : whole.slice(Math.max(0, from - pieces[0].start));
+    return pieces[0] === undefined ? "" : whole.slice(Math.max(0, from - pieces[0].start));
   }
 
   // The last characters of the job's output, for a look at what it said last without reading it all.

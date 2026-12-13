@@ -80,6 +80,7 @@ async function perform_operation(context: Context, operation: Operation): Promis
 // nothing the operation leaves running, such as a watchdog, holds it.
 async function kept_awake(context: Context, operation: KeptAwakeOperation): Promise<number> {
   const argv = step_argv(operation.inhibitor);
+  const [program, ...args] = argv;
   let ended = false;
   const warn = () => {
     if (!ended) context.out.write(`${operation.warning}\n`);
@@ -91,7 +92,9 @@ async function kept_awake(context: Context, operation: KeptAwakeOperation): Prom
     warn();
     context.out.write(`${refusal}\n`);
   }
-  const inhibitor = refusal === null ? spawn(argv[0], argv.slice(1), { detached: context.own_groups, stdio: ["pipe", "ignore", "ignore"] }) : null;
+  // An inhibitor with no program is warned about as one that could not start.
+  if (program === undefined) warn();
+  const inhibitor = refusal === null && program !== undefined ? spawn(program, args, { detached: context.own_groups, stdio: ["pipe", "ignore", "ignore"] }) : null;
   inhibitor?.stdin.on("error", () => {});
   inhibitor?.on("error", warn);
   inhibitor?.on("exit", (code) => (code === 0 ? (ended = true) : warn()));

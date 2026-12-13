@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ClosureTree } from "../src/web/api.ts";
-import { opened_after, shown_rows } from "../src/web/closure_rows.ts";
+import { opened_after, row_path, shown_rows } from "../src/web/closure_rows.ts";
 
 // A system needing glibc and bash, where bash needs glibc too.
 const tree: ClosureTree = {
@@ -13,9 +13,15 @@ const tree: ClosureTree = {
   ],
 };
 
-const has_references = (row: { index: number }) => tree.paths[row.index].references.length > 0;
+const has_references = (row: { index: number }) => (tree.paths[row.index]?.references.length ?? 0) > 0;
 
 describe("closure rows", () => {
+  it("show no row for a tree with no paths, nor for a reference to a position the tree does not have", () => {
+    expect(shown_rows({ root: "/nix/store/a-system", paths: [] }, new Set(["0"]))).toEqual([]);
+    const dangling: ClosureTree = { root: "/nix/store/a-system", paths: [{ path: "/nix/store/a-system", nar_size: 1, closure_size: 1, references: [5] }] };
+    expect(shown_rows(dangling, new Set(["0"])).map((row) => row_path(dangling, row).path)).toEqual(["/nix/store/a-system"]);
+  });
+
   it("list a path's references only once it is open, largest closure first, each place a path shows its own row", () => {
     expect(shown_rows(tree, new Set()).map((row) => row.id)).toEqual(["0"]);
     expect(shown_rows(tree, new Set(["0"])).map((row) => [row.id, row.parent_id, row.position])).toEqual([["0", null, 0], ["0/2", "0", 0], ["0/1", "0", 1]]);
