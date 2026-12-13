@@ -10,7 +10,7 @@ import { age, duration, stamp } from "@x-tech-laboratories/x-app/web/format";
 import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { api, type EventRow, type Flake, type Job, type LockedInput, type Status } from "../api.ts";
-import { Age } from "@x-tech-laboratories/x-app/web/react/time";
+import { Age, use_now } from "@x-tech-laboratories/x-app/web/react/time";
 import { StatusBadge } from "../ui.tsx";
 import { JobsTable, MessagesList, live, short_revision, run_action } from "./shared.tsx";
 
@@ -152,7 +152,7 @@ function is_stale(flake: Flake, epoch: number | null): boolean {
 
 // How old each input is, against the max_input_age when the flake sets one, oldest first.
 function InputAges({ flake }: { flake: Flake }) {
-  const now = Date.now() / 1000;
+  const now = use_now().getTime() / 1000;
   const dated = flake.reading!.inputs.filter((input) => input.last_modified_epoch !== null).sort((first, second) => first.last_modified_epoch! - second.last_modified_epoch!);
   const oldest = dated.length === 0 ? 1 : now - dated[0].last_modified_epoch!;
   // The limit sits three quarters along, so inputs past it still show how far past.

@@ -220,7 +220,7 @@ describe("switch operations", () => {
   });
 
   it("refuses a generation that is not a number", () => {
-    expect(() => rollback_operation(settings(), 0, "asked")).toThrow();
+    expect(() => rollback_operation(settings(), 0, "asked")).toThrow("0 is not a generation number");
   });
 
   it("finds no watch token in a command from before operations", () => {

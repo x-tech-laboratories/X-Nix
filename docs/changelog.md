@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- refactor: lint with oxlint's correctness and suspicious rules and its React, hooks, a11y, promise, import and vitest plugins, fixing what they found
 - refactor(server): write the services' start-up notes, pruning and a refused server key through one replaceable log, as X-App's own lines go to the journal
 - feat(server): serve the fleet's drift, cache coverage, agents, jobs, rollbacks, fleet runs and last polls in Prometheus' format at /api/metrics to a signed-in user or token, and readiness at /api/ready
 - test: raise the coverage floor to 77% of statements and 71% of branches

@@ -9,7 +9,7 @@ import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/reac
 import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
 import { bytes, duration } from "@x-tech-laboratories/x-app/web/format";
 import { link } from "@x-tech-laboratories/x-app/web/router";
-import { useRef } from "react";
+import { useState } from "react";
 import { api, type BuildRecord, type BuildsAnswer } from "../api.ts";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { JobsTabs } from "./jobs.tsx";
@@ -25,15 +25,15 @@ export function BuildsView({ owner, target }: { owner: string; target: string })
     return api<BuildsAnswer>(`/api/builds?${search}`);
   }, [owner, target], live);
   // The filters are drawn from the first answer, so a quiet refresh never takes a choice out from under the pointer.
-  const first = useRef<BuildsAnswer | null>(null);
-  if (first.current === null && answer.data !== null) first.current = answer.data;
+  const [first, set_first] = useState<BuildsAnswer | null>(null);
+  if (first === null && answer.data !== null) set_first(answer.data);
 
   return (
     <div className="page">
       <PageHeading title="Jobs" subtitle="Every finished build, newest first, with its log and what it made. Products that are files inside their build's store path can be downloaded." />
       <JobsTabs active="builds" />
       <Section title="History">
-        <Toolbar>{first.current && <FilterFields answer={first.current} owner={owner} target={target} />}</Toolbar>
+        <Toolbar>{first && <FilterFields answer={first} owner={owner} target={target} />}</Toolbar>
         <Stack>
           <Loaded resource={answer}>
             {(found) => (found.builds.length === 0

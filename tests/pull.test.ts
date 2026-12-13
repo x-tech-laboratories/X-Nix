@@ -199,7 +199,8 @@ describe("pull mode", () => {
       expect(puller.revision()).toBe(allow_rewind ? second_revision : first_revision);
       expect(runs.list()).toHaveLength(allow_rewind ? 1 : 0);
       expect(asked_for("merge-base")).toBe(allow_rewind ? 0 : 1);
-      if (!allow_rewind) expect(lines.at(-1)).toContain(`the deployed revision ${first_revision} is not in its history, which was rewritten`);
+      const refused = `the deployed revision ${first_revision} is not in its history, which was rewritten`;
+      expect(lines.at(-1)?.includes(refused)).toBe(!allow_rewind);
     }
   });
 

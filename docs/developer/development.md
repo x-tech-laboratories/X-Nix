@@ -27,7 +27,7 @@ machine to see readings.
 | `npm start`             | The server in production mode, serving `dist/`.         |
 | `npm test`              | `vitest run`.                                           |
 | `npm run coverage`      | The tests with coverage; raises the floor in `vite.config.ts`, which only rises. |
-| `npm run lint`          | `oxlint`.                                               |
+| `npm run lint`          | `oxlint` with `.oxlintrc.json`: the correctness rules as errors and the suspicious ones as warnings, with the TypeScript, unicorn, React (hooks included), jsx-a11y, promise, import and vitest plugins. A few rules that only misfire here are off, each named in the file. |
 | `npm run hash-password` | Adds a user to the password file.                       |
 
 The agent runs from source with `node src/agent/main.ts` and `X_NIX_AGENT_URL`, `X_NIX_AGENT_KEY_FILE`,

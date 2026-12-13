@@ -8,9 +8,10 @@ import { Crumbs, PageHeading, Section, Stack, Tabs, Tile, Tiles, type Fact } fro
 import { ProgressBar } from "@x-tech-laboratories/x-app/web/react/progress";
 import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
 import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
+import { use_now } from "@x-tech-laboratories/x-app/web/react/time";
 import { duration } from "@x-tech-laboratories/x-app/web/format";
 import { link } from "@x-tech-laboratories/x-app/web/router";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { plan_tree, type PlannedPath, type PlannedState, type PlanRow } from "../../shared/build_plan.ts";
 import { api, type BuildProgress, type Job, type JobWithOutput } from "../api.ts";
 import { JobOwner, JobsTable, live, run_action, plain_toast } from "./shared.tsx";
@@ -66,10 +67,9 @@ export function JobView({ id }: { id: number }) {
   const [finished, set_finished] = useState(false);
   const load = useMemo(() => job_loader(id), [id]);
   const job = use_resource(() => load(), [id], finished ? {} : live);
+  // Set during render, as React does for state that follows a value, rather than in an effect that renders twice.
   const state = job.data?.state;
-  useEffect(() => {
-    if (state !== undefined) set_finished(state !== "running");
-  }, [state]);
+  if (state !== undefined && finished !== (state !== "running")) set_finished(state !== "running");
 
   const stop = async () => {
     await run_action(`/api/jobs/${id}/stop`, { done: () => job.reload(true), tell: plain_toast });
@@ -170,7 +170,8 @@ const opened_plan_size = 200;
 function PlanTable({ planned, running }: { planned: Record<string, PlannedPath>; running: boolean }) {
   const rows = useMemo(() => plan_tree(planned), [planned]);
   const [expanded, set_expanded] = useState<string[] | true>(() => (Object.keys(planned).length > opened_plan_size ? [] : true));
-  const now = Date.now() / 1000;
+  // A running build's unfinished paths count their time to now, read again every few seconds.
+  const now = use_now(running ? 5000 : 60_000).getTime() / 1000;
   return (
     <DataTable<PlanRow> caption="Derivations" rows={rows} row_key={(row) => row.path} get_children={(row) => row.children}
       expanded={expanded} on_expanded_change={set_expanded} fill_last_column columns={[

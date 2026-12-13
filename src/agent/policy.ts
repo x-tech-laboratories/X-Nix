@@ -55,7 +55,7 @@ export function read_policy(environment: NodeJS.ProcessEnv = process.env): Polic
   try {
     raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
   } catch (error) {
-    throw new Error(`Could not read this host's X-Nix agent policy from ${file}: ${(error as Error).message}`);
+    throw new Error(`Could not read this host's X-Nix agent policy from ${file}: ${(error as Error).message}`, { cause: error });
   }
   const allowed = Array.isArray(raw.allowed_flakes) ? raw.allowed_flakes.filter((entry): entry is string => typeof entry === "string" && entry !== "") : [];
   return {

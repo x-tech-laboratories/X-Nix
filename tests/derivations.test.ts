@@ -35,8 +35,8 @@ describe("a derivation file", () => {
   });
 
   it("refuses what is not one", () => {
-    expect(() => parse_derivation("Derive([")).toThrow();
-    expect(() => parse_derivation('"just a string"')).toThrow();
+    expect(() => parse_derivation("Derive([")).toThrow("Unexpected end at 8");
+    expect(() => parse_derivation('"just a string"')).toThrow("Not a derivation");
   });
 });
 
