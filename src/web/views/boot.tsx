@@ -50,8 +50,8 @@ function EntriesTable({ host, boot, refresh }: { host: Host; boot: Boot; refresh
       { label: "Next", cell: (entry) => (entry.next ? "Once" : "") },
       { label: "Actions", cell: (entry) => (
         <div className="row-actions">
-          <button disabled={refusal !== null || entry.next} title={refusal ?? undefined} onClick={() => void set_next(entry, false)}>Boot next</button>
-          <button className="danger" disabled={refusal !== null} title={refusal ?? undefined} onClick={() => confirm_dialog({
+          <button disabled={refusal !== null || entry.next} title={refusal ?? undefined} aria-label={`Boot ${entry.title} next`} onClick={() => void set_next(entry, false)}>Boot next</button>
+          <button className="danger" aria-label={`Reboot into ${entry.title} now`} disabled={refusal !== null} title={refusal ?? undefined} onClick={() => confirm_dialog({
             title: `Reboot ${host.display_name} into ${entry.title}`,
             message: `Reboot ${host.display_name} into ${entry.title} once? Everything running on it stops until it is back up, and the boot after returns to ${title_of(boot, boot.default)}.`,
             confirm_label: "Reboot",

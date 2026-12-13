@@ -11,6 +11,7 @@ import { bytes, duration } from "@x-tech-laboratories/x-app/web/format";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useState } from "react";
 import { api, type BuildRecord, type BuildsAnswer } from "../api.ts";
+import { ChartTable } from "./chart_text.tsx";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { JobsTabs } from "./jobs.tsx";
 import { live } from "./shared.tsx";
@@ -73,6 +74,8 @@ function BuildCharts({ builds }: { builds: BuildRecord[] }) {
       <BarChart title="Build durations" format={duration} bars={charted.map((build) => ({
         label: name(build), value: Math.max(0, build.finished_epoch - build.started_epoch), color: build.succeeded ? "var(--series-1)" : "var(--status-danger)",
       }))} />
+      <ChartTable caption={`The last ${charted.length} builds: whether each built and how long it took`} head={["Build", "Outcome", "Took"]}
+        rows={charted.map((build) => [name(build), build.succeeded ? "built" : "failed", duration(Math.max(0, build.finished_epoch - build.started_epoch))])} />
     </div>
   );
 }

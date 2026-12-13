@@ -128,6 +128,9 @@ describe("the Store tab", () => {
     expect(text).toContain("Collection error disk busy");
     expect(text).toContain("/nix/var/nix/profiles/system");
     expect(html).toContain("tone-edge-warn");
+    // Each chart is also told in words for a screen reader.
+    expect(html).toContain('<p class="visually-hidden">Store used: no readings yet.</p>');
+    expect(html).toMatch(/<caption>Freed by each collection<\/caption>.*<td>1 GiB<\/td>/);
     expect(defined(calls[0]).url).toContain("owner=host%3Aorbit");
   });
 
@@ -235,6 +238,8 @@ describe("the System tab", () => {
     expect(text).toContain("Generation 41");
     expect(text).toContain("running booted default");
     expect([...html.matchAll(/>Roll back</g)]).toHaveLength(1);
+    expect(html).toContain('aria-label="Roll back to generation 40"');
+    expect(html).toMatch(/<th scope="row">41 \(running\)<\/th><td>2 GiB<\/td>/);
     expect(html).toContain("href=\"#/hosts/orbit/closure?generation=40\"");
     expect(calls.map((call) => call.url)).toEqual(["/api/deployments/orbit/generations", "/api/deployments/orbit/generations/sizes"]);
   });

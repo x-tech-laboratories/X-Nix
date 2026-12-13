@@ -12,8 +12,9 @@ import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { Fragment } from "react";
 import { api, type BuildAllOutcome, type Cache, type CacheActionId, type EventRow, type Job, type Sample as HistorySample, type Status, type TargetRow } from "../api.ts";
+import { ChartSummary, series_summary } from "./chart_text.tsx";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
-import { StatusBadge } from "../ui.tsx";
+import { StatusBadge, status_text } from "../ui.tsx";
 import { load_samples, points_of } from "./charts.tsx";
 import { FlakeLink, JobsTable, MessagesList, live, short_revision, run_action } from "./shared.tsx";
 
@@ -102,7 +103,7 @@ export function CacheView({ id }: { id: string }) {
 
   const targets_table = (shown: Cache, rows: TargetRow[]) => (
     <DataTable<TargetRow> caption="Tracked targets" rows={rows} row_key={(row) => row.name} columns={[
-      { label: "Target", cell: (row) => <strong className={`tone-${status_tones[row.status]}`}>{row.name}</strong> },
+      { label: "Target", cell: (row) => <><strong className={`tone-${status_tones[row.status]}`}>{row.name}</strong><span className="visually-hidden"> ({status_text(row.status)})</span></> },
       { label: "Built", cell: (row) => (row.built === null ? "—" : row.built ? "Yes" : "No") },
       { label: "Pushed", cell: (row) => row.pushed },
       { label: "State", cell: (row) => row.summary },
@@ -118,8 +119,8 @@ export function CacheView({ id }: { id: string }) {
               confirm_label: "Build",
               danger: true,
               run: () => run_target(row.name, "build"),
-            })}>Build</button>
-            {shown.can_push && <button className="small" disabled={refusals.push !== null} title={refusals.push ?? undefined} onClick={() => void run_target(row.name, "push")}>Push</button>}
+            })} aria-label={`Build ${row.name}`}>Build</button>
+            {shown.can_push && <button className="small" aria-label={`Push ${row.name}`} disabled={refusals.push !== null} title={refusals.push ?? undefined} onClick={() => void run_target(row.name, "push")}>Push</button>}
           </div>
         );
       } },
@@ -154,7 +155,10 @@ export function CacheView({ id }: { id: string }) {
                 <div className="charts">
                   <TargetsDonut rows={rows} />
                   {found.server?.size_bytes != null && (
-                    <LineChart title={`Cache size, last ${size_days} days`} format={bytes} series={[{ label: "size", color: "var(--series-1)", points: points_of(samples, "cache_size_bytes") }]} />
+                    <>
+                      <LineChart title={`Cache size, last ${size_days} days`} format={bytes} series={[{ label: "size", color: "var(--series-1)", points: points_of(samples, "cache_size_bytes") }]} />
+                      <ChartSummary text={series_summary(`Cache size, last ${size_days} days`, points_of(samples, "cache_size_bytes"), bytes)} />
+                    </>
                   )}
                 </div>
               )}
