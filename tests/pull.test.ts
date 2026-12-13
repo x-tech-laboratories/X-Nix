@@ -204,6 +204,14 @@ describe("pull mode", () => {
     }
   });
 
+  it("starts its state afresh from a file that cannot be read, saying so", async () => {
+    const { puller, folder, lines } = make_puller();
+    writeFileSync(join(folder, "pull.json"), "{ cut short");
+
+    expect(puller.revision()).toBeNull();
+    expect(lines.at(-1)).toMatch(/^Could not read the pull state in .*pull\.json, so it starts afresh/);
+  });
+
   it("tries again later when the revision cannot be fetched or compared", async () => {
     const { puller, runs, head, ancestry, asked_for, git, lines } = make_puller();
     head("primary.example", first_revision);

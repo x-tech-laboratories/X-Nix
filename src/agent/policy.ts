@@ -140,7 +140,10 @@ function read_records(policy: Policy): Records {
   try {
     const raw = JSON.parse(readFileSync(policy.records, "utf8")) as Partial<Records>;
     return { systems: raw.systems ?? {}, revisions: raw.revisions ?? [] };
-  } catch {
+  } catch (error) {
+    // None yet is no records; a file that cannot be read starts them afresh, which only checks more, but is said in the
+    // journal, as every system and commit vouched for before must be checked again.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`Could not read the policy's records in ${policy.records}, so they start afresh: ${(error as Error).message}`);
     return { systems: {}, revisions: [] };
   }
 }

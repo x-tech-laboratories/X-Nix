@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { build, evaluate } from "../src/agent/operations/deploy.ts";
 import { perform } from "../src/agent/operations/index.ts";
@@ -102,6 +102,19 @@ describe("the programs an operation runs", () => {
     expect(program_refusal(argv, chosen)).toMatch(/is not a commit its agent found signed/);
     writeFileSync(chosen.records!, JSON.stringify({ systems: {}, revisions: [commit] }));
     expect(program_refusal(argv, chosen)).toBeNull();
+  });
+
+  it("start the records afresh from a file that cannot be read, saying so", () => {
+    const chosen = policy([], { require_signed_commits: true });
+    const argv = ["sudo", "-n", "nixos-rebuild", "switch", "--flake", `github:owner/config?rev=${commit}#orbit`];
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    program_refusal(argv, chosen);
+    expect(warned).not.toHaveBeenCalled();
+    writeFileSync(chosen.records!, "{ cut short");
+
+    expect(program_refusal(argv, chosen)).toMatch(/is not a commit its agent found signed/);
+    expect(warned).toHaveBeenCalledWith(expect.stringMatching(/^Could not read the policy's records in .*records\.json, so they start afresh/));
+    warned.mockRestore();
   });
 
   it("are refused by the agent's own runner before they start, saying why", async () => {
