@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- fix(config): fall back to the default status for a status named like an object property, such as constructor
 - fix(fleet): never hold a pinned deployment's automatic switch behind the earlier stages, which follow the branch head
 - fix(deployment): keep a switch that could not start as the deployment's failed switch, so a fleet's later stages stop waiting on it
 - fix(poller): log a flake's, deployment's, cache's or host's cycle that throws, instead of dropping the error

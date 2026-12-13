@@ -50,6 +50,7 @@ describe("drift", () => {
     expect(status_of(failing)).toBe("failed");
 
     expect(make_deployment({ drift_status: "catastrophe" }).deployment.settings.drift_status).toBe("warning");
+    expect(make_deployment({ drift_status: "constructor" }).deployment.settings.drift_status).toBe("warning");
   });
 
   it("evaluates a newly running closure again before calling it drift", async () => {
