@@ -29,6 +29,8 @@ export const app = define_app({
   sync: false,
   // The token start X-Nix gave before it ran on the base app, so its tokens keep working.
   token_prefix: "xn",
+  // Every call stays its own MCP tool, as the sessions that drive X-Nix call them by name.
+  mcp_listing: "all",
   history_days: 0,
   security_headers: true,
   host_tables: { nix: { hosts: ["server"], network: "any", routes: true, api: nix_api } },
