@@ -121,7 +121,7 @@ in
       description = ''
         File holding this host's unencrypted OpenSSH ed25519 private key, made with
         `ssh-keygen -t ed25519 -N "" -C x-nix-agent-<host>`; read at runtime, never copied to the
-        store. The server declares its public line under `agents`.
+        store. The server declares its public line as the host's `agent_key` under `services.x-nix.hosts`.
       '';
     };
 
@@ -181,7 +181,7 @@ in
 
     sudoRules = mkEnableOption ''
       the NOPASSWD sudo rules for every command the agent runs under `sudo -n` on this host, pull
-      mode's switch included, as README.md lists; turn them off only to write your own
+      mode's switch included, as https://x-tech-laboratories.github.io/X-Nix/user/installing/#what-runs-as-root lists; turn them off only to write your own
     '' // { default = true; };
 
     sudoAllow = sudo_allow.options {

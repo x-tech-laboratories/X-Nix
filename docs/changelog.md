@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-13
 
+- docs(nix): point the module options at the guide's settings tables rather than a README.md that has none, and the agent's key at the host's agent_key
 - feat(tokens): declare read-only tokens in the config's `tokens` list, so another app such as X-Monitor reads X-Nix with a token kept in a file
 - test(nix): run NixOS VM tests in the flake's checks and in CI: the server's health and readiness, an agent on another host dialling in over TLS and outliving a server restart, and a guarded switch rolled back on a failing health check and kept once it passes
 - test: raise the coverage floor to 92% of lines, 89% of statements, 87% of functions and 84% of branches
