@@ -42,7 +42,7 @@ import {
   closure_operation, closure_size_operation, closure_sizes, diff_operation, is_store_path, parse_closure, parse_diff, type ClosureTree,
 } from "./nixos/closure.ts";
 import {
-  build_operation, cache_holds_operation, eval_operation, split_eval_output, switch_modes, type SwitchMode,
+  build_operation, cache_holds_operation, eval_operation, nix, split_eval_output, switch_modes, type SwitchMode,
 } from "./nixos/commands.ts";
 import {
   confirm_operation, generations_operation, has_health_checks, parse_generations, rollback_operation, rollback_signal_operation, switch_job_operation, switch_verdict, watch_token,
@@ -688,7 +688,7 @@ export class Deployment {
   }
 
   private async start_auto_switch(target: string): Promise<void> {
-    const operation = this.operation_for("switch");
+    let operation = this.operation_for("switch");
     // Built elsewhere, the switch builds there first, as any switch does.
     const waiting = await this.wait_for_dependencies("switch", operation, "automatic");
     if (waiting !== null) {
@@ -697,6 +697,8 @@ export class Deployment {
       this.store.save_evaluation(this.id, evaluation);
       return;
     }
+    const known = await this.known_target();
+    if (known !== null) operation = this.known_target_operation("switch", known);
     const launched = await this.launch("switch", operation, "automatic", false);
     // A host that never answered started nothing, so a later cycle may try again.
     if (launched.unreachable) {
@@ -859,10 +861,13 @@ export class Deployment {
     // A Build asked for while a switch builds first is that build, and the switch goes on.
     if (action === "build" && building !== null) return { ok: true, message: `Build already running, job #${building}`, job_id: building };
     this.preempt_wait(action, building);
-    const operation = this.operation_for(action);
+    let operation = this.operation_for(action);
+    let known: string | null = null;
     if (is_switch_kind(action)) {
       const waiting = await this.wait_for_dependencies(action, operation, trigger, building);
       if (waiting !== null) return waiting;
+      known = await this.known_target();
+      if (known !== null) operation = this.known_target_operation(action, known);
     }
     if (action === "build") {
       const held = this.hold_build(trigger);
@@ -873,6 +878,7 @@ export class Deployment {
       const job_id = this.record_failed_launch(action, operation, trigger, launched.error);
       return { ok: false, message: `Could not start the ${job_noun(action)}: ${launched.error}`, job_id };
     }
+    if (known !== null) this.store.append_output(launched.job_id, `${known} is already built; switching to it without evaluating the flake again\n`);
     return { ok: true, message: `${capitalise(job_noun(action))} started`, job_id: launched.job_id };
   }
 
@@ -1033,6 +1039,27 @@ export class Deployment {
     }
     if (!waited) return this.store.set_progress(job.id, `Waiting for ${target} to reach the cache`);
     return this.end_wait(job, `${target} was built but never reached the cache; push it there, as attic watch-store does, and switch again`);
+  }
+
+  // The evaluated system, when the switching host builds its own system and already holds it or can fetch all of it from
+  // the cache, as once a cache's Build all built and pushed it; null when the switch must evaluate and build the flake.
+  // Activating the known path spares the host a second evaluation of the whole flake.
+  private async known_target(): Promise<string | null> {
+    if (this.settings.target_host !== null || this.settings.build_host !== null || this.build_step() !== null) return null;
+    const target = this.evaluation().target;
+    if (target === null || !is_store_path(target) || this.sync_pending()) return null;
+    const host = this.agent_for("switch");
+    const settings = this.effective_settings();
+    const local = await this.agents.get(host).run({ kind: "programs", steps: [{ argv: [...nix(settings), "path-info", target], quiet: true }] }, { timeout_in_seconds: cache_check_timeout_in_seconds })
+      .catch(() => null);
+    if (local?.exit_code === 0) return target;
+    if (settings.cache_url === null) return null;
+    return (await this.cache_holds(target, host).catch(() => "absent" as const)) === "held" ? target : null;
+  }
+
+  // A switch that fetches and activates the known system, as a switch built on another host does.
+  private known_target_operation(kind: SwitchMode, target: string): Operation {
+    return switch_job_operation(this.effective_settings(), kind, randomBytes(8).toString("hex"), target);
   }
 
   // Starts the waiting switch's own run, fetching and activating the store path its build made.

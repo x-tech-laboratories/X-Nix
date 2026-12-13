@@ -357,6 +357,40 @@ describe("actions", () => {
     expect(shown_command(harness.deployment.running_job()!.command)).toContain("nixos-rebuild switch --flake github:owner/config ");
   });
 
+  it("activates the evaluated system without evaluating again when the host already holds it", async () => {
+    const harness = make_deployment({ flake: "github:owner/config/main", configuration: "laptop" });
+    await collect(harness, { metadata: metadata({ revision: "a".repeat(40) }) });
+    harness.agent.held_result = result(0);
+
+    expect((await harness.deployment.act("switch")).ok).toBe(true);
+
+    const job = harness.deployment.running_job()!;
+    const command = shown_command(job.command);
+    expect(command).toContain(`${target_closure}/bin/switch-to-configuration switch`);
+    expect(command).not.toContain("nixos-rebuild");
+    expect(command).not.toContain("#nixosConfigurations");
+    expect(harness.store.job(job.id)!.output).toContain(`${target_closure} is already built`);
+  });
+
+  it("activates the evaluated system from the cache when the host can fetch all of it", async () => {
+    const harness = make_deployment({ flake: "github:owner/config/main", configuration: "laptop", cache_url: "https://cache.example/fleet" });
+    await collect(harness, { metadata: metadata({ revision: "a".repeat(40) }) });
+
+    await harness.deployment.act("switch");
+
+    expect(shown_command(harness.deployment.running_job()!.command)).toContain(`${target_closure}/bin/switch-to-configuration switch`);
+  });
+
+  it("evaluates and builds again when neither the host nor the cache holds the evaluated system", async () => {
+    const harness = make_deployment({ flake: "github:owner/config/main", configuration: "laptop", cache_url: "https://cache.example/fleet" });
+    await collect(harness, { metadata: metadata({ revision: "a".repeat(40) }) });
+    harness.agent.answers.push(['"kind":"cache_holds"', result(1)]);
+
+    await harness.deployment.act("switch");
+
+    expect(shown_command(harness.deployment.running_job()!.command)).toContain("nixos-rebuild switch");
+  });
+
   it("switches a local checkout as it is on disk, uncommitted changes included", async () => {
     const harness = make_deployment();
     await collect(harness, { metadata: metadata({ revision: "a".repeat(40) }) });
@@ -848,6 +882,7 @@ describe("building elsewhere", () => {
 
   it("builds on the host itself or on the server, as direct_on says", async () => {
     const on_host = with_builder({ direct_on: "host" });
+    on_host.agent.answers.push(['"kind":"cache_holds"', result(1)]);
     expect((await on_host.deployment.act("switch")).message).toBe("Switch started");
     expect(on_host.agent.last_run("nixos-rebuild switch")).toBeDefined();
     expect(on_host.builder.long_runs).toHaveLength(0);

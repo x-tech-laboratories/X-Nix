@@ -166,6 +166,8 @@ export class FakeAgent implements Agent {
   boot_probe_result: RunResult = result(0);
   // What any operation other than the reads answers, such as a reboot.
   command_result: RunResult = result(0);
+  // What asking whether the host's own store holds one path answers: not held unless a test sets it.
+  held_result: RunResult = result(1);
   start_error: AgentError | null = null;
   poll_error: AgentError | null = null;
   // Each operation run, as `shown` writes it.
@@ -183,6 +185,7 @@ export class FakeAgent implements Agent {
     this.operations.push(operation);
     const answer = this.answers.find(([needle]) => command.includes(needle));
     if (answer !== undefined) return answer[1];
+    if (operation.kind === "programs" && operation.steps.length === 1 && operation.steps[0].argv.at(-2) === "path-info") return this.held_result;
     if (operation.kind === "probe") return this.probe_result;
     if (operation.kind === "boot_probe") return this.boot_probe_result;
     return operation.kind === "store_probe" ? this.gc_probe_result : this.command_result;

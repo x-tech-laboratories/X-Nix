@@ -116,7 +116,11 @@ of the derivations (a host without `nix-diff` says so). When the new system is n
 
 ### Where a switch builds
 
-A switch built on the switching host itself, or one with `target_host`, runs `nixos-rebuild` straight away. For a
+A switch built on the switching host itself first looks for the system X-Nix last evaluated: when the host's store
+already holds it, or `cache_url` holds it and the host can fetch all of it (as once a cache's Build all built and pushed
+it), the switch fetches and activates that store path without evaluating the flake again, and its output says so.
+Otherwise, and always with `target_host` or `build_host`, or while a fresh evaluation runs or is due, it runs
+`nixos-rebuild` straight away. For a
 remote flake it builds and switches the commit X-Nix last evaluated, not whatever the branch holds by then, so a push
 between the build and the activation cannot make the activation build a newer system against `activation_timeout`. A
 local checkout switches as it is on disk. A switch built anywhere else goes in two steps:

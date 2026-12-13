@@ -19,6 +19,7 @@ version.
 - refactor: build the agent tests' contexts and the orbit deployment's settings from shared test helpers, and import the agent package as x-app-agent rather than through X-App's forwarding modules
 - refactor: launch, record and follow every owner's jobs through one launch_job, record_failed_job and follow_job in runs.ts, rather than five copies
 - refactor: share the copied clip, colour, store path name, number and file reading helpers, drop dead code, and keep exports no other file uses private to their module
+- perf(switch): a switch on the host that builds its own system activates the evaluated system when its store or the cache already holds it, instead of evaluating and building the flake again
 - test: raise the coverage floor to 70% of branches
 - test: raise the coverage floor to 78% of lines and 64% of functions
 - test: cover the page table's lazily loaded views and titles, and the host rows and closure titles moved out of the views
