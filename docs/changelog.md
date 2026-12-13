@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- fix(nix): create a custom provisioning.media_root_dir for the agent and server, so the server starts with it in ReadWritePaths
 - fix(agent): name the sudoAllow option when a host's sudo rules leave out the sleep inhibitor, rather than trying it
 - fix(agent): stop a timed operation at once when its run was stopped before it began
 - fix(agent): report the X-Nix version from the Nix package, given the root package.json's version, rather than "undefined"
