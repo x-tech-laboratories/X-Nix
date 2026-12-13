@@ -3,7 +3,7 @@
 // cache, which Attic never stores. A target with a closure list is kept only in the cache: once a check finds it fully
 // pushed, its closure's paths are written to that list and its build root is removed, so garbage collection frees the
 // store, and later checks judge it by the list. Build and Push run one target and end by checking it again. Build all
-// evaluates every target in one parallel pass of nix-eval-jobs, builds each as soon as its own evaluation ends, pushes it
+// fetches the flake and its inputs once, then evaluates every target in one parallel pass of nix-eval-jobs, builds each as soon as its own evaluation ends, pushes it
 // once built, and ends by checking every target. Each fact is printed as one tab-separated line after a marker.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
@@ -17,7 +17,7 @@ import { spawn } from "node:child_process";
 import { whole_lines } from "@x-tech-laboratories/x-app-agent/programs";
 
 import {
-  flake_report_name, fresh_lookup, missing_tool_exit_code, report_mark, type CacheBuildAllOperation, type CacheBuildOperation, type CacheCheckOperation,
+  flake_report_name, fresh_lookup, missing_tool_exit_code, nix_string, report_mark, type CacheBuildAllOperation, type CacheBuildOperation, type CacheCheckOperation,
   type CachePushOperation, type CacheSettings, type CacheTarget,
 } from "../../shared/operations.ts";
 import { marker, on_path, person_command, type Context } from "../programs.ts";
@@ -204,9 +204,12 @@ export async function cache_build_all(context: Context, operation: CacheBuildAll
       return { word, seconds: Math.round((Date.now() - started) / 1000), out };
     };
 
-    // A remote flake is fetched afresh, as every other job does with --refresh.
-    const fresh = cache.refresh ? ["--option", "tarball-ttl", "0"] : [];
-    const argv = [operation.eval_jobs, "--impure", "--workers", String(operation.eval_workers), "--gc-roots-dir", join(scratch, "roots"), ...fresh, "--expr", operation.expression];
+    // Every worker evaluates the one revision fetched here, with its inputs already in the store.
+    const flake = await fetch_flake(context, cache);
+    const expression = flake === cache.flake ? operation.expression : operation.expression.replace(`builtins.getFlake ${nix_string(cache.flake)}`, `builtins.getFlake ${nix_string(flake)}`);
+    // A remote flake left unlocked is fetched afresh, as every other job does with --refresh.
+    const fresh = cache.refresh && flake === cache.flake ? ["--option", "tarball-ttl", "0"] : [];
+    const argv = [operation.eval_jobs, "--impure", "--workers", String(operation.eval_workers), "--gc-roots-dir", join(scratch, "roots"), ...fresh, "--expr", expression];
     mkdirSync(join(scratch, "roots"));
     // nix-eval-jobs prints one JSON line per target as its evaluation ends, and that target's build starts at once.
     const evaluation = await evaluate_jobs(context, argv, (job) => {
@@ -248,6 +251,29 @@ export async function cache_build_all(context: Context, operation: CacheBuildAll
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+// Fetches the flake and every input it locks before nix-eval-jobs starts, answering the flake to evaluate: a remote one
+// locked to the revision just fetched. Each nix-eval-jobs worker is its own Nix process that fetches the flake on its own,
+// so without this one worker waits on another for every input ("waiting for another Nix process to finish fetching
+// input"), each worker it restarts fetches them again, and a worker restarted after the branch moved would evaluate a
+// newer revision. When the fetch fails, the flake is handed on as it was and nix-eval-jobs fetches it itself.
+async function fetch_flake(context: Context, cache: CacheSettings): Promise<string> {
+  let flake = cache.flake;
+  if (cache.refresh) {
+    const metadata = await context.program(context, [...cache.nix, "flake", "metadata", "--json", "--no-write-lock-file", "--refresh", cache.flake], { stdout: "keep", stderr: "both" });
+    if (metadata.exit_code === 0) {
+      try {
+        const url: unknown = (JSON.parse(metadata.stdout) as { url?: unknown }).url;
+        if (typeof url === "string" && url !== "") flake = url;
+      } catch {
+        // Output that is not the metadata leaves the flake as it was.
+      }
+    }
+  }
+  const archived = await context.program(context, [...cache.nix, "flake", "archive", "--no-write-lock-file", flake], { stdout: "drop", stderr: "both" });
+  if (archived.exit_code !== 0) context.err.write("Could not fetch the flake's inputs ahead of evaluation; each nix-eval-jobs worker fetches them itself\n");
+  return flake;
 }
 
 // Runs nix-eval-jobs, handing each JSON line to `each` as it is printed, with its stderr shown and its end kept.
