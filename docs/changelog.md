@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- fix(provisioning): keep media built for no deployment under a media: owner, apart from a deployment, flake or cache of the configuration's name
 - fix(config): fall back to the default status for a status named like an object property, such as constructor
 - fix(fleet): never hold a pinned deployment's automatic switch behind the earlier stages, which follow the branch head
 - fix(deployment): keep a switch that could not start as the deployment's failed switch, so a fleet's later stages stop waiting on it
