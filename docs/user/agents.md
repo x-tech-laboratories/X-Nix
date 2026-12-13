@@ -50,6 +50,8 @@ without step 2, until you declare it.
 | `url`         | required       | The server's agent address, `wss://<server>/api/agent`.              |
 | `keyFile`     | required       | The host's private key.                                              |
 | `serverPublicKeys` | none      | The server's public key lines; the agent then answers only a server signing with one of them. |
+| `allowedFlakes` | none (any)   | The flakes the server may have this agent evaluate, build and switch from; see [What the server may switch to](#what-the-server-may-switch-to). |
+| `requireSignedCommits` | `false` | Activate a system only from a commit signed by a key in `pull.allowedSignersFile`. |
 | `host`        | the hostname   | The name the agent logs in as, which must be the host's id in the server's config. |
 | `path`        | none           | Extra programs on the PATH of the commands the agent runs.           |
 | `sudoRules`   | `true`         | Install the sudo rules the agent needs; see [Installing](/user/installing/#what-runs-as-root). |
@@ -65,6 +67,48 @@ without step 2, until you declare it.
 | `runUnits.slice` | `nix-work.slice` | The slice those units share, and with it the slice's memory and CPU limits. |
 | `runUnits.properties` | the agent's scheduling | Further unit properties; by default the agent unit's `Nice`, `CPUSchedulingPolicy`, `IOSchedulingClass`, `IOSchedulingPriority`, `OOMScoreAdjust` and `UMask`. |
 | `pull.*`      |                | Pull mode, below.                                                    |
+
+## What the server may switch to
+
+By default an agent evaluates, builds and switches to whatever flake and system the server sends, as root through its
+sudo rules, so an admin account or token can point every host at any flake. Two options put limits on the host itself:
+
+```nix
+services.x-nix-agent = {
+  # The flakes this host takes, as prefixes: a repository at any commit, folder or attribute, or, ending in `/`,
+  # everything under it.
+  allowedFlakes = [ "github:example/nixos-config" "git+https://git.example.org/infra/" ];
+  # Activate only commits signed by these keys, as pull mode checks them.
+  requireSignedCommits = true;
+  pull.allowedSignersFile = pkgs.writeText "allowed_signers" "me@example.org ssh-ed25519 AAAA...";
+};
+```
+
+With `allowedFlakes`, the agent refuses any evaluation, build, cache job, install, install medium or flake update of a
+flake no prefix allows, and any program that names one, swaps a flake's inputs (`--override-input`,
+`--override-flake`, `--inputs-from`) or evaluates an expression or file in place of a flake. `github:example/config`
+allows that repository but not `github:example/config-fork`, nor a reference whose `host=` points elsewhere. A switch
+activates a store path, as a switch from the cache or of the evaluated system does, only when the agent evaluated it
+itself from an allowed flake, or when it is one of the host's own system generations; otherwise it evaluates the
+flake and commit the server says the system came from, and refuses unless that names the same system. Pull mode keeps
+its own checks.
+
+With `requireSignedCommits`, the agent fetches the commit it is to evaluate or switch to with Git, into
+`/var/lib/x-nix-agent/policy-git`, and checks its signature against `pull.allowedSignersFile`, as pull mode does; a
+flake that names no commit, or is not a Git repository, is refused. The commit is fetched from the flake's own
+repository (`https://github.com/owner/repo.git` for `github:owner/repo`), so a private repository needs Git access for
+the `x-nix-agent` user, such as a `git+ssh://` flake with a deploy key.
+
+A refused switch says why on its page, as a pre-switch check's refusal does, and a refused evaluation shows the reason
+as its error. The agent keeps the systems and commits it checked in `/var/lib/x-nix-agent/policy-records.json`.
+
+Both are off by default, as turning them on refuses every flake a host has not listed. They bind the operations X-Nix
+sends, so an admin session or token, or a server misconfigured to use another flake, cannot reach past them. They do
+not change the sudo rules: the server can still run programs as the `x-nix-agent` user, which is root-equivalent (see
+[What runs as root](/user/installing/#what-runs-as-root)), so they are not a boundary against someone who has taken
+over the server process itself. Sign what the server sends with
+[`serverPublicKeys`](/user/installing/#6-sign-what-the-server-sends-agents) as well; the module warns when it is empty
+for a server that is not on the same machine.
 
 ## What the agent runs
 

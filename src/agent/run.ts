@@ -5,6 +5,7 @@
 import type { RunResult } from "../shared/agent_protocol.ts";
 import { marker_token_of, type Operation } from "../shared/operations.ts";
 import { perform } from "./operations/index.ts";
+import { read_policy, type Policy } from "./policy.ts";
 import {
   announce_marker_token, BoundedBuffer, spawn_program, stderr_limit_in_bytes, stdout_limit_in_bytes, type Context, type RunProgram,
 } from "./programs.ts";
@@ -16,6 +17,9 @@ export interface RunOptions {
   stdin?: string | null;
   // Runs each program; tests replace it.
   program?: RunProgram;
+  // The host's policy the operation must keep to, read from the module's file unless given; null for the agent's own
+  // operations, such as pull mode's, which check what they switch to themselves.
+  policy?: Policy | null;
 }
 
 export async function run_operation(operation: Operation, options: RunOptions): Promise<RunResult> {
@@ -33,6 +37,8 @@ export async function run_operation(operation: Operation, options: RunOptions): 
   };
   let exit_code: number;
   try {
+    const policy = options.policy === undefined ? read_policy() : options.policy;
+    if (policy !== null) context.policy = policy;
     announce_marker_token(context);
     exit_code = await perform(context, operation);
   } catch (error) {

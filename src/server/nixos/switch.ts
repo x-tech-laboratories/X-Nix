@@ -23,7 +23,7 @@ import type { DeploymentSettings } from "../config.ts";
 import { max_parsed_line_length, read_facts, type Generation } from "../../shared/facts.ts";
 import {
   accepted_prefix, innermost, marker_words, one_line, operation_of, switch_mark, type ConfirmSwitchOperation, type KeptAwakeOperation, type Operation, type SignalRollbackOperation, type Step,
-  type SwitchDefer, type SwitchOperation, type SwitchWatch,
+  type SwitchDefer, type SwitchOperation, type SwitchSource, type SwitchWatch,
 } from "../../shared/operations.ts";
 import {
   cache_fetch_steps, cache_switch_steps, nix, post_switch_argv, rebuild_build_steps, rebuild_steps, sudo, system_profile, type SwitchMode,
@@ -81,7 +81,11 @@ export function watch_token(command: string): string | null {
 
 // The operation a switch job runs: the activation, with the checks and watchdog its settings ask for, kept awake with
 // inhibit_sleep.
-export function switch_job_operation(settings: DeploymentSettings, mode: SwitchMode, token: string, store_path: string | null = null, drv: string | null = null): Operation {
+// A switch of a known store path names the source it was evaluated from, so an agent whose host limits the flakes it
+// switches to can check it.
+export function switch_job_operation(
+  settings: DeploymentSettings, mode: SwitchMode, token: string, store_path: string | null = null, drv: string | null = null, source: SwitchSource | null = null,
+): Operation {
   const steps = store_path === null ? rebuild_steps(settings, mode) : cache_switch_steps(settings, store_path, mode, drv);
   const guarded = mode !== "dry-activate";
   const watch = guarded && watches(settings, mode) ? switch_watch(settings, mode, token) : null;
@@ -103,6 +107,7 @@ export function switch_job_operation(settings: DeploymentSettings, mode: SwitchM
     defer,
     // Only the switch agent's own host can be looked at, so a switch to target_host goes without.
     ...(settings.close_nix_lock_holders && settings.target_host === null ? { close_nix_lock_holders: { sudo: settings.require_sudo } } : {}),
+    ...(store_path !== null && source !== null ? { source } : {}),
   };
   return kept_awake(settings, operation);
 }

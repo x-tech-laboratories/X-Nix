@@ -8,6 +8,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -16,13 +17,17 @@ import { descendants, lock_file_id, lock_holders, read_locks, read_processes, sh
 
 import {
   is_store_path, one_line, shared_watch_folder_parent, show_argv, stall_mark, switch_mark, watch_folder, watch_folder_prefix, watch_folders_parent, type ConfirmSwitchOperation, type DeferPart,
-  type SignalRollbackOperation, type SwitchDefer, type SwitchOperation, type SwitchWatch,
+  type SignalRollbackOperation, type SwitchDefer, type SwitchOperation, type SwitchSource, type SwitchWatch, toplevel,
 } from "../../shared/operations.ts";
 import { chosen_commands, sent_commands, type ChosenCommand } from "../host_commands.ts";
-import { marker, run_steps, type Context } from "../programs.ts";
+import {
+  activated_systems, checked_system, flake_refusal, flakes_in, is_active, own_systems, program_refusal, record_system, signature_refusal, type Policy,
+} from "../policy.ts";
+import { marker, run_steps, step_argv, type Context } from "../programs.ts";
 import { environment_text, runs_are_units, unit_environment } from "../tasks.ts";
 import { nix_database_lock } from "../stalls.ts";
 import { system_profile, watch_files, write_whole } from "../watchdog.ts";
+import { evaluate_toplevel } from "./deploy.ts";
 import { link_target, real } from "./reads.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
@@ -54,6 +59,16 @@ const units_failed_status = 4;
 export async function switch_system(context: Context, operation: SwitchOperation, now: () => number = () => Date.now()): Promise<number> {
   const mark = (words: string) => context.out.write(`${marker(context, switch_mark)} ${one_line(words)}\n`);
   const say = (line: string) => context.out.write(`${line}\n`);
+
+  // A switch the host's policy leaves out changes nothing.
+  const policy = context.policy;
+  if (policy !== undefined && is_active(policy)) {
+    const refusal = await policy_refusal(context, operation, policy);
+    if (refusal !== null) {
+      mark(`refused ${refusal}`);
+      return 3;
+    }
+  }
 
   const pre = chosen_commands("pre_switch_checks", sent_commands(operation.pre_switch_checks), operation.host_commands?.pre_switch_checks ?? [], false);
   if (pre.commands.length > 0) mark("phase pre-switch-checks");
@@ -171,6 +186,57 @@ export async function switch_system(context: Context, operation: SwitchOperation
   // An unchanged outcome means the checks failed or no confirmation came, with nothing to roll back, so the switch failed.
   if (/^(confirmed|kept)\b/.test(outcome)) return status;
   return status !== 0 ? status : 1;
+}
+
+// ── Policy ───────────────────────────────────────────────────────────────────
+
+// Why the host's policy refuses the switch, or null when it allows it: checks the signature of each commit nixos-rebuild
+// switches to, and that each system the switch activates is one the agent evaluated itself, evaluating the switch's
+// source to find out when it has not yet. The programs themselves are checked again as they run.
+async function policy_refusal(context: Context, operation: SwitchOperation, policy: Policy): Promise<string | null> {
+  const steps = [...(operation.fetch_steps ?? []), ...operation.steps, ...(operation.defer?.boot_steps ?? [])].map(step_argv);
+  for (const argv of steps) {
+    if (policy.require_signed_commits && argv.some((arg) => (arg.split("/").pop() ?? "").startsWith("nixos-rebuild"))) {
+      for (const flake of flakes_in(argv)) {
+        const refusal = flake_refusal(flake, policy) ?? (await signature_refusal(context, flake, policy));
+        if (refusal !== null) return refusal;
+      }
+    }
+    for (const system of activated_systems(argv)) {
+      const refusal = await system_refusal(context, system, operation.source ?? null, policy);
+      if (refusal !== null) return refusal;
+    }
+    const refusal = program_refusal(argv, policy);
+    if (refusal !== null) return refusal;
+  }
+  return null;
+}
+
+// Why the system may not be activated, or null once the agent has checked where it comes from.
+async function system_refusal(context: Context, system: string, source: SwitchSource | null, policy: Policy): Promise<string | null> {
+  let checked = checked_system(policy, system);
+  if (checked === null && own_systems().has(system)) return null;
+  if (checked === null && source !== null) {
+    const refusal = flake_refusal(source.flake, policy) ?? (await signature_refusal(context, source.flake, policy));
+    if (refusal !== null) return refusal;
+    const installable = toplevel(source.flake, source.attribute ?? hostname());
+    context.out.write(`Evaluating ${installable} to check it names ${system}, as this host's X-Nix agent policy asks\n`);
+    const evaluated = await evaluate_toplevel(context, source.nix, installable, [], "show");
+    if (evaluated.exit_code !== 0) return `Could not evaluate ${installable} to check where ${system} comes from`;
+    record_system(policy, evaluated.stdout, evaluated.drv, source.flake, policy.require_signed_commits);
+    if (evaluated.stdout !== system) return `${installable} evaluates to ${evaluated.stdout}, not to ${system}, the system the switch would activate`;
+    checked = checked_system(policy, system);
+  }
+  const which = policy.require_signed_commits ? "an allowed flake and a signed commit" : "an allowed flake";
+  if (checked === null) return `This host only activates systems its X-Nix agent evaluated itself from ${which}, and the switch does not say where ${system} comes from`;
+  const refusal = flake_refusal(checked.flake, policy);
+  if (refusal !== null) return refusal;
+  if (policy.require_signed_commits && !checked.signed) {
+    const unsigned = await signature_refusal(context, checked.flake, policy);
+    if (unsigned !== null) return unsigned;
+    record_system(policy, system, checked.drv, checked.flake, true);
+  }
+  return null;
 }
 
 // Waits for the activation, or for the watchdog's outcome should it come first, as when the activation hangs and the

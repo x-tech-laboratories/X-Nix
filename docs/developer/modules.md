@@ -111,6 +111,7 @@ agent performs operations exactly as a remote agent does.
 | `stalls.ts`                | X-Libs' `agent/stalls` with the Nix locks named and each note marked: after five quiet minutes, what still runs and which locks it waits on. |
 | `watchdog.ts`              | Waits for activation and confirmation; rolls back and writes the outcome.        |
 | `pull.ts`                  | Pull mode: watches Git remotes while the server is away, switches, keeps reports. |
+| `policy.ts`                | The host's `allowedFlakes` / `requireSignedCommits` policy from `X_NIX_AGENT_POLICY_FILE`: checks each operation's flake and each program `spawn_program` runs, verifies commit signatures with Git, and records the systems the agent evaluated itself. `run.ts` and `runner.ts` put it on the context; pull mode runs without it. |
 | `operations/index.ts`      | `perform()`: dispatches on `kind`, unwrapping `kept_awake`, `timed` and `nix_config`. |
 | `operations/reads.ts`      | probe, store probe, generations, products, locate, piece, remote heads.          |
 | `operations/deploy.ts`     | evaluate, build, cache holds, closure diff, GitHub update.                       |

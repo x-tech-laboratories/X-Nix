@@ -178,7 +178,9 @@ The key signs but does not encrypt; TLS still does that. Someone who can end the
 proxy or whoever holds a certificate the agents trust, can still read everything that passes, and can change or make up
 what an agent answers the server. They cannot send an agent an operation, a long run or anything else the server did
 not sign, replay an old message or move one to another connection, and cannot log in to an agent as the server without
-the server's private key. Whoever holds that key, or controls the server, can still run anything on every agent.
+the server's private key. Whoever holds that key, or controls the server, can still run anything on every agent;
+[`allowedFlakes` and `requireSignedCommits`](/user/agents/#what-the-server-may-switch-to) at least keep an admin
+account or token to the flakes and signed commits each host allows.
 
 ## What runs as root
 
@@ -225,7 +227,8 @@ named like a NixOS system, which any user can add to the store. The `post_switch
 mistake or a confused command to the one thing it was meant for; they are not a boundary against someone who controls
 the agent or the server. The server module's unit is left unsandboxed with `localAgent`, so a switch can write the
 system. Set `sudoRules = false` on either module to write your own, such as for a `rebuild_bin` outside the system
-profile.
+profile. To limit which flakes and commits the server may switch a host to, see
+[What the server may switch to](/user/agents/#what-the-server-may-switch-to).
 
 ### Least privilege
 

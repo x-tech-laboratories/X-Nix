@@ -6,6 +6,7 @@
 import { run_program, type ProgramOptions as SharedProgramOptions, type ProgramResult, type Sink, type StreamUse } from "@x-tech-laboratories/x-app-agent/programs";
 
 import { mark_prefix, markers_mark, show_argv, type Argv, type Step } from "../shared/operations.ts";
+import { policy_refused_exit_code, program_refusal, type Policy } from "./policy.ts";
 import { sudo_refusal } from "./sudo_groups.ts";
 
 export {
@@ -38,6 +39,9 @@ export interface Context {
   program: RunProgram;
   // The token the server issued for the run, which every marker line carries after its mark; absent or null for none.
   marker_token?: string | null;
+  // The host's limits on the flakes and systems the server's operations may use; absent for the agent's own, such as
+  // pull mode's, and for the server's built-in agent.
+  policy?: Policy;
 }
 
 // ── Running ──────────────────────────────────────────────────────────────────
@@ -46,15 +50,18 @@ export const spawn_program: RunProgram = async (context, argv, { echo = false, .
   if (echo && context.log) context.out.write(`$ ${show_argv(argv)}\n`);
   const refusal = sudo_refusal(argv);
   if (refusal !== null) return refused(context, refusal, options.stderr ?? "show");
+  const refused_by_policy = context.policy === undefined ? null : program_refusal(argv, context.policy);
+  if (refused_by_policy !== null) return refused(context, refused_by_policy, options.stderr ?? "show", policy_refused_exit_code);
   return run_program(argv, {
     ...options, stdout: options.stdout ?? "show", stderr: options.stderr ?? "show", out: context.out, err: context.err, signal: context.signal, own_group: context.own_groups,
   });
 };
 
 // A program the host's sudo rules leave out, answered with why rather than run.
-function refused(context: Context, refusal: string, stderr: StreamUse): ProgramResult {
-  if (stderr === "show" || stderr === "both") context.err.write(`${refusal}\n`);
-  return { exit_code: 1, stdout: "", stderr: stderr === "keep" || stderr === "both" ? refusal : "" };
+function refused(context: Context, refusal: string, stderr: StreamUse, exit_code = 1): ProgramResult {
+  // A refusal is shown even when the program's errors are kept, so the run's output says why it failed.
+  if (stderr === "show" || stderr === "both" || exit_code === policy_refused_exit_code) context.err.write(`${refusal}\n`);
+  return { exit_code, stdout: "", stderr: stderr === "keep" || stderr === "both" ? refusal : "" };
 }
 
 // ── Markers ──────────────────────────────────────────────────────────────────

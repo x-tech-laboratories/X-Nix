@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 
 import { perform } from "./operations/index.ts";
+import { read_policy } from "./policy.ts";
 import { mark_prefix, marker_token_of, stall_mark } from "../shared/operations.ts";
 import { run_output } from "./output.ts";
 import { announce_marker_token, spawn_program, type Context } from "./programs.ts";
@@ -43,6 +44,7 @@ announce_marker_token(context);
 
 let status: number;
 try {
+  context.policy = read_policy();
   status = await perform(context, plan.operation);
 } catch (error) {
   sink.write(`${(error as Error).message}\n`);

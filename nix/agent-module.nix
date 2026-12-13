@@ -53,6 +53,15 @@ let
 
   server_keys_file = json.generate "x-nix-agent-server-keys.json" cfg.serverPublicKeys;
 
+  # The host's limits on what the server may have the agent evaluate, build and switch to; none when both are off.
+  policy_active = cfg.allowedFlakes != [ ] || cfg.requireSignedCommits;
+  policy_file = json.generate "x-nix-agent-policy.json" {
+    allowed_flakes = cfg.allowedFlakes;
+    require_signed_commits = cfg.requireSignedCommits;
+    allowed_signers = if cfg.pull.allowedSignersFile == null then null else toString cfg.pull.allowedSignersFile;
+    records = "${state_directory}/policy-records.json";
+  };
+
   # Each post_switch command as a script of its own in the store, which the sudo rules allow by its exact path.
   post_switch_scripts = lib.mapAttrs (
     name: command: pkgs.writeShellScript "x-nix-post-switch-${name}" command
@@ -123,6 +132,34 @@ in
         signs with one of them and refuses every unsigned message; list a new key beside the old one
         before the server switches to it. Public, so it may live in the store. Empty, the agent tells
         the server only by its TLS certificate.
+      '';
+    };
+
+    allowedFlakes = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      example = [
+        "github:example/nixos-config"
+        "git+https://git.example.org/infra/"
+      ];
+      description = ''
+        The flakes the server may have this agent evaluate, build and switch from, as flake reference prefixes. A
+        prefix allows that repository at any commit, folder or attribute, and one ending in `/`, `:` or `?`
+        everything after it. A switch then activates only a system the agent evaluated itself from an allowed flake,
+        or one of the host's own generations, and refuses `--override-input` and the like. Empty allows any flake,
+        as before. The agent enforces it, not the sudo rules, so it stops an admin or a misconfigured server, not a
+        compromised server process; see the security section of the agents guide.
+      '';
+    };
+
+    requireSignedCommits = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Activate a system the server sends only from a commit signed by a key in `pull.allowedSignersFile`, as
+        pull mode does. The agent fetches the commit with Git from the flake's repository, so a private repository
+        needs Git access for the agent's user, and the flake must be a Git repository named at a commit. The agent
+        refuses evaluations of unsigned commits too, so the page shows why.
       '';
     };
 
@@ -333,6 +370,10 @@ in
         message = "services.x-nix-agent.pull needs allowedSignersFile, the keys its commits are signed with, or allowUnsigned = true.";
       }
       {
+        assertion = !cfg.requireSignedCommits || cfg.pull.allowedSignersFile != null;
+        message = "services.x-nix-agent.requireSignedCommits needs pull.allowedSignersFile, the keys the commits are signed with.";
+      }
+      {
         assertion = builtins.all (name: builtins.match "[A-Za-z0-9_-]+" name != null) command_names;
         message = "services.x-nix-agent.switchCommands names its commands with letters, digits, - and _ only.";
       }
@@ -409,6 +450,7 @@ in
       }
       // lib.optionalAttrs (cfg.serverPublicKeys != [ ]) { X_NIX_AGENT_SERVER_KEYS_FILE = toString server_keys_file; }
       // lib.optionalAttrs cfg.pull.enable { X_NIX_AGENT_PULL_FILE = toString pull_file; }
+      // lib.optionalAttrs policy_active { X_NIX_AGENT_POLICY_FILE = toString policy_file; }
       // lib.optionalAttrs cfg.runUnits.enable { X_NIX_AGENT_RUN_UNIT_FILE = toString run_unit_file; }
       // runtime.sudo_environment cfg;
 
