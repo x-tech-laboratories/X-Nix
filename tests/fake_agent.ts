@@ -366,3 +366,11 @@ export function status_of(harness: Harness): string | undefined {
 export function messages_of(harness: Harness): string[] {
   return harness.deployment.reading()?.messages.map((message) => message.text) ?? [];
 }
+
+export const matching = result(0, `${current_closure}\n`);
+export const newer_closure = "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-nixos-system-host-26.11";
+
+// Saves an evaluation that names this system, as a finished evaluation would.
+export function evaluated(store: Store, deployment_id: string, target = target_closure, values: Record<string, unknown> = {}): void {
+  store.save_evaluation(deployment_id, { ...store.evaluation<Record<string, unknown>>(deployment_id), target, evaluated_epoch: clock.now, ...values });
+}
