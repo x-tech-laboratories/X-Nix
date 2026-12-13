@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-13
 
+- feat(jobs): attach to every running job's run, so new output or its end shows within a second instead of after job_poll
 - feat(cache): evaluate and check up to eval_workers targets at once, keeping nix's evaluation cache
 - feat(cache): check only what changed, skipping a target whose closure the cache held all of and asking only about the paths a changed closure adds, with a whole check daily
 - docs(roadmap): add what the review left open: builds kept for an unchanged system, more evaluated-derivation builds, a fuller freeze, roles scoped by tag, a clean stop mid-cycle, redrawn diagrams and CI on flake updates

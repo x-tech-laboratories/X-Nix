@@ -327,7 +327,7 @@ named `configuration`; a switch to a `target_host` always switches.
 | `eval_interval`     | `1h`                              | How often the flake is evaluated; Drift says when it is skipped.     |
 | `retry_interval`    | `15m`                             | How soon a failed evaluation is tried again.                         |
 | `eval_timeout`      | `10m`                             | How long an evaluation may run.                                      |
-| `job_poll`          | `30s`                             | How often a running job is read.                                     |
+| `job_poll`          | `30s`                             | How often a running job is read. Output and the run's end show at once.                                     |
 | `drift_status`      | `warning`                         | The status drift raises.                                             |
 | `reboot_status`     | `warning`                         | The status a needed reboot raises.                                   |
 | `nix_bin`           | `nix`                             | The nix program.                                                     |
