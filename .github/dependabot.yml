@@ -28,6 +28,22 @@ updates:
       interval: weekly
     cooldown:
       exclude: ["@x-tech-laboratories/*"]
+  # The documentation site's own package.json, which the pages workflow builds.
+  - package-ecosystem: npm
+    directory: /docs
+    schedule:
+      interval: weekly
+    # Named apart from the root's x-tech group, so the site's X-Libs and Halon wait for a person rather than merging on
+    # their own after a provenance check of the root's lock.
+    groups:
+      docs-x-tech:
+        patterns: ["@x-tech-laboratories/*"]
+      docs:
+        patterns: ["*"]
+        exclude-patterns: ["@x-tech-laboratories/*"]
+        update-types: [minor, patch]
+    cooldown:
+      exclude: ["@x-tech-laboratories/*"]
   # Keeps the workflows' actions, pinned by commit, on their latest releases, each for a person to merge.
   - package-ecosystem: github-actions
     directory: /

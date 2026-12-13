@@ -54,7 +54,7 @@ Run one file with `npx vitest run tests/deployment.test.ts`, or one test with `-
 check that any raised coverage floor is committed; it installs Nix because the tests parse the install media's
 expressions with `nix-instantiate`. Its `nix` job runs `nix build ./nix#default ./nix#agent` with the Nix store kept
 between runs by `cache-nix-action`, keyed on `nix/` and the npm locks. `main` changes only through pull requests with passing CI. Each workflow's token can only read the repository, unless a job
-needs more: Pages publishing and Dependabot auto-merge.
+needs more: Pages publishing, Dependabot auto-merge and the flake update.
 
 ## Dependabot
 
@@ -67,7 +67,14 @@ its npm provenance names that package's repository (by URL and GitHub id), publi
 event, a commit of main as its source and a GitHub-hosted runner, for exactly the tarball the lock holds. It also
 refuses when the update moves any package outside the scope. Auto-merge then waits for the required checks, the nix
 build among them. A new package of ours needs a row in `expected_builds` before it can merge on its own. Everything
-else waits for a person to merge it.
+else waits for a person to merge it, the agent's `src/agent` and the documentation site's `docs/` packages included
+(the site's X-Libs and Halon come as their own `docs-x-tech` group, which never merges on its own).
+
+`.github/workflows/flake-update.yml` runs `nix flake update` on `nix/flake.lock` every Monday (or when started by
+hand) through `DeterminateSystems/update-flake-lock`, and opens or updates a `flake-update` pull request listing what
+moved, for a person to merge once CI and the nix build pass. A pull request opened with the workflow's own token starts
+no workflows, so give the repository a `FLAKE_UPDATE_TOKEN` secret, a token that may push and open pull requests, for
+CI to run on it at once; without one, push to it or close and reopen it. Add its changelog line before merging.
 
 `.github/workflows/pages.yml` builds this documentation site from `docs/` with the X-Libs site framework and publishes
 it to GitHub Pages on every push to `main` that touches `docs/`.
