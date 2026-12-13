@@ -52,6 +52,13 @@ After login the server sends requests and the agent answers each with `reply` or
 | `runs`   | nothing                           | `LongRun[]`     | Listing what the agent has.                           |
 
 A long run's state is `running`, `exited`, `stopped`, or `lost` (its process is gone without writing an exit status).
+
+A read answers JSON on its stdout, which the server reads with `read_facts(stdout, decode)` (`shared/facts.ts`): each
+shape has a decoder (`decode_probe`, `decode_gc`, `decode_boot`, `decode_generations`, `decode_build_products`,
+`decode_located_file`) built from the guards in `shared/guards.ts`, which reads every field it expects and falls back
+to none, empty or false for one that is missing or of another type, and leaves out list items it cannot read. So an
+agent a version older or newer than the server, or a broken one, answers what it can, and nothing of the wrong type
+reaches an owner. The pull reports an agent pushes are checked the same way (`pull_reports.ts`).
 `stdin` is how secrets travel, such as a new host's private key for an install: the runner reads it from a pipe and it
 is never written to the run's folder.
 

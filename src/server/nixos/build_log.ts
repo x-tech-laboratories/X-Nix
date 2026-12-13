@@ -8,7 +8,7 @@
 
 import type { PlannedPath } from "../../shared/build_plan.ts";
 import type { DerivationsOperation } from "../../shared/operations.ts";
-import { store_path_name as path_name, strip_colours } from "../../shared/text.ts";
+import { group, store_path_name as path_name, strip_colours } from "../../shared/text.ts";
 import type { BuildProgress } from "../../shared/api_types.ts";
 export type { Activity, BuildProgress } from "../../shared/api_types.ts";
 
@@ -168,11 +168,11 @@ function read_plan(progress: BuildProgress, message: string): void {
     const listed = /^\s+(\/nix\/store\/\S+)$/.exec(line);
     if (/^(these \d+ derivations|this derivation) will be built:$/.test(words)) progress.listing = "build";
     else if (/^(these \d+ paths|this path) will be fetched\b/.test(words)) progress.listing = "fetch";
-    else if (listed !== null && progress.listing !== null) plan(progress, listed[1], progress.listing);
+    else if (listed !== null && progress.listing !== null) plan(progress, group(listed, 1), progress.listing);
     else progress.listing = null;
   }
-  const failed = /(?:builder for|Cannot build|dependencies of derivation) '(\/nix\/store\/[^']+\.drv)'/.exec(message);
-  const entry = failed === null ? undefined : progress.planned[failed[1]];
+  const failed = /(?:builder for|Cannot build|dependencies of derivation) '(\/nix\/store\/[^']+\.drv)'/.exec(message)?.[1];
+  const entry = failed === undefined ? undefined : progress.planned[failed];
   if (entry === undefined) return;
   const by_dependency = /dependencies of derivation|Reason: \d+ dependenc(y|ies) failed/.test(message);
   Object.assign(entry, { state: by_dependency ? "dependency-failed" : "failed", phase: null });
@@ -190,7 +190,7 @@ function plan(progress: BuildProgress, path: string, kind: "build" | "fetch"): P
 
 // Reads from the build's host which planned paths each planned derivation not yet read needs; null when none is left.
 export function needs_operation(progress: BuildProgress): DerivationsOperation | null {
-  const unread = Object.keys(progress.planned).filter((path) => progress.planned[path].needs === null);
+  const unread = Object.entries(progress.planned).filter(([, entry]) => entry.needs === null).map(([path]) => path);
   return unread.length === 0 ? null : { kind: "derivations", derivations: unread, planned: Object.keys(progress.planned) };
 }
 

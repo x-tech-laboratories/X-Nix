@@ -10,6 +10,7 @@ import { eval_mark } from "../src/server/nixos/commands.ts";
 import { Store } from "../src/server/store.ts";
 import type { GcFields, ProbeFields } from "../src/shared/facts.ts";
 import { innermost, mark_prefix, marker_token_of, markers_mark, operation_of, show_argv, type Operation } from "../src/shared/operations.ts";
+import { before } from "../src/shared/text.ts";
 
 // ── Store paths ──────────────────────────────────────────────────────────────
 
@@ -122,7 +123,7 @@ export function generations_result(generations: { generation: number; path: stri
 
 // A job's or a fake run's command as `shown` writes it.
 export function shown_command(command: string): string {
-  const operation = operation_of(command.split("\n")[0]);
+  const operation = operation_of(before(command, "\n"));
   return operation === null ? command : shown(operation);
 }
 
@@ -189,7 +190,7 @@ export class FakeAgent implements Agent {
     this.operations.push(operation);
     const answer = this.answers.find(([needle]) => command.includes(needle));
     if (answer !== undefined) return answer[1];
-    if (operation.kind === "programs" && operation.steps.length === 1 && operation.steps[0].argv.at(-2) === "path-info") return this.held_result;
+    if (operation.kind === "programs" && operation.steps.length === 1 && operation.steps[0]?.argv.at(-2) === "path-info") return this.held_result;
     if (operation.kind === "probe") return this.probe_result;
     if (operation.kind === "boot_probe") return this.boot_probe_result;
     return operation.kind === "store_probe" ? this.gc_probe_result : this.command_result;

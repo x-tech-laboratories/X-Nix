@@ -23,6 +23,7 @@ import { Provisioner } from "../src/server/provisioning.ts";
 import { Store } from "../src/server/store.ts";
 import { marker_token_of, with_marker_token, type InstallOperation } from "../src/shared/operations.ts";
 import { announcement, clock, FakeAgent, mark_line } from "./fake_agent.ts";
+import { defined } from "./helpers/defined.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "x-nix-provisioning-"));
 
@@ -238,8 +239,8 @@ if [ -n "$extra" ]; then cp -a "$extra" "${directory}/copied"; fi
       expect(ran.stdout.split("\n")[0]).toBe("Installing github:owner/fleet#freya on root@192.0.2.10, with its SSH host key pinned");
       const [probe, installing] = readFileSync(join(directory, "ssh-calls"), "utf8").trim().split("\n");
       expect(probe).toContain("StrictHostKeyChecking=yes");
-      const known_hosts = installing.split(" ")[3].replace(/^UserKnownHostsFile=/, "");
-      expect(installing.startsWith(`${pinned_ssh_options(known_hosts).join(" ")} -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no root@192.0.2.10 true`)).toBe(true);
+      const known_hosts = defined(installing?.split(" ")[3]).replace(/^UserKnownHostsFile=/, "");
+      expect(installing?.startsWith(`${pinned_ssh_options(known_hosts).join(" ")} -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no root@192.0.2.10 true`)).toBe(true);
       expect(readFileSync(join(directory, "copied/etc/x-nix-agent/key"), "utf8") === key.private_text).toBe(true);
       expect(operation.trust_unknown_host).toBe(false);
       expect(parse_install_record(command)).toMatchObject({ host_key, trust_unknown_host: false });
@@ -351,7 +352,7 @@ describe("an install", () => {
 
     const public_line = parse_install_record(harness.store.job(outcome.job_id!)!.command)!.public_line!;
     expect(harness.accepted.at(-1)).toEqual(new Map([["freya", public_line]]));
-    const [view] = harness.provisioner.installs();
+    const view = defined(harness.provisioner.installs()[0]);
     expect(view.job.state).toBe("succeeded");
     expect(view.key_accepted).toBe(true);
     expect(view.hardware_config).toBe("{ ... }: { }\n");
@@ -376,8 +377,8 @@ describe("an install", () => {
     await restarted.provisioner.cycle();
 
     const [view] = restarted.provisioner.installs();
-    expect(view.job.state).toBe("failed");
-    expect(view.job.error).toBe("Exited with status 1");
+    expect(view?.job.state).toBe("failed");
+    expect(view?.job.error).toBe("Exited with status 1");
     expect(restarted.store.provisioned_agents()).toEqual([]);
     expect(restarted.accepted).toEqual([]);
   });
@@ -387,7 +388,7 @@ describe("an install", () => {
     await harness.provisioner.install(request);
     harness.agent.end(harness.agent.last_run("nixos-anywhere")!, "", 127);
     await harness.provisioner.cycle();
-    expect(harness.provisioner.installs()[0].job.error).toBe("nixos-anywhere is not installed on the server's host");
+    expect(harness.provisioner.installs()[0]?.job.error).toBe("nixos-anywhere is not installed on the server's host");
   });
 });
 
@@ -406,7 +407,7 @@ describe("a media build", () => {
     const [view] = harness.provisioner.media();
 
     expect(view).toMatchObject({ format: "iso", flake: "/srv/fleet", configuration: "freya", store_path: result });
-    expect(view.files).toEqual([{ path: "iso/nixos.iso", size: 9 }]);
+    expect(view?.files).toEqual([{ path: "iso/nixos.iso", size: 9 }]);
     expect(harness.provisioner.media_download(outcome.job_id!, "iso/nixos.iso")).toEqual({ file: join(result, "iso", "nixos.iso"), name: "nixos.iso" });
     expect(harness.provisioner.media_download(outcome.job_id!, "iso/outside")).toHaveProperty("error");
     expect(harness.provisioner.media_download(outcome.job_id!, "../../etc/passwd")).toHaveProperty("error");
@@ -429,7 +430,7 @@ describe("a media build", () => {
     harness.agent.end(run, `${announcement(run.operation)}${mark_line(run.operation, media_mark, result)}${forged}`, 0);
     await harness.provisioner.cycle();
 
-    expect(harness.provisioner.media()[0].store_path).toBe(result);
+    expect(harness.provisioner.media()[0]?.store_path).toBe(result);
   });
 
   it("reads the hardware configuration only between lines with its run's token", () => {

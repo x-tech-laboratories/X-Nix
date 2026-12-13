@@ -95,9 +95,9 @@ export async function evaluate_toplevel(context: Context, nix: string[], install
   return { exit_code: 0, stdout: output.stdout.trim(), stderr: derived.stderr, drv };
 }
 
-// The nix-store installed beside this nix.
+// The nix-store installed beside this nix, or the one on the PATH when no nix is named.
 export function nix_store_of(nix: string[]): string {
-  return nix[0].replace(/nix$/, "nix-store");
+  return (nix[0] ?? "nix").replace(/nix$/, "nix-store");
 }
 
 // The locked reference `nix flake metadata --json` names, fixed at the revision it fetched, or null when it names none.

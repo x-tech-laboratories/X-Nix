@@ -224,6 +224,6 @@ describe("superseding a cache's jobs", () => {
     await harness.cache.supersede(newer);
 
     expect(harness.store.job(id)!.state).toBe("running");
-    expect(harness.agent.long_runs[0].stopped).toBe(false);
+    expect(harness.agent.long_runs[0]?.stopped).toBe(false);
   });
 });

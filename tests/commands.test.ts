@@ -18,6 +18,7 @@ import { generation_of, parse_probe, reboot_required } from "../src/server/nixos
 import { unfetchable_exit_code, type BuildOperation, type EvaluateOperation, type GithubUpdateOperation, type LocalUpdateOperation, type Operation } from "../src/shared/operations.ts";
 import { current_closure, orbit_settings } from "./fake_agent.ts";
 import { fake_context } from "./helpers/agent_context.ts";
+import { defined } from "./helpers/defined.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -64,7 +65,7 @@ describe("the evaluation", () => {
     await evaluate(context, inner<EvaluateOperation>(eval_operation(settings(), "ridge")));
 
     expect(ran.every((argv) => argv.includes("--no-write-lock-file"))).toBe(true);
-    expect(ran[1].at(-1)).toBe('/etc/nixos#nixosConfigurations."ridge".config.system.build.toplevel');
+    expect(ran[1]?.at(-1)).toBe('/etc/nixos#nixosConfigurations."ridge".config.system.build.toplevel');
   });
 
   it("fetches a remote flake once and evaluates the locked reference that read names, so the revision reported is the one evaluated", async () => {
@@ -95,7 +96,7 @@ describe("the evaluation", () => {
     for (const flake of [`github:owner/config/${commit}`, `github:owner/config?rev=${commit}`, `git+https://git.example/config?ref=main&rev=${commit}`]) {
       expect(inner<EvaluateOperation>(eval_operation(settings({ flake }), "host")).refresh).toBe(false);
       expect(build_operation(settings({ flake }), "host").refresh).toBe(false);
-      expect(rebuild_steps(settings({ flake }), "switch")[0].argv).not.toContain("--refresh");
+      expect(defined(rebuild_steps(settings({ flake }), "switch")[0]).argv).not.toContain("--refresh");
     }
     expect(inner<EvaluateOperation>(eval_operation(settings({ flake: "github:owner/config?ref=v1.2" }), "host")).refresh).toBe(true);
   });
@@ -178,7 +179,7 @@ describe("the evaluation", () => {
 // ── Switch ───────────────────────────────────────────────────────────────────
 
 describe("the switch", () => {
-  const argv = (values: Record<string, unknown> = {}, mode: "switch" | "boot" = "switch") => rebuild_steps(settings({ build_progress: false, ...values }), mode)[0].argv;
+  const argv = (values: Record<string, unknown> = {}, mode: "switch" | "boot" = "switch") => defined(rebuild_steps(settings({ build_progress: false, ...values }), mode)[0]).argv;
 
   it("switches to the flake, naming the configuration when set", () => {
     expect(argv()).toEqual(["sudo", "-n", "nixos-rebuild", "switch", "--flake", "/etc/nixos"]);
@@ -285,7 +286,7 @@ describe("the build", () => {
     expect(ran[0]).toContain("--no-link");
     expect(ran[0]).toContain("--keep-going");
     expect(ran[0]).toContain("--refresh");
-    expect(ran[0].at(-1)).toBe('github:owner/config#nixosConfigurations."ridge".config.system.build.toplevel');
+    expect(ran[0]?.at(-1)).toBe('github:owner/config#nixosConfigurations."ridge".config.system.build.toplevel');
   });
 
   it("takes its arguments from build_args", () => {
@@ -370,7 +371,7 @@ describe("the update", () => {
     writeFileSync(join(checkout, "flake.lock"), "old");
     const operation = update_operation(flake({ url: checkout, require_sudo: false, check_update: "evaluate" }), [...attributes, "packages.x86_64-linux.tool"]).operation as LocalUpdateOperation;
     // nix writes the new lock where it is told to.
-    const lock_of = (argv: string[]) => (argv.includes("--output-lock-file") ? void writeFileSync(argv[argv.indexOf("--output-lock-file") + 1], "new") : undefined);
+    const lock_of = (argv: string[]) => (argv.includes("--output-lock-file") ? void writeFileSync(defined(argv[argv.indexOf("--output-lock-file") + 1]), "new") : undefined);
     const failing = fake_context((argv) => (lock_of(argv), argv.includes("eval") && argv.at(-1)!.includes("tool") ? { exit_code: 1 } : {}));
 
     expect(await local_update(failing.context, operation)).toBe(1);
@@ -380,7 +381,7 @@ describe("the update", () => {
 
     const passing = fake_context((argv) => lock_of(argv) ?? {});
     expect(await local_update(passing.context, operation)).toBe(0);
-    const [update, check] = passing.ran;
+    const [update = [], check] = passing.ran;
     const new_lock = update[update.indexOf("--output-lock-file") + 1];
     expect(check).toEqual([...nix, "eval", "--raw", "--no-write-lock-file", "--reference-lock-file", new_lock, `${checkout}#${attributes[0]}.drvPath`]);
     expect(passing.ran.at(-1)).toEqual(["cp", "-T", new_lock, `${checkout}/flake.lock`]);
@@ -533,8 +534,8 @@ describe("the update", () => {
 
       expect(ran.filter((argv) => argv.includes("push"))).toEqual([["git", "-C", expect.any(String), "push", "--force", "origin", "HEAD:refs/heads/x-nix/flake-update"]]);
       const [listed, opened] = github_api.requests;
-      expect(listed.url).toBe("https://api.github.com/repos/owner/config/pulls?state=open&head=owner%3Ax-nix%2Fflake-update&base=main");
-      expect(listed.headers.authorization).toBe("Bearer test-token");
+      expect(listed?.url).toBe("https://api.github.com/repos/owner/config/pulls?state=open&head=owner%3Ax-nix%2Fflake-update&base=main");
+      expect(listed?.headers.authorization).toBe("Bearer test-token");
       expect(opened).toMatchObject({ method: "POST", body: { title: "chore(flake): update inputs", body: "- nixpkgs", head: "x-nix/flake-update", base: "main" } });
       expect(output().trim().split("\n").at(-1)).toBe("Opened pull request https://github.com/owner/config/pull/8");
       expect(output()).not.toContain("test-token");
@@ -589,7 +590,7 @@ describe("an access_tokens_file", () => {
 
     expect(metadata_operation(flake(tokens))).toMatchObject({ kind: "nix_config", file, operation: { kind: "programs" } });
     expect(update).toMatchObject({ kind: "nix_config", file });
-    expect((inner_config(update) as { steps: { argv: string[] }[] }).steps[0].argv.slice(0, 3)).toEqual(["sudo", "-n", "--preserve-env=NIX_CONFIG"]);
+    expect((inner_config(update) as { steps: { argv: string[] }[] }).steps[0]?.argv.slice(0, 3)).toEqual(["sudo", "-n", "--preserve-env=NIX_CONFIG"]);
     expect(inner_config(update_operation(flake({ ...tokens, url: "github:owner/config", push_ssh_key: "/k" })).operation).kind).toBe("github_update");
     expect(metadata_operation(flake()).kind).toBe("programs");
   });
@@ -614,7 +615,7 @@ function inner_config(operation: Operation): Operation {
 
 describe("the flake's metadata read", () => {
   it("fetches a remote flake afresh, and reads a local one from disk", () => {
-    const argv = (values: Record<string, unknown>) => (metadata_operation(flake(values)) as { steps: { argv: string[] }[] }).steps[0].argv;
+    const argv = (values: Record<string, unknown>) => defined((metadata_operation(flake(values)) as { steps: { argv: string[] }[] }).steps[0]).argv;
 
     expect(argv({ url: "github:owner/config" })).toEqual([...nix, "flake", "metadata", "--json", "--no-write-lock-file", "--refresh", "github:owner/config"]);
     expect(argv({})).not.toContain("--refresh");
@@ -632,7 +633,7 @@ describe("a flake in the config", () => {
     });
 
     expect(config.deployments.map(({ flake, flake_id }) => [flake, flake_id])).toEqual([["github:owner/config", "fleet"], ["github:owner/own", null]]);
-    expect([config.caches[0].flake, config.caches[0].flake_id]).toEqual(["github:owner/config", "fleet"]);
+    expect([config.caches[0]?.flake, config.caches[0]?.flake_id]).toEqual(["github:owner/config", "fleet"]);
   });
 
   it("needs a url and an id no deployment or cache takes", () => {
@@ -681,7 +682,7 @@ describe("a host in the config", () => {
     expect(config.deployments.map(({ id, magic_rollback, confirm_timeout }) => [id, magic_rollback, confirm_timeout])).toEqual([
       ["own", true, 120], ["tide", true, 30], ["loki", false, 30], ["orbit", false, 30], ["hearth", true, 30],
     ]);
-    expect(parse_config({ deployments: [{ id: "own", host: "hearth" }] }, "hearth").deployments[0].confirm_timeout).toBe(120);
+    expect(parse_config({ deployments: [{ id: "own", host: "hearth" }] }, "hearth").deployments[0]?.confirm_timeout).toBe(120);
   });
 
   it("runs one deployment, counting a deployment that names no host as the server's own", () => {

@@ -11,7 +11,7 @@ import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useState } from "react";
 import { api, type ClosurePath, type ClosureTree, type Host } from "../api.ts";
 import { store_path_name as path_name } from "../../shared/text.ts";
-import { closure_title, opened_after, shown_rows, type PathRow } from "../closure_rows.ts";
+import { closure_title, opened_after, row_path, shown_rows, type PathRow } from "../closure_rows.ts";
 
 // How many paths the largest-paths table lists.
 const largest_count = 25;
@@ -52,6 +52,7 @@ export function ClosureView({ host_name, generation, which }: { host_name: strin
 
 function ClosureBody({ tree }: { tree: ClosureTree }) {
   const root = tree.paths[0];
+  if (root === undefined) return <p className="muted">The closure has no paths.</p>;
   const largest = [...tree.paths].sort((first, second) => second.nar_size - first.nar_size).slice(0, largest_count);
   return <>
     <Tiles>
@@ -95,18 +96,18 @@ function LargestMeters({ largest, root }: { largest: ClosurePath[]; root: Closur
 function ClosureTreeView({ tree }: { tree: ClosureTree }) {
   const [opened, set_opened] = useState<ReadonlySet<string>>(() => new Set(["0"]));
   const rows = shown_rows(tree, opened);
-  const has_references = (row: PathRow) => tree.paths[row.index].references.length > 0;
+  const has_references = (row: PathRow) => row_path(tree, row).references.length > 0;
   const collapsed = new Set(rows.filter((row) => has_references(row) && !opened.has(row.id)).map((row) => row.id));
   return (
     <Tree
       items={rows}
       label="Dependency tree"
-      name_of={(row) => path_name(tree.paths[row.index].path)}
+      name_of={(row) => path_name(row_path(tree, row).path)}
       has_children={has_references}
       collapsed={collapsed}
       on_collapsed_change={(next) => set_opened(opened_after(opened, rows, next, has_references))}
       render_item={(row) => {
-        const path = tree.paths[row.index];
+        const path = row_path(tree, row);
         return <>
           <span className="tree-name" title={path.path}>{path_name(path.path)}</span>
           <span className="muted small closure-sizes">{`${bytes(path.nar_size)} · ${bytes(path.closure_size)}`}</span>

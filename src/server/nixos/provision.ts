@@ -21,6 +21,7 @@ export { hardware_mark, media_mark, missing_tool_exit_code, nix_string } from ".
 export { media_formats, type MediaFormat } from "../../shared/action_ids.ts";
 import type { MediaFormat } from "../../shared/action_ids.ts";
 import type { InstallRequest, InstallRecord } from "../../shared/api_types.ts";
+import { before } from "../../shared/text.ts";
 export type { InstallRequest, InstallRecord } from "../../shared/api_types.ts";
 
 // What a media build's output says it builds.
@@ -88,7 +89,7 @@ const flake_query_keys = new Set(["ref", "rev", "allRefs", "dir", "host"]);
 function flake_key(flake: string): string {
   const repository = repository_of(flake);
   if (repository !== null) return repository.repository;
-  return without_trailing_slashes(flake.split("?", 1)[0]);
+  return without_trailing_slashes(before(flake, "?"));
 }
 
 // A prefix entry as the allowlist compares it, keyed with a stand-in repository name that is then cut off again.

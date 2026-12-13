@@ -27,3 +27,22 @@ export function finite_number(value: unknown): number | null {
 export function last_output_line(output: string, keep: (line: string) => boolean = () => true): string | null {
   return output.split("\n").map((line) => line.trim()).filter((line) => line !== "" && keep(line)).pop() ?? null;
 }
+
+// The text before the first `separator` and the text after it, which is "" when the separator is not in the text.
+export function split_once(text: string, separator: string): [string, string] {
+  const at = text.indexOf(separator);
+  return at === -1 ? [text, ""] : [text.slice(0, at), text.slice(at + separator.length)];
+}
+
+// The text before the first `separator`, or all of it when the separator is not there.
+export function before(text: string, separator: string): string {
+  return split_once(text, separator)[0];
+}
+
+// The text a capture group matched. Only for a group outside any optional part of its pattern, which takes part in
+// every match; it throws when the group took no part, so a pattern edited to make it optional fails loudly.
+export function group(match: RegExpExecArray | RegExpMatchArray, index: number): string {
+  const text = match[index];
+  if (text === undefined) throw new Error(`Capture group ${index} of ${String(match[0])} took no part in the match`);
+  return text;
+}

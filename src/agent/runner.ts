@@ -23,6 +23,10 @@ const fetcher_lock_check_in_milliseconds = 60_000;
 // ── Run ──────────────────────────────────────────────────────────────────────
 
 const folder = process.argv[2];
+if (folder === undefined) {
+  process.stderr.write("Give the run's folder as the only argument\n");
+  process.exit(2);
+}
 const plan = JSON.parse(readFileSync(join(folder, plan_file), "utf8")) as RunPlan;
 const stdin = plan.stdin ? await text(process.stdin) : null;
 const out = openSync(join(folder, "out"), "a");

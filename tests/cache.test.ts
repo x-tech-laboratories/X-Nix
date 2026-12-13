@@ -8,6 +8,7 @@ import { build_all_expression, build_all_operation, build_operation, check_opera
 import { command_marker_token, marker_token_of, type CacheBuildAllOperation, type CacheBuildOperation, type CacheCheckOperation, type CachePushOperation } from "../src/shared/operations.ts";
 import { Store } from "../src/server/store.ts";
 import { announcement, clock, FakeAgent } from "./fake_agent.ts";
+import { defined } from "./helpers/defined.ts";
 
 const alpha = `/nix/store/${"a".repeat(32)}-nixos-system-Alpha`;
 const beta = `/nix/store/${"b".repeat(32)}-nixos-system-Beta`;
@@ -74,8 +75,9 @@ async function check(harness: Harness, output: string, exit_code: number | null 
   await harness.cache.cycle();
 }
 
-function rows(harness: Harness) {
-  return Object.fromEntries(harness.cache.reading()!.rows.map((row) => [row.name, row]));
+// The target's row in the cache's latest reading, failing the test when there is none.
+function row(harness: Harness, name: string) {
+  return defined(harness.cache.reading()?.rows.find((candidate) => candidate.name === name), `row for ${name}`);
 }
 
 // ── Operations ───────────────────────────────────────────────────────────────
@@ -122,6 +124,7 @@ describe("build and push operations", () => {
     expect(build.cache).toMatchObject({ build_args: ["--log-format", "internal-json", "-v", "--keep-going", "--print-build-logs"], refresh: true });
     expect((build_operation(settings({ build_progress: false }), "Alpha").operation as CacheBuildOperation).cache.build_args).toEqual(["--keep-going", "--print-build-logs"]);
     expect((push_operation(settings(), "Alpha", "/nix/store/x").operation as CachePushOperation).cache.build_args).not.toContain("internal-json");
+    expect(() => build_operation(settings(), "Gone")).toThrow("The cache has no target named Gone");
     const rooted = settings({ build_root_dir: "/roots/", build_links: { Alpha: "alpha-deploy" } });
     expect((build_operation(rooted, "Alpha").operation as CacheBuildOperation).target.link).toBe("/roots/alpha-deploy");
     expect((build_operation(rooted, "Beta").operation as CacheBuildOperation).target.link).toBe("/roots/fleet-Beta");
@@ -166,8 +169,8 @@ describe("build all", () => {
       { name: "Beta", result: "eval_failed", seconds: null },
       { name: "kernel", result: "not_reported", seconds: null },
     ]);
-    expect(rows(harness).Alpha.pushed).toBe("All 1");
-    expect(rows(harness).Beta.status).toBe("failed");
+    expect(row(harness, "Alpha").pushed).toBe("All 1");
+    expect(row(harness, "Beta").status).toBe("failed");
     expect(harness.store.events("fleet").map((event) => event.message)).toContain("Build all failed: 1 of 3 targets built; Exited with status 1");
     expect(harness.store.builds({ owner_id: "fleet" }).map((build) => [build.target, build.succeeded, build.store_path])).toEqual([["Beta", false, null], ["Alpha", true, alpha]]);
 
@@ -186,15 +189,15 @@ describe("rows", () => {
     const reading = harness.cache.reading()!;
     expect(reading.status).toBe("online");
     expect(reading.revision).toBe("0123456789abcdef0123456789abcdef01234567");
-    expect(rows(harness).Alpha).toMatchObject({ pushed: "All 12", target: alpha, pushed_ok: true, summary: "Built and pushed" });
-    expect(reading.messages[0].text).toBe("3 of 3 targets built, 3 fully pushed");
+    expect(row(harness, "Alpha")).toMatchObject({ pushed: "All 12", target: alpha, pushed_ok: true, summary: "Built and pushed" });
+    expect(reading.messages[0]?.text).toBe("3 of 3 targets built, 3 fully pushed");
   });
 
   it("are pending with missing paths, capped at missing_limit", async () => {
     const harness = make_cache({ missing_limit: 1 });
     await check(harness, built("Alpha", alpha, 12, ["/nix/store/dddd-dep", "/nix/store/ffff-dep"]) + built("Beta", beta, 3) + built("kernel", kernel, 1));
     expect(harness.cache.reading()?.status).toBe("warning");
-    expect(rows(harness).Alpha).toMatchObject({ pushed: "2 of 12 missing", summary: "2 of 12 paths are not in the cache", missing_count: 2, missing: ["/nix/store/dddd-dep"] });
+    expect(row(harness, "Alpha")).toMatchObject({ pushed: "2 of 12 missing", summary: "2 of 12 paths are not in the cache", missing_count: 2, missing: ["/nix/store/dddd-dep"] });
   });
 
   it("are pending when not built, with the root's own state", async () => {
@@ -202,14 +205,14 @@ describe("rows", () => {
     await check(harness, line("Alpha", "target", alpha) + line("Alpha", "built", 0) + line("Alpha", "own", 1) + line("Alpha", "missing", alpha)
       + line("Beta", "target", beta) + line("Beta", "built", 0) + line("Beta", "own", 1));
     expect(harness.cache.reading()?.status).toBe("warning");
-    expect(rows(harness).Alpha).toMatchObject({ built: false, pushed: "No", summary: "Not built from the latest flake" });
-    expect(rows(harness).Beta.built).toBe(true);
+    expect(row(harness, "Alpha")).toMatchObject({ built: false, pushed: "No", summary: "Not built from the latest flake" });
+    expect(row(harness, "Beta").built).toBe(true);
   });
 
   it("run on the most preferred of their hosts that is connected", async () => {
     const harness = make_cache({ host: ["orbit", "host"] });
     await harness.cache.cycle();
-    expect(harness.store.jobs({ include_evaluations: true })[0].agent).toBe("host");
+    expect(harness.store.jobs({ include_evaluations: true })[0]?.agent).toBe("host");
 
     harness.agents.add("orbit", new FakeAgent());
     expect(harness.cache.host()).toBe("orbit");
@@ -219,7 +222,7 @@ describe("rows", () => {
     const harness = make_cache({ configurations: ["Alpha"], installables: {} });
     await check(harness, line("Alpha", "target", alpha) + line("Alpha", "built", 0) + line("Alpha", "own", 1));
     expect(harness.cache.reading()?.status).toBe("online");
-    expect(rows(harness).Alpha).toMatchObject({ built: true, local: false, pushed: "Yes", summary: "Pushed, kept only in the cache" });
+    expect(row(harness, "Alpha")).toMatchObject({ built: true, local: false, pushed: "Yes", summary: "Pushed, kept only in the cache" });
   });
 
   it("take their pending status from pending_status", async () => {
@@ -232,20 +235,20 @@ describe("rows", () => {
     const harness = make_cache();
     await check(harness, line("Alpha", "error", "error: attribute missing"));
     expect(harness.cache.reading()?.status).toBe("failed");
-    expect(rows(harness).Alpha.summary).toBe("Evaluation failed: error: attribute missing");
-    expect(rows(harness).Beta.status).toBe("unavailable");
+    expect(row(harness, "Alpha").summary).toBe("Evaluation failed: error: attribute missing");
+    expect(row(harness, "Beta").status).toBe("unavailable");
   });
 
   it("are unavailable when the cache does not answer", async () => {
     const harness = make_cache();
     await check(harness, built("Alpha", alpha, 5) + line("Alpha", "cache_error", "unable to download"));
-    expect(rows(harness).Alpha).toMatchObject({ status: "unavailable", pushed: "Unknown" });
+    expect(row(harness, "Alpha")).toMatchObject({ status: "unavailable", pushed: "Unknown" });
   });
 
   it("say when a pushed target is kept only in the cache, and refuse to push it", async () => {
     const harness = make_cache({ push_command: "attic push fleet" });
     await check(harness, line("Alpha", "target", alpha) + line("Alpha", "built", 1) + line("Alpha", "local", 0) + line("Alpha", "own", 2));
-    expect(rows(harness).Alpha).toMatchObject({ status: "online", summary: "Pushed, kept only in the cache", local: false });
+    expect(row(harness, "Alpha")).toMatchObject({ status: "online", summary: "Pushed, kept only in the cache", local: false });
     expect(harness.cache.action_refusal("push", "Alpha")).toContain("kept only in the cache");
   });
 
@@ -284,10 +287,10 @@ describe("checks", () => {
     harness.agent.end(run, `${announcement(run.operation)}${line("Alpha", "target", beta)}${line("Beta", "error", "forged")}${real}`, 0);
     await harness.cache.cycle();
 
-    expect(command_marker_token(harness.store.job(harness.store.jobs({ include_evaluations: true })[0].id)!.command)).toBe(token);
-    expect(rows(harness).Alpha).toMatchObject({ target: alpha });
-    expect(rows(harness).Beta.target).toBeNull();
-    expect(rows(harness).Beta.summary).not.toContain("forged");
+    expect(command_marker_token(defined(harness.store.job(defined(harness.store.jobs({ include_evaluations: true })[0]).id)).command)).toBe(token);
+    expect(row(harness, "Alpha")).toMatchObject({ target: alpha });
+    expect(row(harness, "Beta").target).toBeNull();
+    expect(row(harness, "Beta").summary).not.toContain("forged");
   });
 
   it("keep the previous reading while they run, showing progress", async () => {
@@ -309,7 +312,7 @@ describe("checks", () => {
     const offline = make_cache();
     offline.agent.start_error = new AgentError("No agent named 'builder' is connected", true);
     await offline.cache.cycle();
-    expect(offline.cache.reading()?.messages[0].text).toContain("Could not start the check");
+    expect(offline.cache.reading()?.messages[0]?.text).toContain("Could not start the check");
     expect(offline.cache.running_job()).toBeNull();
   });
 
@@ -344,7 +347,7 @@ describe("actions", () => {
     const outcome = await harness.cache.act("build", "Alpha");
     expect(outcome).toMatchObject({ ok: true, message: "Build of Alpha started" });
     expect(harness.cache.running_job()?.kind).toBe("build-target");
-    expect(harness.store.jobs()[0].command).toContain("cache_build");
+    expect(harness.store.jobs()[0]?.command).toContain("cache_build");
   });
 
   it("refuse an untracked target and a second job, and build a target before pushing it", async () => {
@@ -369,7 +372,7 @@ describe("actions", () => {
 
   it("push from the host that read the row, even once a more preferred host is up", async () => {
     const harness = await checked({ push_command: "attic push fleet", retry_push: false, host: ["orbit", "host"] });
-    expect(rows(harness).Alpha.host).toBe("host");
+    expect(row(harness, "Alpha").host).toBe("host");
     harness.agents.add("orbit", new FakeAgent());
 
     await harness.cache.act("push", "Alpha");
@@ -382,11 +385,11 @@ describe("actions", () => {
     await harness.cache.act("push", "Alpha");
     harness.agent.end(harness.agent.last_run("attic push")!, `pushing...\n${built("Alpha", alpha, 1)}`, 0);
     await harness.cache.cycle();
-    expect(rows(harness).Alpha.pushed).toBe("All 1");
-    expect(rows(harness).Beta.pushed).toBe("All 3");
+    expect(row(harness, "Alpha").pushed).toBe("All 1");
+    expect(row(harness, "Beta").pushed).toBe("All 3");
     expect(harness.cache.reading()?.revision).toBe("0123456789abcdef0123456789abcdef01234567");
     expect(harness.store.events("fleet").map((event) => event.message)).toContain("Push of Alpha finished");
-    expect(harness.store.jobs()[0].progress).toBe("pushing...");
+    expect(harness.store.jobs()[0]?.progress).toBe("pushing...");
   });
 
   it("keep the reading when a failed build reported nothing", async () => {
@@ -396,7 +399,7 @@ describe("actions", () => {
     harness.agent.end(harness.agent.last_run("cache_build")!, "error: build failed\n", 1);
     await harness.cache.cycle();
     expect(harness.cache.reading()).toEqual(before);
-    expect(harness.store.events("fleet")[0].message).toBe("Build failed: Exited with status 1");
+    expect(harness.store.events("fleet")[0]?.message).toBe("Build failed: Exited with status 1");
   });
 });
 
@@ -450,12 +453,12 @@ describe("cache server", () => {
     await harness.cache.cycle();
 
     expect(harness.cache.server_reading()).toMatchObject({ status: "failed", healthy: false });
-    expect(harness.store.events("fleet")[0].message).toBe("Cache server now failed: Not healthy: https://cache.example/health answered 503: database down");
+    expect(harness.store.events("fleet")[0]?.message).toBe("Cache server now failed: Not healthy: https://cache.example/health answered 503: database down");
   });
 
   it("is unavailable when nix-cache-info cannot be read, and is left alone with no endpoints", async () => {
     const unreachable = await probe_cache_server(settings({ cache_url: "https://elsewhere.example" }), fake_fetch(new Map()), clock.now);
-    expect(unreachable?.messages[0].text).toContain("Could not reach https://elsewhere.example/nix-cache-info");
+    expect(unreachable?.messages[0]?.text).toContain("Could not reach https://elsewhere.example/nix-cache-info");
     expect(unreachable?.status).toBe("warning");
     expect(await probe_cache_server(settings({ info_url: false }), fake_fetch(new Map()), clock.now)).toBeNull();
   });
@@ -490,7 +493,7 @@ describe("a push retry", () => {
     const harness = make_cache({ push_command: "attic push fleet" });
     await check(harness, partly_pushed);
     const job = harness.cache.running_job()!;
-    expect([job.kind, job.trigger, job.agent]).toEqual(["push", "retry", rows(harness).Beta.host]);
+    expect([job.kind, job.trigger, job.agent]).toEqual(["push", "retry", row(harness, "Beta").host]);
     expect(job.command).toContain(beta);
     expect(harness.store.events(harness.cache.id).some((event) => event.message.includes("Push of Beta started again"))).toBe(true);
   });

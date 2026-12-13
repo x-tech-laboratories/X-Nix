@@ -136,8 +136,9 @@ function make_folder(path: string, mode: number): void {
 
 // Builds the medium with a link in the media folder that roots it, then prints the store path the link points to.
 export async function media(context: Context, operation: MediaOperation): Promise<number> {
-  if ((await on_path(operation.nix[0])) === null) {
-    context.out.write(`${operation.nix[0]} is not on this host's PATH\n`);
+  const [nix = "nix"] = operation.nix;
+  if ((await on_path(nix)) === null) {
+    context.out.write(`${nix} is not on this host's PATH\n`);
     return missing_tool_exit_code;
   }
   mkdirSync(operation.media_root_dir, { recursive: true });

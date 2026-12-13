@@ -24,20 +24,12 @@ import { command_marker_token } from "../shared/operations.ts";
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
 export { fleet_action_ids, type FleetActionId } from "../shared/action_ids.ts";
-import { fleet_action_ids, type FleetActionId } from "../shared/action_ids.ts";
 import type { FleetHostState, FleetHost, StageGate, FleetRun, FleetOutcome } from "../shared/api_types.ts";
+import type { NixRouteArguments } from "../shared/route_types.ts";
 export type { FleetHostState, FleetRunState, FleetHost, StageGate, FleetRun, FleetOutcome } from "../shared/api_types.ts";
 
-export interface FleetRequest {
-  action?: unknown;
-  selector?: unknown;
-  ids?: unknown;
-  staged?: unknown;
-  stages?: unknown;
-  parallel?: unknown;
-  soak?: unknown;
-  approve?: unknown;
-}
+// A fleet run asked for, as the route table's schema for start_fleet_run lets it through.
+export type FleetRequest = NixRouteArguments<"start_fleet_run">["Body"];
 
 export interface FleetOptions {
   store: Store;
@@ -86,8 +78,8 @@ export function glob_matches(glob: string, text: string): boolean {
   let star_index = -1;
   let star_text_index = 0;
   while (text_index < text.length) {
-    const wanted = glob_index < glob.length ? glob[glob_index] : null;
-    const character = text[text_index];
+    const wanted = glob_index < glob.length ? glob.charAt(glob_index) : null;
+    const character = text.charAt(text_index);
     const one_fits = wanted === "?" ? !line_terminators.has(character) : wanted !== "*" && wanted === character;
     if (one_fits) {
       glob_index++;
@@ -95,7 +87,7 @@ export function glob_matches(glob: string, text: string): boolean {
     } else if (wanted === "*") {
       star_index = ++glob_index;
       star_text_index = text_index;
-    } else if (star_index !== -1 && !line_terminators.has(text[star_text_index])) {
+    } else if (star_index !== -1 && !line_terminators.has(text.charAt(star_text_index))) {
       glob_index = star_index;
       text_index = ++star_text_index;
     } else {
@@ -172,17 +164,16 @@ export class Fleet {
   // Checks the request, keeps the new run and starts its first hosts.
   async start(request: FleetRequest, started_by = "manual"): Promise<FleetOutcome> {
     const refuse = (message: string): FleetOutcome => ({ ok: false, message, run: null });
-    const action = request.action as FleetActionId;
-    if (!fleet_action_ids.includes(action)) return refuse(`No fleet action named '${String(request.action)}'`);
+    const { action } = request;
     let picked: Deployment[];
     let selector: string;
-    if (Array.isArray(request.ids)) {
-      const unknown = request.ids.find((id) => typeof id !== "string" || !this.deployments.has(id));
-      if (unknown !== undefined) return refuse(`No deployment named '${String(unknown)}'`);
-      const ids = new Set(request.ids as string[]);
+    if (request.ids !== undefined) {
+      const unknown = request.ids.find((id) => !this.deployments.has(id));
+      if (unknown !== undefined) return refuse(`No deployment named '${unknown}'`);
+      const ids = new Set(request.ids);
       picked = [...this.deployments.values()].filter((deployment) => ids.has(deployment.id));
       selector = picked.map((deployment) => deployment.id).join(" ");
-    } else if (typeof request.selector === "string" && request.selector.trim() !== "") {
+    } else if (request.selector !== undefined && request.selector.trim() !== "") {
       selector = request.selector.trim();
       const problem = selector_problem(selector);
       if (problem !== null) return refuse(problem);
@@ -191,23 +182,18 @@ export class Fleet {
       return refuse("Pick deployments with a selector such as \"web-* @canary\", or a list of ids");
     }
     if (picked.length === 0) return refuse(`No deployment matches ${selector}`);
-    const parallel = request.parallel === undefined || request.parallel === null ? this.settings.parallel : Number(request.parallel);
-    if (!Number.isInteger(parallel) || parallel < 1) return refuse("`parallel` must be a whole number of at least 1");
+    const parallel = request.parallel ?? this.settings.parallel;
     const staged = request.staged === true;
     let stages: string[] = [];
     if (staged) {
-      if (request.stages !== undefined && request.stages !== null && (!Array.isArray(request.stages) || !request.stages.every((stage) => typeof stage === "string"))) {
-        return refuse("`stages` must be a list of selectors");
-      }
-      if (Array.isArray(request.stages) && request.stages.length > max_selector_terms) return refuse(`A run may name at most ${max_selector_terms} stages`);
-      const stage_problem = ((request.stages as string[] | undefined) ?? []).map(selector_problem).find((problem) => problem !== null);
+      if ((request.stages?.length ?? 0) > max_selector_terms) return refuse(`A run may name at most ${max_selector_terms} stages`);
+      const stage_problem = (request.stages ?? []).map(selector_problem).find((problem) => problem !== null);
       if (stage_problem !== undefined) return refuse(stage_problem);
-      stages = ((request.stages as string[] | undefined) ?? this.settings.stages).map((stage) => stage.trim()).filter(Boolean);
+      stages = (request.stages ?? this.settings.stages).map((stage) => stage.trim()).filter(Boolean);
     }
     const soak = soak_of(request.soak, this.settings.soak);
     if (soak === null) return refuse("`soak` must be a duration such as \"15m\", or a number of seconds");
-    if (request.approve !== undefined && request.approve !== null && typeof request.approve !== "boolean") return refuse("`approve` must be true or false");
-    const approve = (request.approve as boolean | null | undefined) ?? this.settings.approve_stages;
+    const approve = request.approve ?? this.settings.approve_stages;
 
     const now = this.now();
     const hosts = picked.map((deployment, index): FleetHost => ({
@@ -496,10 +482,9 @@ export class Fleet {
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 // A run's soak in seconds: a duration such as "15m", a number of seconds, the settings' when absent, or null when malformed.
-function soak_of(value: unknown, fallback: number): number | null {
-  if (value === undefined || value === null || value === "") return fallback;
+function soak_of(value: string | number | undefined, fallback: number): number | null {
+  if (value === undefined || value === "") return fallback;
   if (typeof value === "number") return Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
-  if (typeof value !== "string") return null;
   try {
     return parse_duration(value, "soak");
   } catch {

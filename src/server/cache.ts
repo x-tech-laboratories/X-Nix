@@ -293,9 +293,9 @@ export class Cache {
       if (refusal !== null) return { ok: false, message: refusal, job_id: null };
       const row = this.reading()?.rows.find((candidate) => candidate.name === name);
       // A target not built here from the latest flake has nothing here to push, so it is built, and the build pushes it.
-      const pushable = row?.built === true && row.target !== null;
-      const runs: CacheActionId = action === "push" && !pushable ? "build" : action;
-      const operation = runs === "build" ? build_operation(this.settings, name) : push_operation(this.settings, name, row!.target!);
+      const built = row?.built === true ? row.target : null;
+      const runs: CacheActionId = action === "push" && built === null ? "build" : action;
+      const operation = runs === "push" && built !== null ? push_operation(this.settings, name, built) : build_operation(this.settings, name);
       const what = `${action_words[runs]} of ${name}`;
       // A push runs where the target was built, which may not be the host the cache would pick now.
       const launched = await this.launch(action_kinds[runs], operation, trigger, runs === "push" ? row!.host : undefined);
@@ -340,8 +340,10 @@ export class Cache {
       if (job.kind === "check") return;
       const operation = operation_of(job.command);
       const target = operation === null ? undefined : (innermost(operation) as { target?: { name?: string } }).target?.name;
-      if (job.kind === "build-target" && target === undefined) return;
-      const again = job.kind === "build-all" ? build_all_operation(this.settings) : build_operation(this.settings, target!);
+      // A target no longer tracked, since the settings changed, is not built again.
+      const tracked = targets(this.settings).some(([name]) => name === target);
+      if (job.kind === "build-target" && (target === undefined || !tracked)) return;
+      const again = job.kind === "build-all" || target === undefined ? build_all_operation(this.settings) : build_operation(this.settings, target);
       const what = job.kind === "build-all" ? "Build all" : `Build of ${target}`;
       const launched = await this.launch(job.kind, again, job.trigger, job.agent);
       if (launched.job_id === null) this.store.add_event(this.id, this.now(), "error", `Could not start the ${what.toLowerCase()} again: ${launched.error}`);

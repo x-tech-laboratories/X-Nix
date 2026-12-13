@@ -11,18 +11,18 @@ import { metrics_content_type, render_metrics } from "@x-tech-laboratories/x-app
 import { agent_gone_epoch, agent_statuses, server_key_view, type Hub } from "./agents/hub.ts";
 import { started_by } from "./auth.ts";
 import { download_refusal, locate_product, product_stream } from "./builds.ts";
-import { cache_action_ids, type Cache, type CacheActionId } from "./cache.ts";
+import type { Cache } from "./cache.ts";
 import { type DeploymentSettings, type TimeOfDay } from "./config.ts";
 import { action_ids, type ActionId, type Deployment } from "./deployment.ts";
 import type { Flake } from "./flake.ts";
 import { host_action_ids, type Host, type HostActionId } from "./host.ts";
-import type { FleetRequest } from "./fleet.ts";
+import { serve } from "./route_schema.ts";
 import type { Poller } from "./poller.ts";
 import { build_link, targets } from "./nixos/attic.ts";
 import { pushes_to_github } from "./nixos/commands.ts";
 import { github_repository } from "./nixos/flake.ts";
 import { collect_command } from "./nixos/garbage.ts";
-import { agent_snippet, media_formats, parse_install_request, type MediaFormat } from "./nixos/provision.ts";
+import { agent_snippet, parse_install_request } from "./nixos/provision.ts";
 import { metric_families, readiness, type Readiness } from "./metrics.ts";
 import { metric_names, sample_retention_in_seconds, type EventRow, type Job, type JobKind, type Metric, type Sample, type Store } from "./store.ts";
 import { agent_runs, forget_agent_run, stop_agent_run, stop_job, type AgentRunView } from "./runs.ts";
@@ -261,7 +261,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     return deployment;
   };
 
-  app.get("/api/health", async (): Promise<HealthAnswer> => ({ name: "X-Nix", version, server_name: server_name(), started_epoch }));
+  serve(app, "get_health", async (): Promise<HealthAnswer> => ({ name: "X-Nix", version, server_name: server_name(), started_epoch }));
 
   // Ready once the services started, the store answers and the poller keeps cycling; 503 with what is wrong otherwise.
   app.get("/api/ready", async (_request, reply): Promise<Readiness> => {
@@ -282,7 +282,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   });
 
   // Each host with a declared agent key, and whether its agent is connected.
-  app.get("/api/agents", async () => (options.hub === undefined ? [] : agent_statuses(options.hub)));
+  serve(app, "list_agents", async () => (options.hub === undefined ? [] : agent_statuses(options.hub)));
 
   // ── Hosts ────────────────────────────────────────────────────────────────
 
@@ -294,33 +294,31 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   // The server's own host counts as its own only when the server works on it itself rather than through its agent.
   const view_of = (host: Host) => host_view(host, poller, options.hub, options.agents?.has_own_agent === false ? null : server_name(), options.agents?.wake_failed_epoch(host.name) != null);
 
-  app.get("/api/hosts", async (): Promise<HostView[]> => [...poller.hosts.values()].map(view_of));
+  serve(app, "list_hosts", async (): Promise<HostView[]> => [...poller.hosts.values()].map(view_of));
 
-  app.get<{ Params: { name: string } }>("/api/hosts/:name", async (request, reply) => {
+  serve(app, "get_host", async (request, reply) => {
     const host = find_host(request.params.name, reply);
     return host === null ? reply : view_of(host);
   });
 
   // Reads the store and the boot entries now, unless a collection is running.
-  app.post<{ Params: { name: string } }>("/api/hosts/:name/refresh", async (request, reply) => {
+  serve(app, "refresh_host", async (request, reply) => {
     const host = find_host(request.params.name, reply);
     if (host === null) return reply;
     await poller.refresh(host);
     return view_of(host);
   });
 
-  app.post<{ Params: { name: string; action: string } }>("/api/hosts/:name/actions/:action", async (request, reply) => {
+  serve(app, "run_host_action", async (request, reply) => {
     const host = find_host(request.params.name, reply);
     if (host === null) return reply;
-    const action = request.params.action as HostActionId;
-    if (!host_action_ids.includes(action)) return reply.code(404).send({ error: `No action named '${request.params.action}'` });
-    const outcome = await host.act(action, started_by(request.viewer));
+    const outcome = await host.act(request.params.action, started_by(request.viewer));
     if (outcome.ok) poller.soon(host);
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
   });
 
   // The long runs the host's agent holds, each with the job following it, if any.
-  app.get<{ Params: { name: string } }>("/api/hosts/:name/runs", async (request, reply): Promise<AgentRunView[] | FastifyReply> => {
+  serve(app, "list_host_runs", async (request, reply): Promise<AgentRunView[] | FastifyReply> => {
     const host = find_host(request.params.name, reply);
     if (host === null) return reply;
     if (options.agents === undefined) return reply.code(503).send({ error: "No agents to ask" });
@@ -332,11 +330,10 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   });
 
   // Stops one of the agent's runs, or removes an ended one's folder.
-  app.post<{ Params: { name: string; run_id: string; action: string } }>("/api/hosts/:name/runs/:run_id/:action", async (request, reply) => {
+  serve(app, "run_host_run_action", async (request, reply) => {
     const host = find_host(request.params.name, reply);
     if (host === null) return reply;
     const { run_id, action } = request.params;
-    if (action !== "stop" && action !== "forget") return reply.code(404).send({ error: `No action named '${action}'` });
     if (options.agents === undefined) return reply.code(503).send({ error: "No agents to ask" });
     const outcome = action === "stop"
       ? await stop_agent_run(store, options.agents, host.name, run_id, started_by(request.viewer), () => Math.floor(Date.now() / 1000))
@@ -347,15 +344,14 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   });
 
   // Sets the entry the host boots into once, rebooting into it at once when asked.
-  app.post<{ Params: { name: string }; Body: { entry?: unknown; reboot?: unknown } }>("/api/hosts/:name/next-boot", async (request, reply) => {
+  serve(app, "set_next_boot", async (request, reply) => {
     const host = find_host(request.params.name, reply);
     if (host === null) return reply;
-    if (typeof request.body?.entry !== "string") return reply.code(400).send({ error: "Name the boot entry as `entry`" });
     const outcome = await host.set_next_boot(request.body.entry, request.body.reboot === true, started_by(request.viewer));
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
   });
 
-  app.get<{ Params: { name: string } }>("/api/hosts/:name/events", async (request, reply): Promise<EventRow[] | FastifyReply> => {
+  serve(app, "list_host_events", async (request, reply): Promise<EventRow[] | FastifyReply> => {
     const host = find_host(request.params.name, reply);
     return host === null ? reply : store.events(host.id);
   });
@@ -368,22 +364,22 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     return flake;
   };
 
-  app.get("/api/flakes", async (): Promise<FlakeView[]> => [...poller.flakes.values()].map((flake) => flake_view(flake, poller)));
+  serve(app, "list_flakes", async (): Promise<FlakeView[]> => [...poller.flakes.values()].map((flake) => flake_view(flake, poller)));
 
-  app.get<{ Params: { id: string } }>("/api/flakes/:id", async (request, reply) => {
+  serve(app, "get_flake", async (request, reply) => {
     const flake = find_flake(request.params.id, reply);
     return flake === null ? reply : flake_view(flake, poller);
   });
 
   // Reads the flake's metadata now, unless an update is running.
-  app.post<{ Params: { id: string } }>("/api/flakes/:id/refresh", async (request, reply) => {
+  serve(app, "refresh_flake", async (request, reply) => {
     const flake = find_flake(request.params.id, reply);
     if (flake === null) return reply;
     await poller.refresh(flake);
     return flake_view(flake, poller);
   });
 
-  app.post<{ Params: { id: string } }>("/api/flakes/:id/update", async (request, reply) => {
+  serve(app, "update_flake", async (request, reply) => {
     const flake = find_flake(request.params.id, reply);
     if (flake === null) return reply;
     const outcome = await flake.update(started_by(request.viewer));
@@ -391,7 +387,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
   });
 
-  app.get<{ Params: { id: string } }>("/api/flakes/:id/events", async (request, reply): Promise<EventRow[] | FastifyReply> => {
+  serve(app, "list_flake_events", async (request, reply): Promise<EventRow[] | FastifyReply> => {
     const flake = find_flake(request.params.id, reply);
     return flake === null ? reply : store.events(flake.id);
   });
@@ -399,53 +395,50 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   // ── Deployments ──────────────────────────────────────────────────────────
 
   // Whether each host runs what its flake builds, from what the deployments last read, for other apps to watch.
-  app.get("/api/drift", async (): Promise<DriftEntry[]> => [...poller.deployments.values()].map(drift_entry));
+  serve(app, "get_drift", async (): Promise<DriftEntry[]> => [...poller.deployments.values()].map(drift_entry));
 
-  app.get("/api/deployments", async (): Promise<DeploymentView[]> => [...poller.deployments.values()].map(deployment_view));
+  serve(app, "list_deployments", async (): Promise<DeploymentView[]> => [...poller.deployments.values()].map(deployment_view));
 
-  app.get<{ Params: { id: string } }>("/api/deployments/:id", async (request, reply) => {
+  serve(app, "get_deployment", async (request, reply) => {
     const deployment = find(request.params.id, reply);
     return deployment === null ? reply : deployment_view(deployment);
   });
 
   // Reads the host and evaluates the flake now, unless an evaluation is already running.
-  app.post<{ Params: { id: string } }>("/api/deployments/:id/refresh", async (request, reply) => {
+  serve(app, "refresh_deployment", async (request, reply) => {
     const deployment = find(request.params.id, reply);
     if (deployment === null) return reply;
     await poller.refresh(deployment);
     return deployment_view(deployment);
   });
 
-  app.post<{ Params: { id: string; action: string } }>("/api/deployments/:id/actions/:action", async (request, reply) => {
+  serve(app, "run_deployment_action", async (request, reply) => {
     const deployment = find(request.params.id, reply);
     if (deployment === null) return reply;
-    const action = request.params.action as ActionId;
-    if (!action_ids.includes(action)) return reply.code(404).send({ error: `No action named '${request.params.action}'` });
-    const outcome = await deployment.act(action, started_by(request.viewer));
+    const outcome = await deployment.act(request.params.action, started_by(request.viewer));
     if (outcome.ok) poller.soon(deployment);
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
   });
 
   // Fixes the deployment at a commit or tag, follows the branch head with null, or goes back to the settings' pin with reset.
-  app.post<{ Params: { id: string }; Body: { pin?: unknown; reset?: unknown } }>("/api/deployments/:id/pin", async (request, reply) => {
+  serve(app, "pin_deployment", async (request, reply) => {
     const deployment = find(request.params.id, reply);
     if (deployment === null) return reply;
-    const reset = request.body?.reset === true;
-    const pin = request.body?.pin;
-    if (!reset && pin !== null && typeof pin !== "string") return reply.code(400).send({ error: "Give the pin as `pin`, null to follow the branch head, or `reset`" });
-    const outcome = await deployment.set_pin(typeof pin === "string" && pin.trim() !== "" ? pin.trim() : null, reset);
+    const { pin, reset = false } = request.body;
+    if (!reset && pin === undefined) return reply.code(400).send({ error: "Give the pin as `pin`, null to follow the branch head, or `reset`" });
+    const outcome = await deployment.set_pin(pin?.trim() || null, reset);
     if (outcome.ok) void poller.refresh(deployment);
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
   });
 
   // The packages a switch would add, remove and change, compared on the host unless the last diff compared the same closures.
-  app.post<{ Params: { id: string }; Body: { force?: unknown } | undefined }>("/api/deployments/:id/diff", async (request, reply) => {
+  serve(app, "diff_deployment", async (request, reply) => {
     const deployment = find(request.params.id, reply);
     if (deployment === null) return reply;
-    return deployment.diff(request.body?.force === true, started_by(request.viewer));
+    return deployment.diff(request.body.force === true, started_by(request.viewer));
   });
 
-  app.get<{ Params: { id: string } }>("/api/deployments/:id/generations", async (request, reply) => {
+  serve(app, "list_generations", async (request, reply) => {
     const deployment = find(request.params.id, reply);
     if (deployment === null) return reply;
     const answer = await deployment.generations();
@@ -453,7 +446,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   });
 
   // The closure size of each system generation, read apart from the list as it takes longer.
-  app.get<{ Params: { id: string } }>("/api/deployments/:id/generations/sizes", async (request, reply) => {
+  serve(app, "list_generation_sizes", async (request, reply) => {
     const deployment = find(request.params.id, reply);
     if (deployment === null) return reply;
     const answer = await deployment.generation_sizes();
@@ -461,65 +454,62 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   });
 
   // Activates an earlier generation of the system profile, with an optional reason kept in the history.
-  app.post<{ Params: { id: string }; Body: { generation?: unknown; reason?: unknown } | undefined }>("/api/deployments/:id/rollback", async (request, reply) => {
+  serve(app, "roll_back_deployment", async (request, reply) => {
     const deployment = find(request.params.id, reply);
     if (deployment === null) return reply;
-    const generation = request.body?.generation;
-    if (typeof generation !== "number" || !Number.isInteger(generation) || generation < 1) return reply.code(400).send({ error: "Name the generation as a whole `generation` number" });
-    const given = typeof request.body?.reason === "string" ? request.body.reason.trim().slice(0, 200) : "";
-    const outcome = await deployment.roll_back(generation, given || "asked for from the page", started_by(request.viewer));
+    const { generation, reason = "" } = request.body;
+    const outcome = await deployment.roll_back(generation, reason.trim() || "asked for from the page", started_by(request.viewer));
     if (outcome.ok) poller.soon(deployment);
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
   });
 
   // A closure's dependency graph: the running system's, the flake's, or a generation's.
-  app.get<{ Params: { id: string }; Querystring: { which?: string; generation?: string } }>("/api/deployments/:id/closure", async (request, reply) => {
+  serve(app, "get_closure", async (request, reply) => {
     const deployment = find(request.params.id, reply);
     if (deployment === null) return reply;
-    const { which, generation } = request.query;
-    if (generation !== undefined && !/^\d+$/.test(generation)) return reply.code(400).send({ error: "`generation` must be a generation number" });
-    const answer = await deployment.closure(generation === undefined ? { which: which === "target" ? "target" : "current" } : { generation: Number(generation) });
+    const { which = "current", generation } = request.query;
+    const answer = await deployment.closure(generation === undefined ? { which } : { generation });
     return answer.error === null ? answer : reply.code(502).send(answer);
   });
 
-  app.get<{ Params: { id: string } }>("/api/deployments/:id/events", async (request, reply): Promise<EventRow[] | FastifyReply> => {
+  serve(app, "list_deployment_events", async (request, reply): Promise<EventRow[] | FastifyReply> => {
     const deployment = find(request.params.id, reply);
     return deployment === null ? reply : store.events(deployment.id);
   });
 
   // ── Fleet ────────────────────────────────────────────────────────────────
 
-  app.get("/api/fleet", async (): Promise<FleetView> => ({
+  serve(app, "get_fleet", async (): Promise<FleetView> => ({
     parallel: fleet.settings.parallel, stages: fleet.settings.stages, sync_timeout: fleet.settings.sync_timeout, soak: fleet.settings.soak,
     approve_stages: fleet.settings.approve_stages, tags: fleet.tags(), runs: fleet.runs(),
   }));
 
   // The ids a selector such as "web-* @canary" picks.
-  app.get<{ Querystring: { selector?: string } }>("/api/fleet/select", async (request, reply) => {
-    const selector = String(request.query.selector ?? "");
+  serve(app, "select_deployments", async (request, reply) => {
+    const { selector } = request.query;
     const problem = fleet.selector_problem(selector);
     return problem === null ? fleet.select(selector).map((deployment) => deployment.id) : reply.code(400).send({ error: problem });
   });
 
-  app.post<{ Body: FleetRequest }>("/api/fleet/runs", async (request, reply) => {
-    const outcome = await fleet.start(request.body ?? {}, started_by(request.viewer));
+  serve(app, "start_fleet_run", async (request, reply) => {
+    const outcome = await fleet.start(request.body, started_by(request.viewer));
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
   });
 
-  app.get<{ Params: { id: string } }>("/api/fleet/runs/:id", async (request, reply) => {
-    const run = fleet.run(Number(request.params.id));
+  serve(app, "get_fleet_run", async (request, reply) => {
+    const run = fleet.run(request.params.id);
     return run ?? reply.code(404).send({ error: "No such fleet run" });
   });
 
   // Skips the hosts not yet started, and with `jobs` true also stops the jobs of those running.
-  app.post<{ Params: { id: string }; Body: { jobs?: unknown } | undefined }>("/api/fleet/runs/:id/stop", async (request, reply) => {
-    const outcome = await fleet.stop(Number(request.params.id), { jobs: request.body?.jobs === true, by: started_by(request.viewer) });
+  serve(app, "stop_fleet_run", async (request, reply) => {
+    const outcome = await fleet.stop(request.params.id, { jobs: request.body.jobs === true, by: started_by(request.viewer) });
     return reply.code(outcome.ok ? 200 : outcome.run === null ? 404 : 409).send(outcome);
   });
 
   // Lets a staged run held for approval start its next stage.
-  app.post<{ Params: { id: string } }>("/api/fleet/runs/:id/approve", async (request, reply) => {
-    const outcome = await fleet.approve(Number(request.params.id), started_by(request.viewer));
+  serve(app, "approve_fleet_run", async (request, reply) => {
+    const outcome = await fleet.approve(request.params.id, started_by(request.viewer));
     return reply.code(outcome.ok ? 200 : outcome.run === null ? 404 : 409).send(outcome);
   });
 
@@ -532,17 +522,17 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   };
 
   // Whether each cache holds every target built from the latest revision, from what its checks last found.
-  app.get("/api/coverage", async (): Promise<CoverageEntry[]> => [...poller.caches.values()].map(coverage_entry));
+  serve(app, "get_coverage", async (): Promise<CoverageEntry[]> => [...poller.caches.values()].map(coverage_entry));
 
-  app.get("/api/caches", async (): Promise<CacheView[]> => [...poller.caches.values()].map((cache) => cache_view(cache, store, poller.deployments.values())));
+  serve(app, "list_caches", async (): Promise<CacheView[]> => [...poller.caches.values()].map((cache) => cache_view(cache, store, poller.deployments.values())));
 
-  app.get<{ Params: { id: string } }>("/api/caches/:id", async (request, reply) => {
+  serve(app, "get_cache", async (request, reply) => {
     const cache = find_cache(request.params.id, reply);
     return cache === null ? reply : cache_view(cache, store, poller.deployments.values());
   });
 
   // Checks every target now, unless a job is already running.
-  app.post<{ Params: { id: string } }>("/api/caches/:id/refresh", async (request, reply) => {
+  serve(app, "refresh_cache", async (request, reply) => {
     const cache = find_cache(request.params.id, reply);
     if (cache === null) return reply;
     await poller.refresh(cache);
@@ -550,7 +540,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   });
 
   // Builds every target in one job.
-  app.post<{ Params: { id: string } }>("/api/caches/:id/build-all", async (request, reply) => {
+  serve(app, "build_all_targets", async (request, reply) => {
     const cache = find_cache(request.params.id, reply);
     if (cache === null) return reply;
     const outcome = await cache.build_all();
@@ -558,17 +548,15 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
   });
 
-  app.post<{ Params: { id: string; name: string; action: string } }>("/api/caches/:id/targets/:name/:action", async (request, reply) => {
+  serve(app, "run_cache_action", async (request, reply) => {
     const cache = find_cache(request.params.id, reply);
     if (cache === null) return reply;
-    const action = request.params.action as CacheActionId;
-    if (!cache_action_ids.includes(action)) return reply.code(404).send({ error: `No action named '${request.params.action}'` });
-    const outcome = await cache.act(action, request.params.name, started_by(request.viewer));
+    const outcome = await cache.act(request.params.action, request.params.name, started_by(request.viewer));
     if (outcome.ok) poller.soon(cache);
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
   });
 
-  app.get<{ Params: { id: string } }>("/api/caches/:id/events", async (request, reply): Promise<EventRow[] | FastifyReply> => {
+  serve(app, "list_cache_events", async (request, reply): Promise<EventRow[] | FastifyReply> => {
     const cache = find_cache(request.params.id, reply);
     return cache === null ? reply : store.events(cache.id);
   });
@@ -578,7 +566,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   const provisioner = lazy(() => world().provisioner);
   {
     const server_key = () => server_key_view(options.hub);
-    app.get("/api/provisioning", async (): Promise<ProvisioningView> => ({
+    serve(app, "get_provisioning", async (): Promise<ProvisioningView> => ({
       own_host: provisioner.own_host,
       install_refusal: provisioner.install_refusal(),
       install_agent: provisioner.settings.install_agent,
@@ -603,27 +591,25 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     });
 
     // Builds install media for a deployment's flake and configuration, or for an allowed flake and configuration named.
-    app.post<{ Body: { deployment?: unknown; flake?: unknown; configuration?: unknown; format?: unknown } }>("/api/provisioning/media", async (request, reply) => {
-      const body = request.body ?? {};
-      const format = body.format as MediaFormat;
-      if (!media_formats.includes(format)) return reply.code(400).send({ error: `Pick a format: ${media_formats.join(", ")}` });
+    serve(app, "build_media", async (request, reply) => {
+      const { format, deployment: deployment_id } = request.body;
       let owner: string;
-      let flake: unknown = body.flake;
-      let configuration: unknown = body.configuration;
-      if (typeof body.deployment === "string" && body.deployment !== "") {
-        const deployment = poller.deployments.get(body.deployment);
-        if (deployment === undefined) return reply.code(404).send({ error: `No deployment named '${body.deployment}'` });
+      let flake = request.body.flake ?? "";
+      let configuration = request.body.configuration ?? "";
+      if (deployment_id !== undefined && deployment_id !== "") {
+        const deployment = poller.deployments.get(deployment_id);
+        if (deployment === undefined) return reply.code(404).send({ error: `No deployment named '${deployment_id}'` });
         owner = deployment.id;
-        flake = deployment.settings.flake;
-        configuration = configuration || deployment.settings.configuration;
+        flake = deployment.settings.flake ?? "";
+        configuration = configuration || (deployment.settings.configuration ?? "");
       } else {
         // Kept apart from any deployment, flake or cache that shares the configuration's name, as a host's jobs are.
-        owner = `media:${typeof configuration === "string" ? configuration.trim() : ""}`;
+        owner = `media:${configuration.trim()}`;
       }
       for (const [name, value] of [["flake", flake], ["configuration", configuration]] as const) {
-        if (typeof value !== "string" || value.trim() === "" || /[\n\r\0]/.test(value)) return reply.code(400).send({ error: `Name the ${name} to build from` });
+        if (value.trim() === "" || /[\n\r\0]/.test(value)) return reply.code(400).send({ error: `Name the ${name} to build from` });
       }
-      const outcome = await provisioner.build_media({ owner, flake: (flake as string).trim(), configuration: (configuration as string).trim(), format }, started_by(request.viewer));
+      const outcome = await provisioner.build_media({ owner, flake: flake.trim(), configuration: configuration.trim(), format }, started_by(request.viewer));
       if (outcome.ok) poller.soon(provisioner);
       return reply.code(outcome.ok ? 200 : 409).send(outcome);
     });
@@ -638,13 +624,13 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
       return reply.send(createReadStream(found.file));
     });
 
-    app.post<{ Params: { id: string } }>("/api/provisioning/media/:id/remove", async (request, reply) => {
-      const outcome = provisioner.remove_media(Number(request.params.id));
+    serve(app, "remove_media", async (request, reply) => {
+      const outcome = provisioner.remove_media(request.params.id);
       return reply.code(outcome.ok ? 200 : 409).send(outcome);
     });
 
     // Stops accepting the agent key X-Nix made for an installed host.
-    app.post<{ Params: { host: string } }>("/api/provisioning/agents/:host/forget", async (request, reply) => {
+    serve(app, "forget_agent", async (request, reply) => {
       if (!provisioner.forget_agent(request.params.host)) return reply.code(404).send({ error: `No key was made for '${request.params.host}'` });
       return { ok: true, message: `Stopped accepting ${request.params.host}'s agent key`, job_id: null };
     });
@@ -653,28 +639,28 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   // ── Jobs ─────────────────────────────────────────────────────────────────
 
   // A `since` time lets charts take every job after it, rather than the newest few hundred.
-  app.get<{ Querystring: { deployment?: string; kind?: string; evaluations?: string; since?: string; limit?: string } }>("/api/jobs", async (request): Promise<Job[]> => {
-    const since = Number(request.query.since) || undefined;
+  serve(app, "list_jobs", async (request): Promise<Job[]> => {
+    const since = request.query.since || undefined;
     return store.jobs({
       deployment_id: request.query.deployment || undefined,
-      kind: (request.query.kind as JobKind) || undefined,
+      kind: (request.query.kind as JobKind | undefined) || undefined,
       include_evaluations: request.query.evaluations === "1",
       since_epoch: since,
-      limit: Math.min(since === undefined ? 500 : 5000, Math.max(1, Number(request.query.limit) || 100)),
+      limit: Math.min(since === undefined ? 500 : 5000, request.query.limit ?? 100),
     });
   });
 
   // A job with its whole output, or with ?from=<characters>&cuts=<count> only what follows the output a page already has,
   // or the whole again when the middle was cut since; output_from says where the output given starts.
-  app.get<{ Params: { id: string }; Querystring: { from?: string; cuts?: string } }>("/api/jobs/:id", async (request, reply) => {
-    const id = Number(request.params.id);
-    const job = request.query.from === undefined ? store.job_from(id, 0, 0) : store.job_from(id, Number(request.query.from) || 0, Number(request.query.cuts) || 0);
+  serve(app, "get_job", async (request, reply) => {
+    const { from = 0, cuts = 0 } = request.query;
+    const job = store.job_from(request.params.id, from, cuts);
     return job ?? reply.code(404).send({ error: "No such job" });
   });
 
   // Stops a running job's processes on its host; its owner finishes it as stopped on its next cycle.
-  app.post<{ Params: { id: string } }>("/api/jobs/:id/stop", async (request, reply) => {
-    const id = Number(request.params.id);
+  serve(app, "stop_job", async (request, reply) => {
+    const { id } = request.params;
     const owner = poller.deployments.get(store.job(id)?.deployment_id ?? "");
     const held = await owner?.stop_before_start(id, started_by(request.viewer));
     if (held != null) return held;
@@ -686,8 +672,8 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   });
 
   // Starts a job waiting for its host now, freezing the host's other evaluations and builds until it ends.
-  app.post<{ Params: { id: string } }>("/api/jobs/:id/force-start", async (request, reply) => {
-    const id = Number(request.params.id);
+  serve(app, "force_start_job", async (request, reply) => {
+    const { id } = request.params;
     const job = store.job(id);
     if (job === null) return reply.code(404).send({ error: `No job #${request.params.id}` });
     const owner = poller.deployments.get(job.deployment_id);
@@ -700,12 +686,12 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   // ── Samples ──────────────────────────────────────────────────────────────
 
   // Readings over time for charts: one owner's or everyone's, of the named metrics, since a time within the retention.
-  app.get<{ Querystring: { owner?: string; metrics?: string; since?: string } }>("/api/samples", async (request, reply): Promise<Sample[] | FastifyReply> => {
+  serve(app, "list_samples", async (request, reply): Promise<Sample[] | FastifyReply> => {
     const metrics = (request.query.metrics ?? "").split(",").filter((metric): metric is Metric => (metric_names as readonly string[]).includes(metric));
     if (metrics.length === 0) return reply.code(400).send({ error: `Name the metrics, any of ${metric_names.join(", ")}` });
     const now = Math.floor(Date.now() / 1000);
     const oldest = now - sample_retention_in_seconds;
-    const since_epoch = Math.max(oldest, Number(request.query.since) || oldest);
+    const since_epoch = Math.max(oldest, request.query.since || oldest);
     return store.samples({
       owner_id: request.query.owner || undefined, metrics, since_epoch, bucket_seconds: sample_bucket_seconds(now - since_epoch), limit: max_samples_answered,
     });
@@ -713,11 +699,11 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
 
   // ── Builds ───────────────────────────────────────────────────────────────
 
-  app.get<{ Querystring: { owner?: string; target?: string; limit?: string } }>("/api/builds", async (request): Promise<BuildsAnswer> => ({
+  serve(app, "list_builds", async (request): Promise<BuildsAnswer> => ({
     builds: store.builds({
       owner_id: request.query.owner || undefined,
       target: request.query.target || undefined,
-      limit: Math.min(500, Math.max(1, Number(request.query.limit) || 100)),
+      limit: Math.min(500, request.query.limit ?? 100),
     }),
     targets: store.build_targets(),
   }));
@@ -728,7 +714,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     if (build === null) return reply.code(404).send({ error: "No such build" });
     const product = build.products[Number(request.params.index)];
     const refusal = download_refusal(build, product);
-    if (refusal !== null) return reply.code(404).send({ error: refusal });
+    if (refusal !== null || product === undefined) return reply.code(404).send({ error: refusal ?? "No such product" });
     if (options.agents === undefined) return reply.code(503).send({ error: "No agents to read the product through" });
     const agent = await options.agents.awake(build.agent);
     const located = await locate_product(agent, build, product);

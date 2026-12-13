@@ -2,7 +2,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { read_facts, type ProbeFields } from "../../shared/facts.ts";
+import { decode_probe, read_facts, type ProbeFields } from "../../shared/facts.ts";
 import type { Operation } from "../../shared/operations.ts";
 
 export { boot_parts, generation_of, type ProbeFields } from "../../shared/facts.ts";
@@ -23,5 +23,5 @@ export function probe_operation(): Operation {
 
 // The probe's facts, or null when it printed none.
 export function parse_probe(stdout: string): ProbeFields | null {
-  return read_facts<ProbeFields>(stdout);
+  return read_facts(stdout, decode_probe);
 }

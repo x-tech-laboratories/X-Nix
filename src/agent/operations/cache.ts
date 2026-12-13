@@ -103,7 +103,7 @@ async function own_paths(context: Context, cache: CacheSettings, out: string): P
   return lines(listed.stdout)
     .map((line) => line.split(/\s+/))
     .filter(([, ...signatures]) => !signatures.some((signature) => upstream.some((key) => signature.startsWith(key))))
-    .map(([path]) => path);
+    .flatMap(([path]) => (path ? [path] : []));
 }
 
 // The nix-store installed beside the cache's nix.
@@ -229,10 +229,10 @@ export async function cache_build_all(context: Context, operation: CacheBuildAll
     const expression = flake === cache.flake ? operation.expression : operation.expression.replace(`builtins.getFlake ${nix_string(cache.flake)}`, `builtins.getFlake ${nix_string(flake)}`);
     // A remote flake left unlocked is fetched afresh, as every other job does with --refresh.
     const fresh = cache.refresh && flake === cache.flake ? ["--option", "tarball-ttl", "0"] : [];
-    const argv = [operation.eval_jobs, "--impure", "--workers", String(operation.eval_workers), "--gc-roots-dir", join(scratch, "roots"), ...fresh, "--expr", expression];
+    const args = ["--impure", "--workers", String(operation.eval_workers), "--gc-roots-dir", join(scratch, "roots"), ...fresh, "--expr", expression];
     mkdirSync(join(scratch, "roots"));
     // nix-eval-jobs prints one JSON line per target as its evaluation ends, and that target's build starts at once.
-    const evaluation = await evaluate_jobs(context, argv, (job) => {
+    const evaluation = await evaluate_jobs(context, operation.eval_jobs, args, (job) => {
       const target = job.attr === undefined ? undefined : keyed.get(job.attr);
       if (target === undefined || job.attr === undefined) return;
       if (job.error !== undefined) {
@@ -286,9 +286,9 @@ async function fetch_flake(context: Context, cache: CacheSettings): Promise<stri
 }
 
 // Runs nix-eval-jobs, handing each JSON line to `each` as it is printed, with its stderr shown and its end kept.
-function evaluate_jobs(context: Context, argv: string[], each: (job: EvaluatedJob) => void): Promise<{ exit_code: number; stderr: string }> {
+function evaluate_jobs(context: Context, program: string, args: string[], each: (job: EvaluatedJob) => void): Promise<{ exit_code: number; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn(argv[0], argv.slice(1), { detached: context.own_groups, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(program, args, { detached: context.own_groups, stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";
     const err = whole_lines(context.err);
     child.stderr.on("data", (chunk: Buffer) => {

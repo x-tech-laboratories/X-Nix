@@ -5,7 +5,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { read_facts, type Boot } from "../../shared/facts.ts";
+import { decode_boot, read_facts, type Boot } from "../../shared/facts.ts";
 import type { Operation } from "../../shared/operations.ts";
 
 export type { Boot, BootEntry, Loader } from "../../shared/facts.ts";
@@ -18,8 +18,7 @@ export function boot_probe_operation(require_sudo: boolean): Operation {
 
 // The boot loader the read found, or null when it answered nothing.
 export function parse_boot(stdout: string): Boot | null {
-  const boot = read_facts<Boot>(stdout);
-  return boot !== null && Array.isArray(boot.entries) ? boot : null;
+  return read_facts(stdout, decode_boot);
 }
 
 // ── Next boot ────────────────────────────────────────────────────────────────

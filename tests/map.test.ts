@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 
 import type { Cache, Deployment, Flake, Host } from "../src/web/api.ts";
 import { fleet_map } from "../src/web/views/map.tsx";
+import { defined } from "./helpers/defined.ts";
 
 const flake = { id: "infra", name: "Infra", url: "github:me/infra", reading: { status: "online", last_modified_epoch: null }, running_job: null } as unknown as Flake;
 const cache = {
@@ -23,10 +24,10 @@ test("a deployment with a cache is reached through it, one without straight from
     "cache:main>host:tide:warning",
     "flake:infra>host:orbit:ok",
   ]);
-  const hosts = columns[2].nodes!;
+  const hosts = defined(columns[2]?.nodes);
   expect(hosts.find((node) => node.id === "host:tide")!.details!.map((detail) => detail.text)).toEqual(["In sync", "NixOS 26.11"]);
-  expect(hosts.find((node) => node.id === "host:loki")!.details![0].text).toBe("no deployment");
-  expect(columns[1].nodes![0].details![1].text).toBe("1 of 1 built, 0 pushed · on orbit");
+  expect(hosts.find((node) => node.id === "host:loki")!.details![0]?.text).toBe("no deployment");
+  expect(columns[1]?.nodes?.[0]?.details?.[1]?.text).toBe("1 of 1 built, 0 pushed · on orbit");
 });
 
 test("a deployment with no configuration of its own finds its cache target by its host's hostname", () => {

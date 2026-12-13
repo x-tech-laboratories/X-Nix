@@ -8,7 +8,9 @@ import type { AgentPool } from "./agents/agent.ts";
 import { empty_progress, needs_operation, read_build_log, read_needs, summarise, type BuildProgress } from "./nixos/build_log.ts";
 import type { Translate } from "./runs.ts";
 import type { Job, JobKind, Store } from "./store.ts";
+import { stored_document } from "./rows.ts";
 import { read_facts } from "../shared/facts.ts";
+import { array_of, is_string, record_of } from "../shared/guards.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -53,11 +55,14 @@ async function read_build_needs(store: Store, agents: AgentPool, job: Job): Prom
   const result = await agents.get(job.agent).run(asked, { timeout_in_seconds: needs_timeout_in_seconds });
   // The build went on while the host answered, so its latest progress takes the answer.
   const progress = live_progress(store, job.id);
-  read_needs(progress, asked, result.exit_code === 0 ? read_facts<Record<string, string[]>>(result.stdout) : null);
+  read_needs(progress, asked, result.exit_code === 0 ? read_facts(result.stdout, (value) => (needs_answer(value) ? value : null)) : null);
   store.set_live(job.id, progress);
 }
 
 function live_progress(store: Store, job_id: number): BuildProgress {
   const live = store.job(job_id)?.live ?? null;
-  return live === null ? empty_progress() : { ...empty_progress(), ...(JSON.parse(live) as BuildProgress) };
+  return { ...empty_progress(), ...stored_document<Partial<BuildProgress>>(live) };
 }
+
+// What the derivations read answers: each derivation's planned needs.
+const needs_answer = record_of(array_of(is_string));

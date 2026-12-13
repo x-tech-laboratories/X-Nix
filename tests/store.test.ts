@@ -9,6 +9,7 @@ import { switch_verdict } from "../src/server/nixos/switch.ts";
 import { collect_job_ids, kept_events_per_owner, kept_fleet_runs, kept_per_kind, prune_history } from "../src/server/retention.ts";
 import { cut_output, output_cut_line, Store, type JobKind, type OutputLimits } from "../src/server/store.ts";
 import { switch_mark } from "../src/shared/operations.ts";
+import { defined } from "./helpers/defined.ts";
 
 const day = 86400;
 const now = 1_800_000_000;
@@ -84,13 +85,14 @@ describe("pruning the history", () => {
     const old_build = finished_job(store, "web", "build", old);
     const recent = finished_job(store, "web", "eval", now - day);
     const install = finished_job(store, "new-host", "install", old);
-    for (const id of [old_evaluations[0], recent]) store.append_output(id, "said something\n");
+    const oldest = defined(old_evaluations[0]);
+    for (const id of [oldest, recent]) store.append_output(id, "said something\n");
 
     const counts = prune_history(store, retention, now);
 
     // The newest evaluations are kept whatever their age, as the recent one is one of them.
     expect(counts.jobs).toBe(6);
-    expect(store.job(old_evaluations[0])).toBeNull();
+    expect(store.job(oldest)).toBeNull();
     expect(store.job(old_evaluations.at(-1)!)).not.toBeNull();
     for (const kept of [running, old_build, recent, install]) expect(store.job(kept)).not.toBeNull();
     // A deleted job's output goes with it.
@@ -103,7 +105,7 @@ describe("pruning the history", () => {
     store.save_evaluation("web", { switch_wait: { job_id: ids[0], step_job_id: ids[1] }, held_build: ids[2], last_diff: { job_id: ids[3] } });
     store.save_cache_reading("cache", { build_all: { job_id: ids[4] } });
     const fleet_run = store.create_fleet_run("running", { hosts: [{ job_id: ids[5] }], stopped_jobs: [ids[6]] });
-    store.add_build({ job_id: ids[7], owner_id: "web", target: "web", agent: null, store_path: null, succeeded: true, started_epoch: now - day, finished_epoch: now - day, products: [] });
+    store.add_build({ job_id: defined(ids[7]), owner_id: "web", target: "web", agent: null, store_path: null, succeeded: true, started_epoch: now - day, finished_epoch: now - day, products: [] });
 
     prune_history(store, retention, now);
 
@@ -128,7 +130,7 @@ describe("pruning the history", () => {
     expect(counts).toEqual({ jobs: 0, builds: 4, events: 3, fleet_runs: 3 });
     expect(store.events("db")).toHaveLength(1);
     expect(store.events("web", 1000)).toHaveLength(kept_events_per_owner);
-    expect(store.fleet_run(runs[0])).toBeNull();
+    expect(store.fleet_run(defined(runs[0]))).toBeNull();
     expect(store.fleet_run(running_run)).not.toBeNull();
     expect(store.builds({ limit: 1000 })).toHaveLength(kept_per_kind);
   });
@@ -208,5 +210,54 @@ describe("an existing database", () => {
     }
     // Opening it again runs no step twice.
     new Store(path).close();
+  });
+});
+
+describe("stored rows", () => {
+  it("read a corrupt JSON document as none, with a warning, rather than failing, and a build's unreadable products as none", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "x-nix-rows-")), "x-nix.sqlite");
+    const store = new Store(path);
+    store.save_evaluation("web", { revision: "abc" });
+    store.save_cache_reading("cache", { rows: [] });
+    const run = store.create_fleet_run("finished", { action: "build" });
+    const kept = store.create_fleet_run("finished", { action: "switch" });
+    const build = store.add_build({ job_id: 1, owner_id: "web", target: "web", agent: null, store_path: null, succeeded: true, started_epoch: 1, finished_epoch: 2, products: [] });
+    const raw = new DatabaseSync(path);
+    raw.prepare("UPDATE deployment_state SET evaluation = '{\"revision\":' WHERE deployment_id = 'web'").run();
+    raw.prepare("UPDATE cache_state SET reading = '[1, 2]' WHERE cache_id = 'cache'").run();
+    raw.prepare("UPDATE fleet_runs SET run = 'not json' WHERE id = ?").run(run);
+    raw.prepare("UPDATE builds SET products = '[{\"name\": 3}]' WHERE id = ?").run(build);
+    raw.close();
+    const warnings: string[] = [];
+    const warn = (message: string) => void warnings.push(message);
+    const original = console.warn;
+    console.warn = warn;
+    try {
+      expect(store.evaluation("web")).toBeNull();
+      expect(store.cache_reading("cache")).toBeNull();
+      expect(store.fleet_run(run)).toBeNull();
+      expect(store.fleet_runs<{ action: string }>().map((entry) => entry.action)).toEqual(["switch"]);
+      expect(store.fleet_run<{ action: string }>(kept)?.action).toBe("switch");
+      expect(store.build(build)?.products).toEqual([]);
+      expect(store.referencing_documents()).toEqual([[1, 2], { action: "switch", id: kept }]);
+    } finally {
+      console.warn = original;
+    }
+    expect(warnings.some((warning) => warning.startsWith("A stored document is not JSON"))).toBe(true);
+    expect(warnings).toContain("A stored document is not a JSON object, so it is read as missing");
+    expect(warnings).toContain("A stored document is not of the shape expected, so it is read as []");
+    store.close();
+  });
+
+  it("refuse a job row whose column holds what its kind cannot, naming the table, row and column", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "x-nix-rows-")), "x-nix.sqlite");
+    const store = new Store(path);
+    const id = store.create_job({ deployment_id: "web", kind: "build", command: "{}", agent: null, run_id: null, trigger: "manual", started_epoch: 1 });
+    const raw = new DatabaseSync(path);
+    raw.prepare("UPDATE jobs SET kind = 'teleport' WHERE id = ?").run(id);
+    raw.close();
+
+    expect(() => store.job(id)).toThrow(`The kind of jobs row ${id} is the text "teleport", not one of eval,`);
+    store.close();
   });
 });

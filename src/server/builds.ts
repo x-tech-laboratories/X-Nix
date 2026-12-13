@@ -10,7 +10,7 @@
 import { Readable } from "node:stream";
 
 import type { Agent, AgentPool } from "./agents/agent.ts";
-import { read_facts, type LocatedFile } from "../shared/facts.ts";
+import { decode_build_products, decode_located_file, read_facts } from "../shared/facts.ts";
 import { is_store_path, type Operation } from "../shared/operations.ts";
 import type { BuildRecord, Job, Store } from "./store.ts";
 import type { BuildProduct } from "../shared/facts.ts";
@@ -39,7 +39,8 @@ export function built_store_path(output: string): string | null {
   for (const line of lines) {
     if (is_store_path(line)) return line;
     const cached = /^(\/nix\/store\/\S+) is already in the cache; not building it$/.exec(line);
-    if (cached !== null && is_store_path(cached[1])) return cached[1];
+    const path = cached?.[1];
+    if (path !== undefined && is_store_path(path)) return path;
   }
   return null;
 }
@@ -52,8 +53,7 @@ export function products_operation(store_path: string): Operation {
 }
 
 export function parse_products(output: string): BuildProduct[] {
-  const products = read_facts<BuildProduct[]>(output);
-  return Array.isArray(products) ? products : [];
+  return read_facts(output, decode_build_products) ?? [];
 }
 
 // ── Recording ────────────────────────────────────────────────────────────────
@@ -97,8 +97,8 @@ function piece_operation(path: string, block: number): Operation {
 // Finds the product on the host that built it, answering its real path and size, or why it cannot be sent.
 export async function locate_product(agent: Agent, build: BuildRecord, product: BuildProduct): Promise<{ path: string; size: number } | { error: string }> {
   const result = await agent.run(locate_operation(build.store_path!, product.path), { timeout_in_seconds: products_timeout_in_seconds });
-  const located = result.exit_code === 0 ? read_facts<LocatedFile>(result.stdout) : null;
-  if (located === null || typeof located.path !== "string" || typeof located.size !== "number") return { error: result.stderr.trim() || `The host answered with status ${result.exit_code}` };
+  const located = result.exit_code === 0 ? read_facts(result.stdout, decode_located_file) : null;
+  if (located === null) return { error: result.stderr.trim() || `The host answered with status ${result.exit_code}` };
   return { path: located.path, size: located.size };
 }
 

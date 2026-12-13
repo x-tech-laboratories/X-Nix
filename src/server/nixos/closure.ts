@@ -8,7 +8,7 @@
 import type { DeploymentSettings } from "../config.ts";
 import { accepted_prefix, diff_mark, marker_words, type Operation } from "../../shared/operations.ts";
 import { nix } from "./commands.ts";
-import { finite_number, strip_colours } from "../../shared/text.ts";
+import { finite_number, group, strip_colours } from "../../shared/text.ts";
 
 export { diff_mark, is_store_path } from "../../shared/operations.ts";
 import type { PackageChange, ClosureDiff, ClosurePath, ClosureTree } from "../../shared/api_types.ts";
@@ -69,20 +69,21 @@ export function parse_diff(output: string, from: string, to: string, checked_epo
 export function parse_change_line(line: string): PackageChange | null {
   const match = /^(\S[^:]*): (.+)$/.exec(line.trim());
   if (match === null) return null;
-  let rest = match[2].trim();
+  const name = group(match, 1);
+  let rest = group(match, 2).trim();
   let size_delta_bytes: number | null = null;
   const size = /(?:^|,\s*)([+-]\d+(?:\.\d+)?)\s*([KMGT]?i?B)$/.exec(rest);
   if (size !== null) {
-    size_delta_bytes = Math.round(Number(size[1]) * unit_bytes(size[2]));
+    size_delta_bytes = Math.round(Number(group(size, 1)) * unit_bytes(group(size, 2)));
     rest = rest.slice(0, size.index).trim();
   }
   const arrow = rest.indexOf("→");
   if (arrow === -1) {
     if (size_delta_bytes === null) return null;
-    return { name: match[1], from: [], to: [], size_delta_bytes };
+    return { name, from: [], to: [], size_delta_bytes };
   }
   const versions = (text: string) => (text.trim() === "∅" ? [] : text.split(",").map((version) => (version.trim() === "ε" ? "" : version.trim())));
-  return { name: match[1], from: versions(rest.slice(0, arrow)), to: versions(rest.slice(arrow + 1)), size_delta_bytes };
+  return { name, from: versions(rest.slice(0, arrow)), to: versions(rest.slice(arrow + 1)), size_delta_bytes };
 }
 
 function unit_bytes(unit: string): number {
@@ -123,7 +124,7 @@ export function parse_closure(json: string, root: string): ClosureTree {
     closure_size: finite_number(entry.info.closureSize) ?? 0,
     references: (Array.isArray(entry.info.references) ? entry.info.references : [])
       .map((reference) => index.get(full_path(String(reference))))
-      .filter((position): position is number => position !== undefined && entries[position].path !== entry.path),
+      .filter((position): position is number => position !== undefined && entries[position]?.path !== entry.path),
   }));
   return { root: entries[0]?.path ?? root, paths };
 }

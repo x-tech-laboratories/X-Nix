@@ -111,6 +111,12 @@ style already in the code:
 - Comments are short, plain, one line, and say what the code does now.
 - Anything that runs on a machine is an `Operation` performed by the agent; never build a shell string.
 - Owners decide meaning; `Store` only stores.
+- Every target type-checks with X-App's presets as they are, `noUncheckedIndexedAccess` included, so an index or a
+  lookup may be missing. Guard it where it can be: `split_once()` and `before()` in `src/shared/text.ts` cut text at a
+  separator, `group()` takes a capture group that is not optional, and `[first] = list` with a check replaces
+  `list[0]`. Write `!` only where the value provably exists, with a comment saying why. Tests take a lookup they have
+  just arranged with `defined()` from `tests/helpers/defined.ts`, which fails the test when it is missing, rather
+  than an assertion such as `toBeNull()` that a missing value would pass.
 - Reach for X-Libs and Halon before writing a widget, helper or server piece; a piece another app could use goes into
   X-Libs.
 
@@ -121,8 +127,8 @@ style already in the code:
 1. Add its id to `ActionId` and `action_ids` in `src/shared/action_ids.ts`, with its refusal in `action_refusal()`
    (`deployment/refusals.ts`) and its job in `operation_for()` (`deployment/jobs.ts`).
 2. If it is a new job kind, add it to `JobKind` in `store.ts`.
-3. The route `POST /api/deployments/:id/actions/:action` and its MCP tool take any id in `action_ids`; the page shows
-   every action the view lists.
+3. The route `POST /api/deployments/:id/actions/:action` and its MCP tool take any id in `action_ids`, as the route
+   table's schema for its `action` lists them; the page shows every action the view lists.
 4. Test it in `tests/deployment.test.ts` against `FakeAgent`.
 
 ### A config setting
@@ -131,6 +137,14 @@ style already in the code:
    function.
 2. Add it to `nix/module.nix` if the module needs to know about it; most settings pass through as JSON.
 3. Document it in the user guide's table for that topic.
+
+### A route
+
+1. Add its call to the route table in `src/shared/nix_api.ts`: its verb and path, what it does, and a JSON Schema for
+   each argument, written with the table's `as const` schemas so their types are kept.
+2. Serve it in `src/server/app.ts` with `serve(app, "<call>", handler)`; its request comes checked and typed from those
+   schemas, so the handler checks only what a schema cannot say, such as whether a deployment exists.
+3. Test a request that fits and one that does not in `tests/app.test.ts`.
 
 ### A page or tab
 

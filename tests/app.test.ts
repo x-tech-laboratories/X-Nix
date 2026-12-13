@@ -16,6 +16,8 @@ import { switch_mark } from "../src/shared/operations.ts";
 import { job_loader } from "../src/web/views/jobs.tsx";
 import { clock, collect, current_closure, FakeAgent, generations_result, make_deployment, metadata, result, target_closure, type Harness } from "./fake_agent.ts";
 import type { CoverageEntry, DriftEntry } from "../src/server/summaries.ts";
+import { defined } from "./helpers/defined.ts";
+import { before } from "../src/shared/text.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -104,7 +106,7 @@ describe("/api/flakes", () => {
     const [flake] = (await inject("GET", "/api/flakes")).json<FlakeView[]>();
 
     expect(flake).toMatchObject({ id: "config", url: "github:owner/config", pushes_to: null, deployments: [{ id: "host-deploy", name: "host-deploy" }] });
-    expect(flake.update_refusal).toContain("push_ssh_key");
+    expect(flake?.update_refusal).toContain("push_ssh_key");
     expect((await inject("POST", "/api/flakes/config/update")).statusCode).toBe(409);
   });
 
@@ -130,10 +132,10 @@ describe("/api/deployments", () => {
 
     const [deployment] = (await inject("GET", "/api/deployments")).json<DeploymentView[]>();
 
-    expect(deployment.id).toBe("host-deploy");
-    expect(deployment.actions.map((action) => action.id)).toEqual(["build", "switch", "reboot", "boot", "test", "dry-activate"]);
-    expect(deployment.actions[2].confirm).toContain("Reboot");
-    expect(deployment.host_name).toBe("host");
+    expect(deployment?.id).toBe("host-deploy");
+    expect(deployment?.actions.map((action) => action.id)).toEqual(["build", "switch", "reboot", "boot", "test", "dry-activate"]);
+    expect(deployment?.actions[2]?.confirm).toContain("Reboot");
+    expect(deployment?.host_name).toBe("host");
   });
 
   it("starts an action, then refuses a second one with 409", async () => {
@@ -147,16 +149,46 @@ describe("/api/deployments", () => {
     expect(refused.statusCode).toBe(409);
     const jobs = (await inject("GET", "/api/jobs?deployment=host-deploy")).json<{ id: number; kind: string; trigger: string }[]>();
     expect(jobs.map((job) => job.kind)).toEqual(["switch"]);
-    expect(jobs[0].trigger).toBe("admin");
-    expect((await inject("GET", `/api/jobs/${jobs[0].id}`)).json()).toHaveProperty("output");
+    expect(jobs[0]?.trigger).toBe("admin");
+    expect((await inject("GET", `/api/jobs/${defined(jobs[0]).id}`)).json()).toHaveProperty("output");
     expect((await inject("GET", "/api/jobs?kind=collect")).json()).toEqual([]);
   });
 
-  it("answers 404 for an unknown deployment or action", async () => {
+  it("answers 404 for an unknown deployment, and 400 for an unknown action", async () => {
     const { inject } = await start_app();
 
     expect((await inject("GET", "/api/deployments/nowhere")).statusCode).toBe(404);
-    expect((await inject("POST", "/api/deployments/host-deploy/actions/explode")).statusCode).toBe(404);
+    expect((await inject("POST", "/api/deployments/host-deploy/actions/explode")).statusCode).toBe(400);
+  });
+});
+
+describe("request validation", () => {
+  it("refuses a path, query or body that does not fit the route table's schemas before the route runs, saying what is wrong", async () => {
+    const harness = make_deployment();
+    const { inject } = await start_app(harness);
+    const refused = async (method: "GET" | "POST", url: string, payload?: object) => {
+      const response = await inject(method, url, payload);
+      expect(response.statusCode).toBe(400);
+      return response.json<{ error: string }>().error;
+    };
+
+    expect(await refused("POST", "/api/deployments/host-deploy/actions/explode")).toBe("The path's action must be equal to one of the allowed values");
+    expect(await refused("POST", "/api/hosts/host/next-boot", {})).toBe("The body's entry is missing");
+    expect(await refused("POST", "/api/deployments/host-deploy/rollback", { generation: 1.5 })).toBe("The body's generation must be integer");
+    expect(await refused("POST", "/api/fleet/runs", { action: "explode", selector: "*" })).toBe("The body's action must be equal to one of the allowed values");
+    expect(await refused("POST", "/api/fleet/runs", { action: "build", ids: ["host-deploy", { id: 3 }] })).toBe("The body's ids.1 must be string");
+    expect(await refused("GET", "/api/deployments/host-deploy/closure?generation=latest")).toBe("The query's generation must be integer");
+    expect(await refused("GET", "/api/jobs/first")).toBe("The path's id must be integer");
+    expect(await refused("GET", "/api/samples")).toBe("The query's metrics is missing");
+    expect(harness.agent.operations).toEqual([]);
+  });
+
+  it("takes a POST with no body as an empty one, and numbers in the path and query as numbers", async () => {
+    const { inject } = await start_app();
+
+    expect((await inject("POST", "/api/fleet/runs/7/stop")).statusCode).toBe(404);
+    expect((await inject("GET", "/api/jobs?limit=2&since=0")).statusCode).toBe(200);
+    expect((await inject("POST", "/api/deployments/host-deploy/pin")).json()).toEqual({ error: "Give the pin as `pin`, null to follow the branch head, or `reset`" });
   });
 });
 
@@ -297,7 +329,7 @@ describe("stopping a guarded switch", () => {
     await stop_overdue_rollbacks(() => clock.now + 3600);
 
     expect(run.stopped).toBe(true);
-    expect(harness.store.events("host-deploy")[0].message).toContain("its watchdog gave no outcome in its window");
+    expect(harness.store.events("host-deploy")[0]?.message).toContain("its watchdog gave no outcome in its window");
   });
 
   it("is stopped outright when the signal cannot reach the watchdog, saying nothing will roll it back", async () => {
@@ -349,7 +381,7 @@ describe("/api/hosts/:name/runs", () => {
     expect((await inject("POST", "/api/hosts/host/runs/left-behind/stop")).json()).toMatchObject({ ok: true, job_id: null });
     expect((await inject("POST", "/api/hosts/host/runs/left-behind/forget")).statusCode).toBe(200);
     expect((await harness.agent.runs()).map((run) => run.run_id)).toEqual([followed.run_id]);
-    expect((await inject("POST", "/api/hosts/host/runs/left-behind/explode")).statusCode).toBe(404);
+    expect((await inject("POST", "/api/hosts/host/runs/left-behind/explode")).statusCode).toBe(400);
   });
 
   it("says why the runs could not be read or acted on", async () => {
@@ -470,7 +502,7 @@ describe("a path not spelled canonically", () => {
     socket.end(`GET ${target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`);
     let answer = "";
     for await (const chunk of socket) answer += String(chunk);
-    return answer.split("\r\n")[0];
+    return before(answer, "\r\n");
   }
 
   it("is refused without a session before any route runs", async () => {
@@ -577,8 +609,8 @@ describe("/api/hosts", () => {
     const [host] = (await inject("GET", "/api/hosts")).json<HostView[]>();
 
     expect(host).toMatchObject({ name: "host", deployments: [{ id: "host-deploy" }] });
-    expect(host.gc?.command).toBe("sudo -n nix-collect-garbage --delete-older-than 7d");
-    expect(host.actions.map((action) => action.id)).toEqual(["collect", "reboot"]);
+    expect(host?.gc?.command).toBe("sudo -n nix-collect-garbage --delete-older-than 7d");
+    expect(host?.actions.map((action) => action.id)).toEqual(["collect", "reboot"]);
     expect((await inject("POST", "/api/hosts/host/actions/collect")).statusCode).toBe(200);
     expect((await inject("POST", "/api/hosts/host/actions/collect")).statusCode).toBe(409);
     expect((await inject("GET", "/api/hosts/missing")).statusCode).toBe(404);
@@ -638,7 +670,7 @@ describe("rollback, generations and closures", () => {
   });
 
   it("sizes each generation's closure in one read", async () => {
-    const [first, second] = ["a", "b"].map((letter) => `/nix/store/${letter.repeat(32)}-nixos-system`);
+    const [first, second] = ["a", "b"].map((letter) => `/nix/store/${letter.repeat(32)}-nixos-system`) as [string, string];
     const harness = make_deployment();
     harness.agent.answers.push(['"kind":"generations"', generations_result([{ generation: 1, path: first }, { generation: 2, path: second, current: true }])]);
     harness.agent.answers.push(['"--closure-size"', result(0, JSON.stringify({ [first]: { closureSize: 100 }, [second]: { closureSize: 250 } }))]);
@@ -706,7 +738,7 @@ describe("/api/caches", () => {
     const cache = new Cache(cache_settings({ id: "fleet", cache_url: "https://cache.example/fleet", configurations: ["Alpha"] }), { store: harness.store, agents: harness.agents, now: () => clock.now });
     const { inject } = await start_app(harness, [cache]);
 
-    const [view] = (await inject("GET", "/api/caches")).json<CacheView[]>();
+    const view = defined((await inject("GET", "/api/caches")).json<CacheView[]>()[0]);
     expect(view.targets.map((target) => [target.name, target.refusals.push])).toEqual([["Alpha", "No push_command is set, so X-Nix cannot push"]]);
 
     expect(view.build_all_refusal).toBeNull();
@@ -714,7 +746,7 @@ describe("/api/caches", () => {
     expect(started.statusCode).toBe(200);
     expect((await inject("POST", "/api/caches/fleet/build-all")).statusCode).toBe(409);
     expect((await inject("POST", "/api/caches/fleet/targets/Gamma/build")).statusCode).toBe(409);
-    expect((await inject("POST", "/api/caches/fleet/targets/Alpha/delete")).statusCode).toBe(404);
+    expect((await inject("POST", "/api/caches/fleet/targets/Alpha/delete")).statusCode).toBe(400);
     expect((await inject("GET", "/api/caches/nope")).statusCode).toBe(404);
   });
 });
@@ -768,7 +800,7 @@ describe("/api/coverage", () => {
     const [entry] = (await inject("GET", "/api/coverage")).json<CoverageEntry[]>();
 
     expect(entry).toMatchObject({ id: "fleet", status: "warning", revision: "abc", counts: { pushed: 1, partly_pushed: 1, not_built: 0, eval_failed: 1, unchecked: 1 } });
-    expect(entry.targets.map((target) => [target.name, target.state, target.missing_count])).toEqual([
+    expect(entry?.targets.map((target) => [target.name, target.state, target.missing_count])).toEqual([
       ["Alpha", "pushed", 0], ["Beta", "partly_pushed", 2], ["Gamma", "eval_failed", 0], ["Delta", "unchecked", 0],
     ]);
   });
@@ -788,7 +820,7 @@ describe("/api/events", () => {
     const { server } = await start_app(harness);
     const login = await server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password } });
     const address = await server.listen({ host: "127.0.0.1", port: 0 });
-    const response = await fetch(`${address}/api/events`, { headers: { cookie: String(login.headers["set-cookie"]).split(";")[0] } });
+    const response = await fetch(`${address}/api/events`, { headers: { cookie: before(String(login.headers["set-cookie"]), ";") } });
     const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
     let seen = "";
     while (!seen.includes("event: hello")) seen += (await reader.read()).value ?? "";

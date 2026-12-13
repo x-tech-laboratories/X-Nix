@@ -1,6 +1,6 @@
 // Reads flake references and the JSON `nix flake metadata` prints.
 
-import { finite_number } from "../../shared/text.ts";
+import { before, finite_number, split_once } from "../../shared/text.ts";
 import type { InputRemote, LockedInput } from "../../shared/api_types.ts";
 export type { InputRemote, LockedInput } from "../../shared/api_types.ts";
 
@@ -14,7 +14,7 @@ export function local_path(flake: string): string | null {
   const scheme = local_schemes.find((prefix) => reference.startsWith(prefix));
   if (scheme !== undefined) reference = reference.slice(scheme.length);
   else if (!reference.startsWith("/") && !reference.startsWith(".")) return null;
-  const path = reference.split("?", 1)[0].split("#", 1)[0];
+  const path = before(before(reference, "?"), "#");
   return path || null;
 }
 
@@ -28,7 +28,7 @@ export interface GithubRepository {
 // The repository of a `github:owner/repo[/ref]` flake.
 export function github_repository(flake: string): GithubRepository | null {
   if (!flake.startsWith("github:")) return null;
-  const [path, query = ""] = flake.slice("github:".length).split("?", 2);
+  const [path, query] = split_once(flake.slice("github:".length), "?");
   const parts = path.split("/");
   if (parts.length < 2 || !parts[0] || !parts[1]) return null;
   const ref = new URLSearchParams(query).get("ref") || parts.slice(2).join("/") || null;
@@ -52,7 +52,7 @@ const forge_schemes = ["github:", "gitlab:", "sourcehut:"];
 // The flake reference fixed at a commit or tag, or null for a flake that cannot be pinned, such as a path: or a tarball.
 export function pinned_flake(flake: string, pin: string): string | null {
   if (!is_pin(pin)) return null;
-  const [base, query = ""] = flake.split("?", 2);
+  const [base, query] = split_once(flake, "?");
   const params = new URLSearchParams(query);
   params.delete("ref");
   params.delete("rev");
@@ -118,7 +118,7 @@ export interface FlakeRepository {
 
 // The remote repository and branch a flake follows, or null for a local flake or one that names no repository.
 export function repository_of(flake: string): FlakeRepository | null {
-  const [base, query = ""] = flake.split("?", 2);
+  const [base, query] = split_once(flake, "?");
   const params = new URLSearchParams(query);
   const branch_of = (ref: string | null) => (ref === null || ref === "" || is_commit(ref) || ref.startsWith("refs/tags/") ? null : ref.replace(/^refs\/heads\//, ""));
   const forge = forge_schemes.find((scheme) => base.startsWith(scheme));
@@ -197,7 +197,7 @@ function remote_of(original: Record<string, unknown>): InputRemote | null {
   }
   const url = text(original.url);
   if (type !== "git" || url === null || !/^(https?|ssh|git):\/\//.test(url)) return null;
-  return { url: url.split("?", 1)[0], ref };
+  return { url: before(url, "?"), ref };
 }
 
 // The refs to ask a remote for to learn where the ref points, a tag's peeled commit among them.

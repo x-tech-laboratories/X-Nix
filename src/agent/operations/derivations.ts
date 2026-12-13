@@ -43,7 +43,10 @@ export async function derivations(context: Context, operation: DerivationsOperat
       }
       // An input that is not built may still be fetched, by the path of the output taken from it.
       const outputs = derivation_at(input)?.outputs ?? {};
-      for (const name of names) if (planned.has(outputs[name] ?? "")) needs.add(outputs[name]);
+      for (const name of names) {
+        const output = outputs[name];
+        if (output !== undefined && planned.has(output)) needs.add(output);
+      }
     }
     for (const source of derivation.input_sources) if (planned.has(source)) needs.add(source);
     answer[path] = [...needs];

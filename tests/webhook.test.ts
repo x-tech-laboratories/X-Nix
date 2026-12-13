@@ -130,7 +130,7 @@ describe("the webhook", () => {
     expect(answer).toMatchObject({ status: 202, body: { matched: ["followed"] } });
     expect(evaluated).toEqual(["followed"]);
     expect(followed.deployment.due_for_evaluation()).toBe(true);
-    expect(store.events("followed")[0].message).toContain("Push to main");
+    expect(store.events("followed")[0]?.message).toContain("Push to main");
   });
 
   it("reads every flake following the pushed branch again", () => {
@@ -148,7 +148,7 @@ describe("the webhook", () => {
     webhook.receive("192.0.2.1", { "x-github-event": "push", "x-hub-signature-256": sign(body) }, Buffer.from(body));
 
     expect(read).toEqual(["config"]);
-    expect(store.events("config")[0].message).toContain("reading the flake again");
+    expect(store.events("config")[0]?.message).toContain("reading the flake again");
   });
 
   it("updates every flake with a watched input following the pushed branch", async () => {

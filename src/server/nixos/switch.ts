@@ -20,7 +20,7 @@
 import { format_duration } from "@x-tech-laboratories/x-app/durations";
 
 import type { DeploymentSettings } from "../config.ts";
-import { max_parsed_line_length, read_facts, type Generation } from "../../shared/facts.ts";
+import { decode_generations, max_parsed_line_length, read_facts, type Generation } from "../../shared/facts.ts";
 import {
   accepted_prefix, innermost, marker_words, one_line, operation_of, switch_mark, type ConfirmSwitchOperation, type KeptAwakeOperation, type Operation, type SignalRollbackOperation, type Step,
   type SwitchDefer, type SwitchOperation, type SwitchSource, type SwitchWatch,
@@ -195,8 +195,7 @@ export function generations_operation(): Operation {
 }
 
 export function parse_generations(stdout: string): Generation[] {
-  const generations = read_facts<Generation[]>(stdout);
-  return Array.isArray(generations) ? generations.sort((first, second) => second.generation - first.generation) : [];
+  return (read_facts(stdout, decode_generations) ?? []).sort((first, second) => second.generation - first.generation);
 }
 
 // Points the system profile at an earlier generation and activates it, on the host the switch activates, which is

@@ -29,7 +29,7 @@ describe("the build plan's tree", () => {
     const rows = plan_tree(planned);
 
     expect(shape(rows)).toEqual([{ system: [{ app: ["lib"] }, "etc", "zlib"] }, { "Other fetched paths": ["glibc"] }]);
-    expect(rows[0].children.find((row) => row.path === "app")!.needed_by).toBe(2);
+    expect(rows[0]?.children.find((row) => row.path === "app")!.needed_by).toBe(2);
     expect(rows[1]).toMatchObject({ path: other_fetches_path, planned: null });
   });
 

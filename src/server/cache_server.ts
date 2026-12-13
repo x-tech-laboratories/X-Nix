@@ -6,6 +6,7 @@
 
 import { worse, type CacheSettings } from "./config.ts";
 import type { MetricSample, CacheServerReading } from "../shared/api_types.ts";
+import { group } from "../shared/text.ts";
 export type { MetricSample, CacheServerReading } from "../shared/api_types.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -25,7 +26,7 @@ function parse_cache_info(text: string): Record<string, string> {
   const fields: Record<string, string> = {};
   for (const line of text.split("\n")) {
     const match = /^([A-Za-z]+):\s*(.*)$/.exec(line.trim());
-    if (match !== null) fields[match[1]] = match[2];
+    if (match !== null) fields[group(match, 1)] = group(match, 2);
   }
   return fields;
 }
@@ -38,8 +39,8 @@ export function parse_metrics(text: string): MetricSample[] {
     if (trimmed === "" || trimmed.startsWith("#")) continue;
     const match = /^([A-Za-z_:][A-Za-z0-9_:]*(?:\{[^}]*\})?)\s+(\S+)/.exec(trimmed);
     if (match === null) continue;
-    const value = Number(match[2]);
-    if (Number.isFinite(value)) samples.push({ name: match[1], value });
+    const value = Number(group(match, 2));
+    if (Number.isFinite(value)) samples.push({ name: group(match, 1), value });
   }
   return samples;
 }

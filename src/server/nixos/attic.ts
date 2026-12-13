@@ -71,10 +71,12 @@ export function build_link(settings: CacheSettings, name: string): string | null
 function target_of(settings: CacheSettings, name: string): CacheTarget {
   const index = settings.configurations.indexOf(name);
   const attribute = index !== -1 ? `nixosConfigurations.${nix_string(name)}.config.system.build.toplevel` : settings.installables[name];
+  const installable = new Map(targets(settings)).get(name);
+  if (attribute === undefined || installable === undefined) throw new Error(`The cache has no target named ${name}`);
   const link = build_link(settings, name);
   // A target named in drop_pushed is kept only in the cache once pushed, judged by the closure list beside its root.
   const kept = link !== null && settings.drop_pushed.includes(name);
-  return { name, installable: new Map(targets(settings)).get(name)!, attribute, link, list: kept ? `${link}.closure` : null };
+  return { name, installable, attribute, link, list: kept ? `${link}.closure` : null };
 }
 
 // The spec of an operation that builds, whose nix prints its structured log with build_progress, so its job shows a tree.
@@ -139,16 +141,15 @@ export function parse_report(output: string, token: string | null): Report {
   const report: Report = { targets: new Map(), metadata: null };
   const prefix = accepted_prefix(output, report_mark, token);
   for (const line of output.split("\n")) {
-    const parts = line.split("\t");
-    if (parts[0] !== prefix || parts.length < 4) continue;
-    const [, name, key] = parts;
-    const value = parts.slice(3).join("\t");
+    const [mark, name, key, ...rest] = line.split("\t");
+    if (mark !== prefix || name === undefined || key === undefined || rest.length === 0) continue;
+    const value = rest.join("\t");
     if (name === flake_report_name) {
       report.metadata = value;
       continue;
     }
-    if (!report.targets.has(name)) report.targets.set(name, { missing: [] });
-    const facts = report.targets.get(name)!;
+    let facts = report.targets.get(name);
+    if (facts === undefined) report.targets.set(name, (facts = { missing: [] }));
     if (key === "missing") facts.missing.push(value);
     else (facts as unknown as Record<string, string>)[key] = value;
   }
