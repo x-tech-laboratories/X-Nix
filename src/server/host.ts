@@ -10,7 +10,7 @@
 
 import type { AgentPool, RunResult } from "./agents/agent.ts";
 import { level_of_status, type DeploymentSettings, type HostSettings } from "./config.ts";
-import { latest_slot, type Message } from "./deployment.ts";
+import { due_slot } from "./schedule.ts";
 import { boot_probe_operation, next_boot_operation, parse_boot } from "./nixos/boot.ts";
 import { reboot_operation } from "./nixos/commands.ts";
 import {
@@ -27,7 +27,7 @@ import { command_marker_token, type Operation } from "../shared/operations.ts";
 export { host_action_ids, type HostActionId } from "../shared/action_ids.ts";
 import type { HostActionId } from "../shared/action_ids.ts";
 import { clip } from "../shared/text.ts";
-import type { HostReading, HostState } from "../shared/api_types.ts";
+import type { HostReading, HostState, Message } from "../shared/api_types.ts";
 export type { HostReading, HostState } from "../shared/api_types.ts";
 
 export interface HostActionOutcome {
@@ -208,13 +208,8 @@ export class Host {
   collection_due(): number | null {
     const at = this.settings.gc?.collect_at ?? null;
     if (at === null) return null;
-    const slot = latest_slot(at, this.now());
     const state = this.state();
-    if (state.scheduled_collection === undefined) {
-      this.store.save_evaluation(this.id, { ...state, scheduled_collection: slot });
-      return null;
-    }
-    return slot > state.scheduled_collection ? slot : null;
+    return due_slot(at, this.now(), state.scheduled_collection, (slot) => this.store.save_evaluation(this.id, { ...state, scheduled_collection: slot }));
   }
 
   private async collect_scheduled(slot: number): Promise<void> {

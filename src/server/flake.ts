@@ -14,14 +14,14 @@ import { format_age, format_duration } from "@x-tech-laboratories/x-app/duration
 
 import type { AgentPool } from "./agents/agent.ts";
 import { level_of_status, worse, type FlakeSettings, type Status } from "./config.ts";
-import { latest_slot, type Message } from "./deployment.ts";
+import { due_slot } from "./schedule.ts";
 import type { RemoteHeads } from "../shared/operations.ts";
 import { clip, last_output_line } from "../shared/text.ts";
 import { can_update, metadata_operation, remote_heads_operation, update_operation } from "./nixos/commands.ts";
 import { parse_metadata, resolve_ref, short_revision, type LockedInput } from "./nixos/flake.ts";
 import { follow_job, launch_job, record_failed_job, type LaunchRequest, type Launched } from "./runs.ts";
 import type { Job, Store } from "./store.ts";
-import type { FlakeReading, UpdateOutcome } from "../shared/api_types.ts";
+import type { FlakeReading, UpdateOutcome, Message } from "../shared/api_types.ts";
 export type { FlakeReading, UpdateOutcome } from "../shared/api_types.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -273,13 +273,8 @@ export class Flake {
   // The latest daily slot when it is newer than the one last handled; a schedule seen for the first time starts at its next slot.
   update_due(): number | null {
     if (this.settings.update_at === null || !can_update(this.settings)) return null;
-    const slot = latest_slot(this.settings.update_at, this.now());
     const state = this.state();
-    if (state.scheduled_update === undefined) {
-      this.store.save_evaluation(this.id, { ...state, scheduled_update: slot });
-      return null;
-    }
-    return slot > state.scheduled_update ? slot : null;
+    return due_slot(this.settings.update_at, this.now(), state.scheduled_update, (slot) => this.store.save_evaluation(this.id, { ...state, scheduled_update: slot }));
   }
 
   private async launch_scheduled(slot: number): Promise<void> {

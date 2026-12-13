@@ -17,13 +17,12 @@ import type { AgentPool } from "./agents/agent.ts";
 import { record_builds } from "./builds.ts";
 import { probe_cache_server, type CacheServerReading, type Fetcher } from "./cache_server.ts";
 import { level_of_status, type CacheSettings } from "./config.ts";
-import type { Message } from "./deployment.ts";
 import {
   build_all_operation, build_operation, check_operation, parse_report, push_operation, report_mark, rows_status, target_row, targets, type Report, type TargetRow,
 } from "./nixos/attic.ts";
 import { command_marker_token, innermost, operation_of, type Operation } from "../shared/operations.ts";
 import { parse_metadata } from "./nixos/flake.ts";
-import { latest_slot } from "./deployment.ts";
+import { due_slot } from "./schedule.ts";
 import { build_translation, tend_build } from "./live_builds.ts";
 import { note_kept, stop_superseded, Supersessions } from "./supersede.ts";
 import { follow_job, launch_job, type Launched } from "./runs.ts";
@@ -34,7 +33,7 @@ import type { Job, JobKind, JobWithOutput, Store } from "./store.ts";
 
 export { cache_action_ids, type CacheActionId } from "../shared/action_ids.ts";
 import type { CacheActionId } from "../shared/action_ids.ts";
-import type { CheckedFlake, BuildAllOutcome, CacheReading } from "../shared/api_types.ts";
+import type { CheckedFlake, BuildAllOutcome, CacheReading, Message } from "../shared/api_types.ts";
 export type { CheckedFlake, BuildAllOutcome, CacheReading } from "../shared/api_types.ts";
 
 export interface CacheActionOutcome {
@@ -136,13 +135,8 @@ export class Cache {
   // The latest daily Build all slot when it is newer than the one last handled; a schedule seen for the first time starts at its next slot.
   build_due(): number | null {
     if (this.settings.build_at === null) return null;
-    const slot = latest_slot(this.settings.build_at, this.now());
     const handled = this.store.evaluation<{ scheduled_build?: number }>(this.id)?.scheduled_build;
-    if (handled === undefined) {
-      this.store.save_evaluation(this.id, { scheduled_build: slot });
-      return null;
-    }
-    return slot > handled ? slot : null;
+    return due_slot(this.settings.build_at, this.now(), handled, (slot) => this.store.save_evaluation(this.id, { scheduled_build: slot }));
   }
 
   private async launch_scheduled(slot: number): Promise<void> {

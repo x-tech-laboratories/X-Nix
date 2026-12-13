@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- refactor: keep the daily schedule slots in schedule.ts, with one due_slot the host's collection, the flake's update and the cache's Build all share, rather than importing them from the deployment
 - test: raise the coverage floor to 79% of lines and 76% of statements
 - refactor(nix): give the server's and the agent's modules one runtime.nix for the path, system user, network wait and sudo rule file their services share
 - refactor(web): post every action through one run_action, and draw the deployment's and the host's actions with one ActionButton

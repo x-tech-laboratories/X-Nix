@@ -51,6 +51,8 @@ import {
 import { is_pin, local_path, parse_metadata, pinned_flake, short_revision } from "./nixos/flake.ts";
 import { parse_probe, probe_operation, reboot_required, type ProbeFields } from "./nixos/probe.ts";
 import { overdue_text } from "./overdue.ts";
+import { latest_slot } from "./schedule.ts";
+export { latest_slot } from "./schedule.ts";
 import { build_translation, tend_build } from "./live_builds.ts";
 import { fail_unstarted, follow_job, launch_job, new_run_id, record_failed_job, start_run, stop_job, track_wake, type Followed, type Launched } from "./runs.ts";
 import { note_kept, stop_superseded, superseded_reason, Supersessions } from "./supersede.ts";
@@ -116,16 +118,6 @@ const http_check_timeout_in_milliseconds = 10_000;
 const system_build_kinds: JobKind[] = ["build", "build-target", "build-all"];
 // The hosts a build is starting on, held from before its run starts until its job names the run.
 const starting_builds = new Set<string>();
-
-// ── Schedules ────────────────────────────────────────────────────────────────
-
-// The epoch of the latest local time of day no later than now.
-export function latest_slot(at: TimeOfDay, now: number): number {
-  const slot = new Date(now * 1000);
-  slot.setHours(at.hour, at.minute, 0, 0);
-  if (slot.getTime() > now * 1000) slot.setDate(slot.getDate() - 1);
-  return Math.floor(slot.getTime() / 1000);
-}
 
 // ── Deployment ───────────────────────────────────────────────────────────────
 

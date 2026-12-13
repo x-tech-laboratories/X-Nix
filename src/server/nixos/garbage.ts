@@ -12,10 +12,10 @@
 import { format_age, format_duration } from "@x-tech-laboratories/x-app/durations";
 
 import { level_of_status, worse, type GcSettings, type Status } from "../config.ts";
-import { latest_slot, type Message } from "../deployment.ts";
+import { latest_slot } from "../schedule.ts";
 import { parsable_line, read_facts, type GcFields } from "../../shared/facts.ts";
 import { show_argv, type Argv, type Operation } from "../../shared/operations.ts";
-import type { StoreReading, Collection } from "../../shared/api_types.ts";
+import type { StoreReading, Collection, Message } from "../../shared/api_types.ts";
 export type { StoreReading, Collection } from "../../shared/api_types.ts";
 
 export type { GcFields, Profile } from "../../shared/facts.ts";
