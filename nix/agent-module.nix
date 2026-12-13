@@ -62,6 +62,9 @@ let
     records = "${state_directory}/policy-records.json";
   };
 
+  # Whether the agent dials this machine's own server, where no one else sits between them.
+  dials_loopback = builtins.match "wss?://(localhost|127[.][0-9.]+|[[]::1[]])([:/].*)?" cfg.url != null;
+
   # Each post_switch command as a script of its own in the store, which the sudo rules allow by its exact path.
   post_switch_scripts = lib.mapAttrs (
     name: command: pkgs.writeShellScript "x-nix-post-switch-${name}" command
@@ -388,7 +391,8 @@ in
         "services.x-nix-agent.pull.allowRewind lets anyone who can move the branch roll this host back to an older "
         + "signed commit; turn it off once the rewritten branch is deployed."
       )
-      ++ lib.optional (cfg.serverPublicKeys == [ ]) (
+      # A server on this machine is reached over loopback, where its TLS certificate, or none, is enough.
+      ++ lib.optional (cfg.serverPublicKeys == [ ] && !dials_loopback) (
         "services.x-nix-agent.serverPublicKeys is empty, so the agent tells the server only by its TLS certificate; "
         + "set it to the public line of the server's services.x-nix.serverKeyFile, which the Provision page shows."
       );

@@ -164,7 +164,8 @@ a server that signs with that key, and refuses every message it did not sign.
    ```
 
 4. Check each host's Machine tab: **Server check** says *verifies the server's key* for an agent that checks it and
-   *TLS only* for one that does not. An agent with an empty list also gets a warning when its system is built.
+   *TLS only* for one that does not. An agent with an empty list also gets a warning when its system is built, unless
+   it dials a server on its own machine over loopback (`ws://127.0.0.1:<port>/api/agent`).
 
 Give the server its key first: an agent that lists a key refuses a server that does not sign with it, so an agent
 updated before the server cannot connect until the server has its key. A server that is given a key file it cannot
