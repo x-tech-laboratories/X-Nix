@@ -104,4 +104,4 @@ The config's `provisioning` object:
 | `nix_args`            | flakes enabled            | Arguments before every nix command.                                  |
 | `media_root_dir`      | `/var/lib/x-nix-media` with the module, else `<state dir>/media` | Where each built medium is linked; the agent writes it and the server removes links from it. Without `localAgent` the module creates it, owned by `x-nix-agent` and group `x-nix`. |
 | `allowed_flakes`      | none                      | Flake references, or prefixes ending in `/`, that installs and media may use beside the configured flakes; see [Which flakes](#which-flakes). |
-| `job_poll`            | `30s`                     | How often a running install or media build is read.                  |
+| `job_poll`            | `30s`                     | How often a running install or media build is read. New output and the run's end are read at once.                  |

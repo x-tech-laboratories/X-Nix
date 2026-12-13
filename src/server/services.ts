@@ -14,7 +14,7 @@ import { LocalAgent } from "@x-tech-laboratories/x-app/server/agents/local";
 import { Notifier } from "@x-tech-laboratories/x-app/server/notify/channels";
 
 import { operation_runner } from "../agent/tasks.ts";
-import { nix_string, switch_folders_variable } from "../shared/operations.ts";
+import { nix_string, pushed_folder_variable, switch_folders_variable } from "../shared/operations.ts";
 import { AgentPool } from "./agents/agent.ts";
 import { create_hub, read_server_key, ServerKeyError, server_key_view, type Hub } from "./agents/hub.ts";
 
@@ -28,6 +28,7 @@ import { Host } from "./host.ts";
 import { target_attributes } from "./nixos/attic.ts";
 import { OverdueJobs } from "./overdue.ts";
 import { cycle_log, Poller, type Watched } from "./poller.ts";
+import { RunNudges } from "./run_nudges.ts";
 import { Provisioner } from "./provisioning.ts";
 import { deploys_to, record_pulls } from "./pull_reports.ts";
 import { apply_config, reload_notes, type ReloadOutcome } from "./reload.ts";
@@ -150,6 +151,7 @@ export async function nix_services(
   // The server's own host is served by the built-in agent, whose long runs keep their output under the state folder, or
   // by an agent of its own, so the server that answers the web needs no sudo.
   if (settings.local_agent) process.env[switch_folders_variable] ||= join(resolve(state_directory), "agent", "switches");
+  if (settings.local_agent) process.env[pushed_folder_variable] ||= join(resolve(state_directory), "agent", "pushed");
   const local_agent = settings.local_agent ? new LocalAgent(join(state_directory, "agent"), { runner: operation_runner }) : null;
   const agents = new AgentPool(server_name, local_agent);
   agents.set_wake(config.wake_on_lan, config.keep_awake);
@@ -214,6 +216,8 @@ export async function nix_services(
   const flakes = config.flakes.map((flake_settings) => new Flake(flake_settings, { store, agents, on_updated, checked_attributes, auto_switched_by }));
   const poller = new Poller(deployments, cycle_log, caches, [provisioner], flakes, [...hosts.values()]);
   poller.follow_new_jobs(store);
+  // New output or a run's end makes its owner poll at once rather than waiting out job_poll.
+  const nudges = new RunNudges(store, agents, (owner_id) => poller.soon_for(owner_id));
   const fleet = new Fleet(poller.deployments, {
     store, settings: config.fleet, poke: (deployment) => poller.soon(deployment),
     stop_job: (job_id, by) => stop_job(store, agents, job_id, by, () => Math.floor(Date.now() / 1000)),
@@ -275,6 +279,7 @@ export async function nix_services(
   process.on("SIGHUP", on_hangup);
 
   poller.start();
+  nudges.start();
   fleet.start_timer();
   overdue_jobs.start();
 
@@ -288,6 +293,7 @@ export async function nix_services(
       hub.off("disconnect", announce);
       if (waiting !== null) clearTimeout(waiting);
       stop_pruning();
+      nudges.stop();
       poller.stop();
       fleet.stop_timer();
       overdue_jobs.stop();

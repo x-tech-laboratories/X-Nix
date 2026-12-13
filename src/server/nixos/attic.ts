@@ -76,7 +76,7 @@ function target_of(settings: CacheSettings, name: string): CacheTarget {
   const link = build_link(settings, name);
   // A target named in drop_pushed is kept only in the cache once pushed, judged by the closure list beside its root.
   const kept = link !== null && settings.drop_pushed.includes(name);
-  return { name, installable, attribute, link, list: kept ? `${link}.closure` : null };
+  return { name, installable, attribute, link, list: kept ? `${link}.closure` : null, memo: `${settings.id}-${name}`.replace(/[^A-Za-z0-9._-]/g, "_") };
 }
 
 // The spec of an operation that builds, whose nix prints its structured log with build_progress, so its job shows a tree.
@@ -102,7 +102,9 @@ function spec(settings: CacheSettings): CacheSpec {
 
 // The check of every target, then the flake's metadata, stopped once it runs past `timeout`.
 export function check_operation(settings: CacheSettings): Operation {
-  const check: CacheCheckOperation = { kind: "cache_check", cache: spec(settings), targets: targets(settings).map(([name]) => target_of(settings, name)) };
+  const check: CacheCheckOperation = {
+    kind: "cache_check", cache: spec(settings), targets: targets(settings).map(([name]) => target_of(settings, name)), eval_workers: settings.eval_workers,
+  };
   return timed(settings.timeout, check);
 }
 
