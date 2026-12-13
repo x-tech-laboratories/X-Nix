@@ -204,6 +204,18 @@ describe("/api/jobs/:id", () => {
   });
 });
 
+describe("/api/jobs/:id/force-start", () => {
+  it("refuses a job that is not waiting to start, and answers 404 for none", async () => {
+    const { inject } = await start_app();
+    const { job_id } = (await inject("POST", "/api/deployments/host-deploy/actions/build")).json<{ job_id: number }>();
+
+    const refused = await inject("POST", `/api/jobs/${job_id}/force-start`);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json<{ message: string }>().message).toContain("only a held Build or a switch waiting to build can be force started");
+    expect((await inject("POST", "/api/jobs/999/force-start")).statusCode).toBe(404);
+  });
+});
+
 describe("/api/jobs/:id/stop", () => {
   it("stops a running job's run, and the job fails as stopped by whoever asked", async () => {
     const harness = make_deployment();

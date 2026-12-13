@@ -192,6 +192,8 @@ export interface Job {
   trigger: string;
   started_epoch: number;
   finished_epoch: number | null;
+  // The force started job it is frozen for, or null while it runs freely.
+  frozen_by: number | null;
 }
 
 export interface JobWithOutput extends Job {

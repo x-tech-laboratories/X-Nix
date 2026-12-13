@@ -42,6 +42,8 @@ export interface Job {
   trigger: string;
   started_epoch: number;
   finished_epoch: number | null;
+  // The force started job it is frozen for, or null while it runs freely.
+  frozen_by: number | null;
 }
 
 export interface JobWithOutput extends Job {
@@ -279,9 +281,11 @@ const migrations: MigrationStep[] = [
     }
     database.exec("ALTER TABLE jobs DROP COLUMN output");
   },
+  // The force started job a running job is frozen for, so it is thawed once that job ends, even across a restart.
+  "ALTER TABLE jobs ADD COLUMN frozen_by INTEGER",
 ];
 
-const job_columns = "id, deployment_id, kind, command, agent, run_id, state, exit_code, error, progress, live, output_offset, output_length, output_cuts, trigger, started_epoch, finished_epoch";
+const job_columns = "id, deployment_id, kind, command, agent, run_id, state, exit_code, error, progress, live, output_offset, output_length, output_cuts, trigger, started_epoch, finished_epoch, frozen_by";
 
 // The agent key of a host X-Nix installed, accepted beside the keys the config declares.
 export interface ProvisionedAgent {
@@ -465,6 +469,15 @@ export class Store {
   // For a held build, whose run gets its id only once it starts.
   set_run_id(job_id: number, run_id: string): void {
     this.run("UPDATE jobs SET run_id = ? WHERE id = ?", run_id, job_id);
+  }
+
+  set_frozen_by(job_id: number, by: number | null): void {
+    this.run("UPDATE jobs SET frozen_by = ? WHERE id = ?", by, job_id);
+  }
+
+  // Every job frozen for a force started one, oldest first.
+  frozen_jobs(): Job[] {
+    return this.statement(`SELECT ${job_columns} FROM jobs WHERE frozen_by IS NOT NULL ORDER BY id`).all() as unknown as Job[];
   }
 
   set_progress(job_id: number, progress: string): void {

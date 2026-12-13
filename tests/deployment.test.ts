@@ -697,6 +697,59 @@ describe("building elsewhere", () => {
     expect(harness.store.job(outcome.job_id!)!.state).toBe("succeeded");
   });
 
+  it("force starts a held Build, freezing the build in its way until the forced one ends", async () => {
+    const harness = with_builder();
+    const other = harness.store.create_job({ deployment_id: "other", kind: "build", command: "{}", agent: "builder", run_id: "other-build", trigger: "automatic", started_epoch: 0 });
+    const outcome = await harness.deployment.act("build");
+
+    const forced = await harness.deployment.force_start(outcome.job_id!, "admin");
+
+    expect(forced).toMatchObject({ ok: true, job_id: outcome.job_id });
+    expect(forced!.message).toContain(`froze #${other} (build of other)`);
+    expect(harness.builder.operations.find((operation) => operation.kind === "freeze_runs")).toMatchObject({ action: "freeze", run_ids: ["other-build"] });
+    expect(harness.store.job(other)).toMatchObject({ frozen_by: outcome.job_id, progress: `Frozen while job #${outcome.job_id} runs` });
+    const run = harness.builder.last_run('"kind":"cache_build"')!;
+    expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "running", run_id: run.run_id });
+
+    harness.builder.end(run, `${target_closure}\n`, 0);
+    await harness.deployment.cycle();
+    await harness.deployment.cycle();
+
+    expect(harness.builder.operations.filter((operation) => operation.kind === "freeze_runs").at(-1)).toMatchObject({ action: "thaw", run_ids: ["other-build"] });
+    expect(harness.store.job(other)!.frozen_by).toBeNull();
+    expect(harness.store.job(other)!.output).toContain(`Thawed: job #${outcome.job_id} has ended`);
+  });
+
+  it("force starts a switch waiting to build, which builds at once", async () => {
+    const harness = with_builder();
+    const other = harness.store.create_job({ deployment_id: "other", kind: "build-all", command: "{}", agent: "builder", run_id: "fleet-build-all", trigger: "automatic", started_epoch: 0 });
+    const blocker = harness.store.create_job({ deployment_id: "other", kind: "build", command: "{}", agent: "builder", run_id: "other-build", trigger: "automatic", started_epoch: 0 });
+    const outcome = await harness.deployment.act("switch");
+
+    expect((await harness.deployment.force_start(outcome.job_id!, "admin"))!.ok).toBe(true);
+
+    expect(harness.builder.operations.find((operation) => operation.kind === "freeze_runs")).toMatchObject({ run_ids: ["fleet-build-all", "other-build"] });
+    expect(harness.builder.last_run('"kind":"cache_build"')).toBeDefined();
+    expect(harness.store.job(outcome.job_id!)!.progress).toBe("Building on builder");
+    expect([harness.store.job(other)!.frozen_by, harness.store.job(blocker)!.frozen_by]).toEqual([outcome.job_id, outcome.job_id]);
+  });
+
+  it("forces only a job waiting for its host, and leaves the host as it was when the freeze fails", async () => {
+    const harness = with_builder();
+    const running = await harness.deployment.act("build");
+    expect(await harness.deployment.force_start(running.job_id!, "admin")).toBeNull();
+    harness.store.finish_job(running.job_id!, "succeeded", 0, null, clock.now);
+
+    const other = harness.store.create_job({ deployment_id: "other", kind: "build", command: "{}", agent: "builder", run_id: "other-build", trigger: "automatic", started_epoch: 0 });
+    const held = await harness.deployment.act("build");
+    harness.builder.answers.push(['"action":"freeze"', result(1, "", "sudo: a password is required")]);
+
+    expect(await harness.deployment.force_start(held.job_id!, "admin")).toMatchObject({ ok: false, message: "Could not freeze the runs on builder: sudo: a password is required" });
+    expect(harness.builder.operations.filter((operation) => operation.kind === "freeze_runs").map((operation) => (operation as { action: string }).action)).toEqual(["freeze", "thaw"]);
+    expect(harness.store.job(other)!.frozen_by).toBeNull();
+    expect(harness.store.job(held.job_id!)).toMatchObject({ state: "running", run_id: null });
+  });
+
   it("lets a held Build be stopped before it starts, and never starts it", async () => {
     const harness = with_builder();
     const other = harness.store.create_job({ deployment_id: "other", kind: "build", command: "{}", agent: "builder", run_id: "other-build", trigger: "automatic", started_epoch: 0 });
