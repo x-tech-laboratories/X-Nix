@@ -346,6 +346,8 @@ export class Fleet {
     const stages = this.settings.stages;
     const stage = this.settings.auto_switch_staged ? first_stage(stages, deployment.settings) : null;
     if (stage === null || stage === 0 || local_path(deployment.settings.flake) !== null) return null;
+    // A pinned deployment switches to its pin, which the earlier stages, following the branch head, may never reach.
+    if (deployment.pin() !== null) return null;
     // Only deployments that follow the same remote flake by themselves can switch to the same revision first.
     const earlier = [...this.deployments.values()].flatMap((other) => {
       const other_stage = first_stage(stages, other.settings);

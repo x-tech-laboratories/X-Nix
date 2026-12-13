@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- fix(fleet): never hold a pinned deployment's automatic switch behind the earlier stages, which follow the branch head
 - fix(deployment): keep a switch that could not start as the deployment's failed switch, so a fleet's later stages stop waiting on it
 - fix(poller): log a flake's, deployment's, cache's or host's cycle that throws, instead of dropping the error
 - fix(pull): record the pull reports of the server's own host in the deployments without a host
