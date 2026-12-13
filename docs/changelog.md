@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-13
 
+- test: let the tests make a switch and its watchdog look for their outcome every 20 ms rather than every 2 s and 1 s, so the switch tests take 4 s rather than 23 s
 - test: raise the coverage floor to 67% of functions
 - fix(agent): check every field of what an agent's reads answer, reading one that is missing or of another type as none, rather than trusting the JSON's shape
 - fix(store): read every SQLite row through one decoder per table that checks each column, and read a corrupt JSON document as none, with a warning, rather than failing

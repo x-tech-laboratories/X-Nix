@@ -76,8 +76,11 @@ describe("the server key file", () => {
     const ecdsa_file = join(folder, "ecdsa-for-start");
     execFileSync("ssh-keygen", ["-q", "-t", "ecdsa", "-N", "", "-f", ecdsa_file], { stdio: "ignore" });
 
-    const unreadable = await run_to_end(server_main, { ...environment, X_NIX_SERVER_KEY_FILE: join(folder, "missing") });
-    const not_ed25519 = await run_to_end(server_main, { ...environment, X_NIX_SERVER_KEY_FILE: ecdsa_file });
+    // Both start together, as each spends its time loading the server.
+    const [unreadable, not_ed25519] = await Promise.all([
+      run_to_end(server_main, { ...environment, X_NIX_SERVER_KEY_FILE: join(folder, "missing") }),
+      run_to_end(server_main, { ...environment, X_NIX_SERVER_KEY_FILE: ecdsa_file }),
+    ]);
 
     expect(unreadable).toEqual({ exit_code: 2, stderr: `Could not read the server key file ${join(folder, "missing")}: ENOENT\n` });
     expect(not_ed25519.exit_code).toBe(2);

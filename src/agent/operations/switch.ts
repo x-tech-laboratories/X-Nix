@@ -26,7 +26,7 @@ import {
 import { marker, run_steps, step_argv, type Context } from "../programs.ts";
 import { environment_text, runs_are_units, unit_environment } from "../tasks.ts";
 import { nix_database_lock } from "../stalls.ts";
-import { system_profile, watch_files, write_whole } from "../watchdog.ts";
+import { default_look_interval_in_milliseconds, system_profile, watch_files, write_whole, type WatchSettings } from "../watchdog.ts";
 import { evaluate_toplevel } from "./deploy.ts";
 import { link_target, real } from "./reads.ts";
 import { before } from "../../shared/text.ts";
@@ -44,8 +44,14 @@ const watchdog_unit_timeout_in_milliseconds = 30_000;
 // A switch's folder whose run died this long ago is cleared by the next switch.
 const stale_folder_in_milliseconds = 86_400_000;
 
-// How often the switch looks for its watchdog's outcome.
-const outcome_interval_in_milliseconds = 2000;
+// How often the switch looks for its watchdog's outcome, and how often the watchdog looks at its folder; the tests
+// make both short.
+export interface SwitchPace {
+  outcome_interval_in_milliseconds: number;
+  look_interval_in_milliseconds: number;
+}
+
+const default_pace: SwitchPace = { outcome_interval_in_milliseconds: 2000, look_interval_in_milliseconds: default_look_interval_in_milliseconds };
 
 // How long a switch's program waits for the Nix store database before close_nix_lock_holders acts, and how long those
 // it stopped get to let go before they are killed.
@@ -57,7 +63,9 @@ const units_failed_status = 4;
 
 // ── Switch ───────────────────────────────────────────────────────────────────
 
-export async function switch_system(context: Context, operation: SwitchOperation, now: () => number = () => Date.now()): Promise<number> {
+export async function switch_system(
+  context: Context, operation: SwitchOperation, now: () => number = () => Date.now(), pace: SwitchPace = default_pace,
+): Promise<number> {
   const mark = (words: string) => context.out.write(`${marker(context, switch_mark)} ${one_line(words)}\n`);
   const say = (line: string) => context.out.write(`${line}\n`);
 
@@ -117,7 +125,7 @@ export async function switch_system(context: Context, operation: SwitchOperation
   if (watch !== null && folder !== null) {
     mark("phase watch");
     try {
-      start_watchdog(watch, folder);
+      start_watchdog(watch, folder, pace.look_interval_in_milliseconds);
     } catch (error) {
       mark(`refused Could not start the rollback watchdog on the host: ${(error as Error).message}`);
       return 3;
@@ -128,7 +136,7 @@ export async function switch_system(context: Context, operation: SwitchOperation
   // A switch X-Nix stopped while its watchdog started never begins its activation.
   const stopped = folder !== null && existsSync(join(folder, watch_files.rollback));
   if (!stopped) mark(`phase ${operation.mode}`);
-  const ended = stopped ? { status: 0 } : await activation_or_outcome(context, operation, folder, now);
+  const ended = stopped ? { status: 0 } : await activation_or_outcome(context, operation, folder, now, pace.outcome_interval_in_milliseconds);
   if (folder !== null && !("outcome" in ended)) touch(join(folder, watch_files.ended));
   if ("outcome" in ended) {
     context.out.write(read_log(folder!));
@@ -177,7 +185,7 @@ export async function switch_system(context: Context, operation: SwitchOperation
   const deadline = now() + (watch.activation_timeout + watch.confirm_window + 120) * 1000;
   let outcome = read_outcome(folder);
   while (outcome === "" && now() < deadline) {
-    await sleep(outcome_interval_in_milliseconds);
+    await sleep(pace.outcome_interval_in_milliseconds);
     outcome = read_outcome(folder);
   }
   context.out.write(read_log(folder));
@@ -243,12 +251,12 @@ async function system_refusal(context: Context, system: string, source: SwitchSo
 // Waits for the activation, or for the watchdog's outcome should it come first, as when the activation hangs and the
 // watchdog has already tried to roll it back; meanwhile clears the Nix store database's lock when the switch asks.
 async function activation_or_outcome(
-  context: Context, operation: SwitchOperation, folder: string | null, now: () => number,
+  context: Context, operation: SwitchOperation, folder: string | null, now: () => number, interval_in_milliseconds: number,
 ): Promise<{ status: number } | { outcome: string }> {
   const activation = run_steps(context, operation.steps).then((status) => ({ status }));
   const clearing = operation.close_nix_lock_holders ? nix_lock_clearing(context, operation.close_nix_lock_holders.sudo, now) : null;
   for (;;) {
-    const ended = await Promise.race([activation, sleep(outcome_interval_in_milliseconds).then(() => null)]);
+    const ended = await Promise.race([activation, sleep(interval_in_milliseconds).then(() => null)]);
     if (ended !== null) return ended;
     const outcome = folder === null ? "" : read_outcome(folder);
     if (outcome !== "") return { outcome };
@@ -326,7 +334,7 @@ async function health_checks(context: Context, watch: SwitchWatch, checks: Chose
 
 // Clears the folders of switches whose run died long ago, makes this switch's folder, notes the previous system, and
 // starts the watchdog in a unit of its own when runs are units, or else in a session of its own.
-function start_watchdog(watch: SwitchWatch, folder: string): void {
+function start_watchdog(watch: SwitchWatch, folder: string, look_interval_in_milliseconds: number): void {
   const parent = watch_folders_parent();
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   for (const name of readdirSync(parent)) {
@@ -340,7 +348,8 @@ function start_watchdog(watch: SwitchWatch, folder: string): void {
   mkdirSync(folder, { mode: 0o700 });
   writeFileSync(join(folder, watch_files.previous_system), `${real("/run/current-system") ?? ""}\n`);
   writeFileSync(join(folder, watch_files.previous_profile), `${link_target(system_profile) ?? ""}\n`);
-  writeFileSync(join(folder, watch_files.settings), JSON.stringify(watch));
+  const settings: WatchSettings = { ...watch, look_interval_in_milliseconds };
+  writeFileSync(join(folder, watch_files.settings), JSON.stringify(settings));
   const log = openSync(join(folder, watch_files.log), "a");
   closeSync(log);
   if (runs_are_units()) {

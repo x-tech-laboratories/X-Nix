@@ -22,8 +22,13 @@ import { switch_lock } from "./stalls.ts";
 
 export const system_profile = "/nix/var/nix/profiles/system";
 
-// How often the watchdog looks at its folder.
-const look_interval_in_milliseconds = 1000;
+// How often the watchdog looks at its folder, unless its settings say otherwise.
+export const default_look_interval_in_milliseconds = 1000;
+
+// The settings a switch leaves its watchdog: what the server sent, and how often to look.
+export interface WatchSettings extends SwitchWatch {
+  look_interval_in_milliseconds?: number;
+}
 
 // The files of a watchdog's folder.
 export const watch_files = {
@@ -45,7 +50,8 @@ export const watch_files = {
 export async function watch_switch(
   folder: string, context: Context, now: () => number = () => Date.now(), switch_lock_holders: () => ProcessInfo[] = () => lock_holders(switch_lock),
 ): Promise<string> {
-  const watch = JSON.parse(readFileSync(join(folder, watch_files.settings), "utf8")) as SwitchWatch;
+  const watch = JSON.parse(readFileSync(join(folder, watch_files.settings), "utf8")) as WatchSettings;
+  const look_interval_in_milliseconds = watch.look_interval_in_milliseconds ?? default_look_interval_in_milliseconds;
   const previous = read(folder, watch_files.previous_system);
   const previous_profile = read(folder, watch_files.previous_profile);
   const raise = watch.require_sudo ? ["sudo", "-n"] : [];
