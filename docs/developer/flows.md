@@ -68,11 +68,23 @@ deployment of an earlier stage that switches automatically, follows the same rem
 `switch_wait` lives in the deployment's stored `Evaluation`, so a restart of the server picks up a waiting switch
 exactly where it stood. Each poll of the switch job calls `advance_wait()`.
 
+An evaluation that several deployments are due for at once is shared (deployment/evaluation.ts): `launch_evaluation()`
+puts the attributes of the other due deployments with the same `pass_key()` (evaluating host and `eval_operation()`
+without the attribute) in `EvaluateOperation.also`; the agent evaluates them all in one `nix path-info --derivation`
+before its own, its error output under a `shared` marker the server ignores. While that run is followed,
+`shared_pass_for()` keeps the others from launching (and `busy()` true), so each then evaluates its own system from the
+filled evaluation cache. `evaluated_operation` is saved without `also`.
+
 What a switch activates is tied to the evaluation in three ways:
 
 - Every build, a plain Build included, uses `evaluated_settings()`: a remote flake fixed at `evaluation.flake_revision`,
   so a branch that moves after the evaluation never changes what is built. A cache's build of the deployment gets the
-  same fixed flake.
+  same fixed flake. `evaluated_system()` (core.ts) answers `evaluation.target` and `target_drv` while that evaluation
+  fully succeeded, is of today's `eval_operation()` and fixed a commit: `build_operation()` passes both to the agent,
+  which builds `<drv>^*` when its store holds the derivation and asks `cache_url` for the target without evaluating, and
+  `known_target()` returns the derivation when the switching host holds it but not the target, so
+  `switch_job_operation(…, target, drv)` builds it in its fetch steps and activates the target, as a switch from the
+  cache does, with no `nixos-rebuild` evaluation.
 - `built_refusal()` lets `advance_push()` and `start_switch()` go on only when the path the build reported is a store
   path equal to the current `evaluation.target`; otherwise `refuse_built()` fails the switch job with both paths, records
   the event and requests an evaluation, before any operation reaches the switching host. `parse_report()` drops a

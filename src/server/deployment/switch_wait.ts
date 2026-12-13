@@ -135,25 +135,43 @@ export async function cache_holds(d: DeploymentCore, target: string, host: strin
   return result.exit_code === unfetchable_exit_code ? "unfetchable" : "absent";
 }
 
-// The evaluated system, when the switching host builds its own system and already holds it or can fetch all of it from
-// the cache, as once a cache's Build all built and pushed it; null when the switch must evaluate and build the flake.
-// Activating the known path spares the host a second evaluation of the whole flake.
-export async function known_target(d: DeploymentCore): Promise<string | null> {
+// The evaluated system, when the switching host builds its own system and already holds it, can fetch all of it from
+// the cache, as once a cache's Build all built and pushed it, or holds the derivation the evaluation named, as when it
+// evaluated it itself; null when the switch must evaluate and build the flake with nixos-rebuild. Activating the known
+// path, or building the known derivation, spares the host a second evaluation of the whole flake.
+export async function known_target(d: DeploymentCore): Promise<KnownTarget | null> {
   if (d.settings.target_host !== null || d.settings.build_host !== null || d.build_step() !== null) return null;
   const target = d.evaluation().target;
   if (target === null || !is_store_path(target) || sync_pending(d)) return null;
   const host = d.agent_for("switch");
   const settings = d.effective_settings();
-  const local = await d.agents.get(host).run({ kind: "programs", steps: [{ argv: [...nix(settings), "path-info", target], quiet: true }] }, { timeout_in_seconds: cache_check_timeout_in_seconds })
-    .catch(() => null);
-  if (local?.exit_code === 0) return target;
+  const holds = async (path: string) => (await d.agents.get(host).run({ kind: "programs", steps: [{ argv: [...nix(settings), "path-info", path], quiet: true }] }, {
+    timeout_in_seconds: cache_check_timeout_in_seconds,
+  }).catch(() => null))?.exit_code === 0;
+  if (await holds(target)) return { target, drv: null };
+  const drv = d.evaluated_system()?.drv ?? null;
+  if (drv !== null && await holds(drv)) return { target, drv };
   if (settings.cache_url === null) return null;
-  return (await cache_holds(d, target, host).catch(() => "absent" as const)) === "held" ? target : null;
+  return (await cache_holds(d, target, host).catch(() => "absent" as const)) === "held" ? { target, drv: null } : null;
 }
 
-// A switch that fetches and activates the known system, as a switch built on another host does.
-export function known_target_operation(d: DeploymentCore, kind: SwitchMode, target: string): Operation {
-  return switch_job_operation(d.effective_settings(), kind, randomBytes(8).toString("hex"), target);
+// The evaluated system a switch takes without evaluating the flake, and the derivation it builds it from when the host
+// does not hold it yet.
+export interface KnownTarget {
+  target: string;
+  drv: string | null;
+}
+
+// A switch that fetches and activates the known system, as a switch built on another host does, or builds its derivation first.
+export function known_target_operation(d: DeploymentCore, kind: SwitchMode, known: KnownTarget): Operation {
+  return switch_job_operation(d.effective_settings(), kind, randomBytes(8).toString("hex"), known.target, known.drv);
+}
+
+// What a switch's output says about the known system it takes.
+export function known_target_note(known: KnownTarget): string {
+  return known.drv === null
+    ? `${known.target} is already built; switching to it without evaluating the flake again\n`
+    : `Building ${known.drv}, the derivation the evaluation named, and switching to ${known.target} without evaluating the flake again\n`;
 }
 
 // Starts the waiting switch's own run, fetching and activating the store path its build made.

@@ -77,7 +77,7 @@ export function operation_for(d: DeploymentCore, kind: JobAction): Operation {
 export function deployment_build_operation(d: DeploymentCore): Operation {
   const building = d.building_cache();
   const settings = d.evaluated_settings();
-  if (building === null) return build_operation(settings, d.attribute());
+  if (building === null) return build_operation(settings, d.attribute(), d.evaluated_system());
   return cache_build_operation({ ...building.cache.settings, flake: settings.flake }, building.name);
 }
 

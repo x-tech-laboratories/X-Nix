@@ -9,7 +9,7 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import {
-  diff_mark, eval_mark, fresh_lookup, is_store_path, show_argv, toplevel, unfetchable_exit_code, type BuildOperation, type CacheHoldsOperation,
+  diff_mark, eval_mark, fresh_lookup, is_derivation, is_store_path, show_argv, toplevel, unfetchable_exit_code, type BuildOperation, type CacheHoldsOperation,
   type ClosureDiffOperation, type EvaluateOperation, type GithubUpdateOperation, type LocalUpdateOperation, type UpdateCheck, type UpdatePullRequest,
 } from "../../shared/operations.ts";
 import { marker, on_path, type Context } from "../programs.ts";
@@ -17,44 +17,101 @@ import { read_text } from "./reads.ts";
 
 // ── Evaluation ───────────────────────────────────────────────────────────────
 
-// Evaluates the toplevel and reads the flake's metadata, showing nix's progress live, then prints each one's stdout and
-// exit status after marker lines; it fails when either did.
+// Reads the flake's metadata, then evaluates the toplevel, showing nix's progress live, and prints each one's stdout and
+// exit status after marker lines, and the toplevel's derivation after its own; it fails when either did. A remote flake
+// is fetched afresh once, by the metadata read, and the toplevel is evaluated from the locked reference that read names,
+// so the revision reported is the one evaluated and the source is not fetched a second time. When the read fails, the
+// evaluation fetches the flake afresh itself.
 export async function evaluate(context: Context, operation: EvaluateOperation): Promise<number> {
-  const refresh = operation.refresh ? ["--refresh"] : [];
-  const commands = {
-    eval: [...operation.nix, "eval", "--raw", "--no-write-lock-file", ...refresh, toplevel(operation.flake, operation.attribute ?? hostname())],
-    metadata: [...operation.nix, "flake", "metadata", "--json", "--no-write-lock-file", ...refresh, operation.flake],
-  };
-  const results = [];
   const mark = marker(context, eval_mark);
-  for (const [name, argv] of Object.entries(commands)) {
-    context.out.write(`\n${mark} ${name} stderr\n`);
-    results.push({ name, ...(await context.program(context, argv, { stdout: "keep" })) });
+  const results: { name: string; exit_code: number; stdout: string }[] = [];
+  const refresh = operation.refresh ? ["--refresh"] : [];
+  context.out.write(`\n${mark} metadata stderr\n`);
+  const metadata = await context.program(context, [...operation.nix, "flake", "metadata", "--json", "--no-write-lock-file", ...refresh, operation.flake], { stdout: "keep" });
+  results.push({ name: "metadata", ...metadata });
+  const locked = operation.refresh && metadata.exit_code === 0 ? locked_url(metadata.stdout) : null;
+  const flake = locked ?? operation.flake;
+  const args = locked === null ? refresh : [];
+  const installable = toplevel(flake, operation.attribute ?? hostname());
+  const also = (operation.also ?? []).map((attribute) => toplevel(flake, attribute));
+  if (also.length > 0) {
+    // One pass evaluates every system, sharing what they have in common, and fills the evaluation cache that this
+    // deployment's own evaluation below and the others' next ones read. Its error output, which may be another
+    // deployment's error, is kept apart from this one's.
+    context.out.write(`\n${mark} shared stderr\n`);
+    await context.program(context, [...operation.nix, "path-info", "--derivation", "--no-write-lock-file", ...args, installable, ...also], { stdout: "drop" });
   }
+  context.out.write(`\n${mark} eval stderr\n`);
+  const evaluated = await evaluate_toplevel(context, operation.nix, installable, args, "show");
+  results.push({ name: "eval", ...evaluated });
+  if (evaluated.drv !== null) results.push({ name: "drv", exit_code: 0, stdout: evaluated.drv });
   for (const result of results) {
     context.out.write(`\n${mark} ${result.name} stdout\n${result.stdout}\n${mark} ${result.name} exit\n${result.exit_code}\n`);
   }
   return results.every((result) => result.exit_code === 0) ? 0 : 1;
 }
 
+export interface EvaluatedToplevel {
+  exit_code: number;
+  // The system's store path, or nothing when the evaluation failed.
+  stdout: string;
+  stderr: string;
+  // The derivation that builds it, or null when the evaluation failed.
+  drv: string | null;
+}
+
+// Evaluates a system's toplevel, answering its store path and derivation. `nix path-info --derivation` answers from nix's
+// evaluation cache when this locked flake's toplevel was evaluated before, in a fraction of a second where `nix eval`
+// would evaluate the whole system again, as it never reads that cache; the store path is then read from the derivation.
+// A cached derivation since collected as garbage is evaluated again by nix itself.
+export async function evaluate_toplevel(context: Context, nix: string[], installable: string, args: string[], stderr: "show" | "both" | "drop"): Promise<EvaluatedToplevel> {
+  const derived = await context.program(context, [...nix, "path-info", "--derivation", "--no-write-lock-file", ...args, installable], { stdout: "keep", stderr });
+  const drv = derived.stdout.trim().split("\n").pop()?.trim() ?? "";
+  if (derived.exit_code !== 0 || !drv.endsWith(".drv")) {
+    const stderr_text = derived.exit_code === 0 ? `${derived.stderr}nix path-info printed no derivation: ${derived.stdout.trim()}` : derived.stderr;
+    return { exit_code: derived.exit_code || 1, stdout: "", stderr: stderr_text, drv: null };
+  }
+  const output = await context.program(context, [nix_store_of(nix), ...nix.slice(1), "--query", "--binding", "out", drv], { stdout: "keep", stderr });
+  if (output.exit_code !== 0) return { exit_code: output.exit_code, stdout: "", stderr: `${derived.stderr}${output.stderr}`, drv: null };
+  return { exit_code: 0, stdout: output.stdout.trim(), stderr: derived.stderr, drv };
+}
+
+// The nix-store installed beside this nix.
+export function nix_store_of(nix: string[]): string {
+  return nix[0].replace(/nix$/, "nix-store");
+}
+
+// The locked reference `nix flake metadata --json` names, fixed at the revision it fetched, or null when it names none.
+export function locked_url(metadata: string): string | null {
+  try {
+    const url: unknown = (JSON.parse(metadata) as { url?: unknown }).url;
+    return typeof url === "string" && url !== "" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 // ── Build ────────────────────────────────────────────────────────────────────
 
 // Realises the host's closure without activating it, printing its store path; a closure missing here but already in the
-// cache is not downloaded just to be rooted, and any failure of that check falls through to the build.
+// cache is not downloaded just to be rooted, and any failure of that check falls through to the build. Given the
+// derivation the evaluation named, and holding it, the host builds that rather than evaluating the flake again.
 export async function build(context: Context, operation: BuildOperation): Promise<number> {
   const refresh = operation.refresh ? ["--refresh"] : [];
   const target = toplevel(operation.flake, operation.attribute ?? hostname());
   if (operation.cache_url !== null) {
-    const evaluated = await context.program(context, [...operation.nix, "eval", "--raw", "--no-write-lock-file", ...refresh, target], { stdout: "keep", stderr: "drop" });
-    const out = evaluated.stdout.trim();
-    if (evaluated.exit_code === 0 && is_store_path(out) && !(await has_path(context, operation.nix, out)) && (await has_path(context, operation.nix, out, operation.cache_url))) {
+    let out = operation.target != null && is_store_path(operation.target) ? operation.target : null;
+    out ??= (await evaluate_toplevel(context, operation.nix, target, refresh, "drop")).stdout || null;
+    if (out !== null && is_store_path(out) && !(await has_path(context, operation.nix, out)) && (await has_path(context, operation.nix, out, operation.cache_url))) {
       context.out.write(`${out} is already in the cache; not building it\n`);
       return 0;
     }
   }
+  const drv = operation.drv != null && is_derivation(operation.drv) && (await has_path(context, operation.nix, operation.drv)) ? operation.drv : null;
+  if (drv !== null) context.out.write(`Building ${drv}, the derivation the evaluation named, without evaluating the flake again\n`);
   if (operation.root_link !== null) mkdirSync(dirname(operation.root_link), { recursive: true });
   const link = operation.root_link === null ? ["--no-link"] : ["--out-link", operation.root_link];
-  const argv = [...operation.nix, "build", ...link, "--print-out-paths", ...operation.args, ...refresh, target];
+  const argv = [...operation.nix, "build", ...link, "--print-out-paths", ...operation.args, ...(drv === null ? [...refresh, target] : [`${drv}^*`])];
   return (await context.program(context, argv, { echo: true })).exit_code;
 }
 

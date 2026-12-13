@@ -15,7 +15,7 @@ import { clip } from "../../shared/text.ts";
 import { consider_auto_switch } from "./auto_switch.ts";
 import type { DeploymentCore } from "./core.ts";
 import { schedule } from "./daily.ts";
-import { due_for_evaluation, fold_cache_check, launch_evaluation, poll_evaluation } from "./evaluation.ts";
+import { due_for_evaluation, fold_cache_check, launch_evaluation, poll_evaluation, shared_pass_for } from "./evaluation.ts";
 
 export const probe_timeout_in_seconds = 60;
 
@@ -25,8 +25,9 @@ export async function probe_cycle(d: DeploymentCore): Promise<void> {
   let evaluating: Promise<Evaluation | null> = Promise.resolve(null);
   if (evaluation_job !== null) evaluating = poll_evaluation(d, evaluation_job);
   else if (from_cache !== null) evaluating = Promise.resolve(fold_cache_check(d, from_cache.cache, from_cache.name));
-  // An evaluation on another host needs the target's attribute name, which the first probe supplies.
-  else if (due_for_evaluation(d) && !(d.settings.eval_agent !== null && d.attribute() === null)) evaluating = launch_evaluation(d);
+  // An evaluation on another host needs the target's attribute name, which the first probe supplies; one another
+  // deployment's pass is evaluating along with its own waits for that pass, and then reads what it left in nix's cache.
+  else if (due_for_evaluation(d) && !(d.settings.eval_agent !== null && d.attribute() === null) && shared_pass_for(d) === null) evaluating = launch_evaluation(d);
   const [probe, folded] = await Promise.all([d.agents.get(d.settings.host).run(probe_operation(), { timeout_in_seconds: probe_timeout_in_seconds }), evaluating]);
   const evaluation = folded ?? d.evaluation();
 

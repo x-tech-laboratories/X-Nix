@@ -14,7 +14,10 @@ flake's latest revision and fully pushed.
 
 Every `interval` the cache's host runs one check: it evaluates every tracked target from the flake, sees whether that
 store path is built, and asks the cache which of the closure's own paths it lacks, leaving out paths an upstream cache
-such as cache.nixos.org signed, which Attic never stores. The previous reading stands until the check ends.
+such as cache.nixos.org signed, which Attic never stores. The previous reading stands until the check ends. The check
+fetches a remote flake once and evaluates every target from that one commit, so a check of a commit it has checked
+before reads each system from nix's evaluation cache instead of evaluating it again (see
+[What an evaluation costs](/user/deployments/#what-an-evaluation-costs)).
 
 Each target is:
 

@@ -62,7 +62,7 @@ import type { ActionOutcome, DiffOutcome, Evaluation, GenerationSize, Message, S
 import { launch_auto_switch } from "./deployment/auto_switch.ts";
 import { DeploymentCore, type CoreOptions } from "./deployment/core.ts";
 import { launch_scheduled, scheduled_due } from "./deployment/daily.ts";
-import { cache_check_unread, due_for_evaluation, sync_pending } from "./deployment/evaluation.ts";
+import { cache_check_unread, due_for_evaluation, shared_pass_for, sync_pending } from "./deployment/evaluation.ts";
 import { force_start, thaw_once } from "./deployment/force_start.ts";
 import { hold_build, release_held_build } from "./deployment/held_build.ts";
 import { capitalise, is_switch_kind, job_noun, launch_guarded, note_switch_end, operation_for, record_failed_launch } from "./deployment/jobs.ts";
@@ -71,7 +71,9 @@ import { probe_cycle } from "./deployment/reading.ts";
 import { action_refusal, ask_about_revision, pin_refusal, revision_refusal } from "./deployment/refusals.ts";
 import { rebuild_due, rebuild_superseded, supersede } from "./deployment/superseding.ts";
 import { poll_job } from "./deployment/switch_run.ts";
-import { known_target, known_target_operation, preempt_wait, save_wait, wait_for_dependencies, waiting_build } from "./deployment/switch_wait.ts";
+import {
+  known_target, known_target_note, known_target_operation, preempt_wait, save_wait, wait_for_dependencies, waiting_build, type KnownTarget,
+} from "./deployment/switch_wait.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -108,7 +110,7 @@ export class Deployment extends DeploymentCore {
 
   // Whether the deployment is waiting on a long run, so the poller looks again sooner.
   busy(): boolean {
-    return this.running_job() !== null || this.running_evaluation() !== null || this.auto_switch_due !== null;
+    return this.running_job() !== null || this.running_evaluation() !== null || this.auto_switch_due !== null || shared_pass_for(this) !== null;
   }
 
   // How soon a busy deployment is polled again: every health_period while a guarded switch may await confirmation.
@@ -219,7 +221,7 @@ export class Deployment extends DeploymentCore {
     if (action === "build" && building !== null) return { ok: true, message: `Build already running, job #${building}`, job_id: building };
     preempt_wait(this, action, building);
     let operation = operation_for(this, action);
-    let known: string | null = null;
+    let known: KnownTarget | null = null;
     if (is_switch_kind(action)) {
       const waiting = await wait_for_dependencies(this, action, operation, trigger, building);
       if (waiting !== null) return waiting;
@@ -235,7 +237,7 @@ export class Deployment extends DeploymentCore {
       const job_id = record_failed_launch(this, action, operation, trigger, launched.error);
       return { ok: false, message: `Could not start the ${job_noun(action)}: ${launched.error}`, job_id };
     }
-    if (known !== null) this.store.append_output(launched.job_id, `${known} is already built; switching to it without evaluating the flake again\n`);
+    if (known !== null) this.store.append_output(launched.job_id, known_target_note(known));
     return { ok: true, message: `${capitalise(job_noun(action))} started`, job_id: launched.job_id };
   }
 

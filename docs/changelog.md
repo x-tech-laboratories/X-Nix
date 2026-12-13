@@ -12,6 +12,11 @@ version.
 
 ### 2026-12-12
 
+- test: raise the coverage floor to 71% of branches
+- test: raise the coverage floor to 65% of functions
+- perf(eval): evaluate the systems of every deployment due to evaluate the same flake on the same host in one pass, which the others wait for and then read from nix's evaluation cache
+- perf(deployment): build the derivation the last evaluation named, in a Build and in a switch on the host that holds it, rather than evaluating the flake again with nix build or nixos-rebuild, and ask the cache for the evaluated system without evaluating it first
+- perf(eval): fetch a remote flake once per evaluation and evaluate the locked commit that read names, reading the toplevel with nix path-info --derivation so a commit evaluated before comes from nix's evaluation cache (0.3 s instead of 126-190 s for a NixOS system here), and fetch nothing again for builds and switches of an evaluated commit
 - test: move the deployment's switch wait and held build tests into deployment_switch_wait.test.ts, with the shared evaluation helpers in fake_agent.ts
 - refactor(deployment): split the 1,600-line deployment.ts into modules under src/server/deployment/ for its reading, evaluation, automatic switch, refusals, jobs, switch wait, held builds, build host gate, switch run, superseding, daily jobs and host reads, leaving the Deployment class a 290-line orchestrator whose header describes the job state machine
 - refactor: keep the daily schedule slots in schedule.ts, with one due_slot the host's collection, the flake's update and the cache's Build all share, rather than importing them from the deployment

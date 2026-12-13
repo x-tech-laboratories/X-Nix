@@ -39,7 +39,7 @@ function scripted(answer: (argv: string[], stdin: string | null) => Answer): Ran
   const calls: string[][] = [];
   const program: RunProgram = async (context, argv, options = {}) => {
     calls.push(argv);
-    const result = { exit_code: 0, stdout: "", stderr: "", ...answer(argv, options.stdin ?? null) };
+    const result = { exit_code: 0, stdout: "", stderr: "", ...evaluating(argv, (asked) => answer(asked, options.stdin ?? null)) };
     const [stdout_use, stderr_use] = [options.stdout ?? "show", options.stderr ?? "show"];
     if (shows(stdout_use)) context.out.write(result.stdout);
     if (shows(stderr_use)) context.err.write(result.stderr);
@@ -54,6 +54,18 @@ function scripted(answer: (argv: string[], stdin: string | null) => Answer): Ran
 }
 
 const has = (argv: string[], ...words: string[]) => words.every((word) => argv.includes(word));
+
+// Answers a toplevel's evaluation, `nix path-info --derivation` then the derivation's output, as the test's answer for
+// `nix eval --raw` of the same installable says, with each derivation named after its output.
+function evaluating(argv: string[], answer: (argv: string[]) => Answer): Answer {
+  const at = argv.indexOf("--derivation");
+  if (at !== -1 && argv[at - 1] === "path-info") {
+    const evaluated = { exit_code: 0, stdout: "", ...answer([...argv.slice(0, at - 1), "eval", "--raw", ...argv.slice(at + 1)]) };
+    return evaluated.exit_code === 0 ? { ...evaluated, stdout: `${evaluated.stdout.trim()}.drv` } : evaluated;
+  }
+  if (has(argv, "--binding", "out")) return { stdout: argv.at(-1)!.replace(/\.drv$/, "") };
+  return answer(argv);
+}
 
 function settings(values: Record<string, unknown> = {}): CacheSettings {
   return cache_settings({ id: "fleet", flake: "/f", configurations: ["Alpha"], installables: {}, cache_url: "https://cache.example/fleet", nix_bin: "nix", nix_args: [], upstream_keys: [], ...values });
@@ -104,8 +116,22 @@ describe("check", () => {
   it("refreshes a remote flake only until one evaluation succeeds", async () => {
     const ran = scripted((argv) => (has(argv, "eval") ? (argv.at(-1)!.includes("Alpha") ? { exit_code: 1 } : { stdout: beta }) : { stdout: "" }));
     await cache_check(ran.context, check_of({ flake: "github:o/f", configurations: ["Alpha", "Beta", "Gamma"] }));
-    const evaluations = ran.calls.filter((argv) => has(argv, "eval"));
+    const evaluations = ran.calls.filter((argv) => has(argv, "--derivation"));
     expect(evaluations.map((argv) => argv.includes("--refresh"))).toEqual([true, true, false]);
+  });
+
+  it("evaluates every target of a remote flake from the locked reference its one fresh metadata read names, reporting that read", async () => {
+    const locked = `git+https://git.example/f?ref=main&rev=${"c".repeat(40)}`;
+    const metadata = JSON.stringify({ url: locked, revision: "c".repeat(40) });
+    const ran = scripted((argv) => (has(argv, "metadata") ? { stdout: metadata } : has(argv, "eval") ? { stdout: alpha } : { stdout: "" }));
+    await cache_check(ran.context, check_of({ flake: "git+https://git.example/f?ref=main", configurations: ["Alpha", "Beta"] }));
+    const nix_calls = ran.calls.filter((argv) => has(argv, "--derivation") || has(argv, "metadata"));
+    expect(nix_calls[0]).toEqual(["nix", "flake", "metadata", "--json", "--no-write-lock-file", "--refresh", "git+https://git.example/f?ref=main"]);
+    expect(nix_calls.slice(1).map((argv) => argv.at(-1))).toEqual([
+      `${locked}#nixosConfigurations."Alpha".config.system.build.toplevel`, `${locked}#nixosConfigurations."Beta".config.system.build.toplevel`,
+    ]);
+    expect(nix_calls.slice(1).some((argv) => argv.includes("--refresh"))).toBe(false);
+    expect(parse_report(ran.output(), null).metadata).toBe(metadata);
   });
 
   it("asks the nix-store beside nix, and fails a check the cache did not answer", async () => {

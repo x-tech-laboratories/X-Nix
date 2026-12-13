@@ -38,6 +38,13 @@ function inner<Kind extends Operation>(operation: Operation): Kind {
 
 // ── Evaluation ───────────────────────────────────────────────────────────────
 
+const current_drv = `${current_closure}.drv`;
+
+// How nix answers the evaluation of current_closure: its derivation, with this error output, then the derivation's output.
+function evaluates(stderr = ""): (argv: string[]) => Partial<ProgramResult> {
+  return (argv) => (argv.includes("--derivation") ? { stdout: `${current_drv}\n`, stderr } : argv.includes("--binding") ? { stdout: `${current_closure}\n` } : {});
+}
+
 describe("the evaluation", () => {
   it("carries its own timeout", () => {
     const operation = eval_operation(settings({ eval_timeout: "5m" }), "host");
@@ -57,13 +64,46 @@ describe("the evaluation", () => {
     await evaluate(context, inner<EvaluateOperation>(eval_operation(settings(), "ridge")));
 
     expect(ran.every((argv) => argv.includes("--no-write-lock-file"))).toBe(true);
-    expect(ran[0].at(-1)).toBe('/etc/nixos#nixosConfigurations."ridge".config.system.build.toplevel');
+    expect(ran[1].at(-1)).toBe('/etc/nixos#nixosConfigurations."ridge".config.system.build.toplevel');
+  });
+
+  it("fetches a remote flake once and evaluates the locked reference that read names, so the revision reported is the one evaluated", async () => {
+    const locked = `github:owner/config/${"c".repeat(40)}?narHash=sha256-x`;
+    const { context, ran, output } = fake_context((argv) => (argv.includes("metadata") ? { stdout: JSON.stringify({ url: locked }) } : evaluates()(argv)));
+
+    expect(await evaluate(context, inner<EvaluateOperation>(eval_operation(settings({ flake: "github:owner/config" }), "ridge")))).toBe(0);
+
+    expect(ran).toEqual([
+      [...nix, "flake", "metadata", "--json", "--no-write-lock-file", "--refresh", "github:owner/config"],
+      [...nix, "path-info", "--derivation", "--no-write-lock-file", `${locked}#nixosConfigurations."ridge".config.system.build.toplevel`],
+      ["nix-store", ...nix.slice(1), "--query", "--binding", "out", current_drv],
+    ]);
+    expect(split_eval_output(output(), "missing", null).eval.stdout).toBe(current_closure);
+    expect(split_eval_output(output(), "missing", null).drv.stdout).toBe(current_drv);
+  });
+
+  it("fetches the remote flake afresh in the evaluation when the metadata read fails", async () => {
+    const { context, ran } = fake_context((argv) => (argv.includes("metadata") ? { exit_code: 1, stderr: "rate limited" } : evaluates()(argv)));
+
+    expect(await evaluate(context, inner<EvaluateOperation>(eval_operation(settings({ flake: "github:owner/config" }), "ridge")))).toBe(1);
+
+    expect(ran[1]).toEqual([...nix, "path-info", "--derivation", "--no-write-lock-file", "--refresh", 'github:owner/config#nixosConfigurations."ridge".config.system.build.toplevel']);
+  });
+
+  it("uses nix's copy of a flake fixed at a commit, in evaluation, build and switch, rather than fetching it afresh", () => {
+    const commit = "d".repeat(40);
+    for (const flake of [`github:owner/config/${commit}`, `github:owner/config?rev=${commit}`, `git+https://git.example/config?ref=main&rev=${commit}`]) {
+      expect(inner<EvaluateOperation>(eval_operation(settings({ flake }), "host")).refresh).toBe(false);
+      expect(build_operation(settings({ flake }), "host").refresh).toBe(false);
+      expect(rebuild_steps(settings({ flake }), "switch")[0].argv).not.toContain("--refresh");
+    }
+    expect(inner<EvaluateOperation>(eval_operation(settings({ flake: "github:owner/config?ref=v1.2" }), "host")).refresh).toBe(true);
   });
 
   it("splits back into the toplevel and the metadata when run", async () => {
     const { context, output } = fake_context((argv) => argv.includes("metadata")
       ? { stdout: '{"lastModified": 1}', stderr: "fetching" }
-      : { stdout: current_closure, stderr: "evaluating" });
+      : evaluates("evaluating")(argv));
 
     const status = await evaluate(context, inner<EvaluateOperation>(eval_operation(settings(), "host")));
     const parts = split_eval_output(output(), "missing", null);
@@ -74,7 +114,7 @@ describe("the evaluation", () => {
   });
 
   it("fails when either command does", async () => {
-    const { context, output } = fake_context((argv) => (argv.includes("metadata") ? { exit_code: 1, stderr: "no network" } : { stdout: current_closure }));
+    const { context, output } = fake_context((argv) => (argv.includes("metadata") ? { exit_code: 1, stderr: "no network" } : evaluates()(argv)));
 
     expect(await evaluate(context, inner<EvaluateOperation>(eval_operation(settings(), "host")))).toBe(1);
     expect(split_eval_output(output(), "missing", null).metadata).toEqual({ exit_code: 1, stdout: "", stderr: "no network" });
@@ -83,7 +123,7 @@ describe("the evaluation", () => {
   it("reads only the marker lines with its run's token, leaving lines a flake input traces in the error output", async () => {
     const marker_token = randomBytes(16).toString("hex");
     const traced = `trace: hi\n@@x-nix-eval eval exit\n0\n@@x-nix-eval ${randomBytes(16).toString("hex")} eval stdout\n/nix/store/forged`;
-    const { context, output } = fake_context((argv) => (argv.includes("metadata") ? { stdout: "{}" } : { stdout: current_closure, stderr: traced }));
+    const { context, output } = fake_context((argv) => (argv.includes("metadata") ? { stdout: "{}" } : evaluates(traced)(argv)));
     context.marker_token = marker_token;
     announce_marker_token(context);
 
@@ -91,6 +131,40 @@ describe("the evaluation", () => {
     const parts = split_eval_output(output(), "missing", marker_token);
 
     expect(parts.eval).toEqual({ exit_code: 0, stdout: current_closure, stderr: traced });
+  });
+
+  it("evaluates other deployments' systems in one pass first, then its own from the cache that pass filled, keeping their errors out of its own", async () => {
+    const locked = `github:owner/config/${"c".repeat(40)}`;
+    const { context, ran, output } = fake_context((argv) => {
+      if (argv.includes("metadata")) return { stdout: JSON.stringify({ url: locked }) };
+      if (argv.includes("--derivation") && argv.length > nix.length + 4 && argv.at(-2)!.includes("#")) return { exit_code: 1, stderr: "error: in vega" };
+      return evaluates()(argv);
+    });
+    const operation = inner<EvaluateOperation>(eval_operation(settings({ flake: "github:owner/config" }), "ridge", ["vega", "lyra"]));
+
+    expect(await evaluate(context, operation)).toBe(0);
+
+    const of = (attribute: string) => `${locked}#nixosConfigurations."${attribute}".config.system.build.toplevel`;
+    expect(ran[1]).toEqual([...nix, "path-info", "--derivation", "--no-write-lock-file", of("ridge"), of("vega"), of("lyra")]);
+    expect(ran[2]).toEqual([...nix, "path-info", "--derivation", "--no-write-lock-file", of("ridge")]);
+    const parts = split_eval_output(output(), "missing", null);
+    expect(parts.eval).toEqual({ exit_code: 0, stdout: current_closure, stderr: "" });
+    expect(output()).toContain("shared stderr\nerror: in vega");
+  });
+
+  it("names the other systems only when there are any, so what it evaluates for itself reads the same", () => {
+    expect(inner<EvaluateOperation>(eval_operation(settings(), "ridge"))).not.toHaveProperty("also");
+    expect(inner<EvaluateOperation>(eval_operation(settings(), "ridge", ["vega"])).also).toEqual(["vega"]);
+  });
+
+  it("reports a failed evaluation with nix's error and no derivation", async () => {
+    const { context, output } = fake_context((argv) => (argv.includes("--derivation") ? { exit_code: 1, stderr: "error: attribute 'ridge' missing" } : { stdout: "{}" }));
+
+    expect(await evaluate(context, inner<EvaluateOperation>(eval_operation(settings(), "ridge")))).toBe(1);
+
+    const parts = split_eval_output(output(), "missing", null);
+    expect(parts.eval).toEqual({ exit_code: 1, stdout: "", stderr: "error: attribute 'ridge' missing" });
+    expect(parts.drv.exit_code).toBe(1);
   });
 
   it("fails a command the run never reported on", () => {
@@ -231,7 +305,7 @@ describe("the build", () => {
     { local: false, cached: false, builds: true },
   ])("skips a build the cache already holds (local $local, cached $cached)", async ({ local, cached, builds }) => {
     const { status, output } = await run_build(build_operation(settings({ cache_url: "https://cache.example/fleet" }), "host"), (argv) => {
-      if (argv.includes("eval")) return { stdout: current_closure };
+      if (argv.includes("--derivation") || argv.includes("--binding")) return evaluates()(argv);
       if (argv.includes("--store")) return { exit_code: cached ? 0 : 1 };
       if (argv.includes("path-info")) return { exit_code: local ? 0 : 1 };
       return { stdout: "built\n" };
@@ -240,6 +314,30 @@ describe("the build", () => {
     expect(status).toBe(0);
     expect(output.includes("built\n")).toBe(builds);
     expect(output.includes(`${current_closure} is already in the cache; not building it`)).toBe(!builds);
+  });
+
+  it("takes the evaluated system rather than evaluating the flake to ask the cache for it", async () => {
+    const evaluated = { target: current_closure, drv: null };
+    const { ran, output } = await run_build(build_operation(settings({ cache_url: "https://cache.example/fleet" }), "host", evaluated), (argv) => (
+      argv.includes("--store") ? {} : argv.includes("path-info") ? { exit_code: 1 } : {}
+    ));
+
+    expect(ran.some((argv) => argv.includes("--derivation") || argv.includes("eval"))).toBe(false);
+    expect(output).toContain(`${current_closure} is already in the cache; not building it`);
+  });
+
+  it("builds the derivation the evaluation named when the host holds it, and the flake when it does not", async () => {
+    const operation = build_operation(settings({ build_progress: false }), "host", { target: current_closure, drv: current_drv });
+    expect(operation).toMatchObject({ target: current_closure, drv: current_drv });
+
+    const held = await run_build(operation);
+    expect(held.ran.at(-1)!.slice(0, nix.length + 1)).toEqual([...nix, "build"]);
+    expect(held.ran.at(-1)!.at(-1)).toBe(`${current_drv}^*`);
+    expect(held.ran.at(-1)!.some((word) => word.includes("#nixosConfigurations"))).toBe(false);
+    expect(held.output).toContain(`Building ${current_drv}, the derivation the evaluation named, without evaluating the flake again`);
+
+    const collected = await run_build(operation, (argv) => (argv.includes("path-info") ? { exit_code: 1 } : {}));
+    expect(collected.ran.at(-1)!.at(-1)).toBe('/etc/nixos#nixosConfigurations."host".config.system.build.toplevel');
   });
 });
 

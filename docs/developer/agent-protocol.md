@@ -99,12 +99,12 @@ programs with argument vectors through `src/agent/programs.ts`.
 
 | Kind              | Does                                                                                  |
 | ----------------- | ------------------------------------------------------------------------------------- |
-| `evaluate`        | `nix eval` of the toplevel and `nix flake metadata`, printed between `@@x-nix-eval` markers. Usually inside `timed`. |
+| `evaluate`        | `nix flake metadata` (with `--refresh` for a remote flake), then, with `also`, one `nix path-info --derivation` of every named system (its error output under `shared`), then the toplevel from the locked `url` it printed, without `--refresh`: `nix path-info --derivation`, which reads nix's evaluation cache (`nix eval` never does), and `nix-store --query --binding out` of that derivation. Printed between `@@x-nix-eval` markers as `metadata`, `eval` (the store path) and `drv`, which older agents leave out. Usually inside `timed`. |
 | `build`           | `nix build` with `--log-format internal-json`, so the server can show live progress.    |
 | `switch`          | Pre-switch checks, fetch, watchdog, activation, `post_switch`, health commands; `@@x-nix-switch` markers. See [Flows](/developer/flows/#a-guarded-switch). |
 | `github_update`   | Clones a `github:` flake over SSH, updates its lock, checks it, commits and pushes.   |
 | `local_update`    | Updates a local checkout's lock into a spare file, checks it, and copies it over the checkout's. |
-| `cache_check`     | Evaluates and checks every cache target; `@@x-nix-cache` lines.                       |
+| `cache_check`     | Reads the flake's metadata once, evaluates every target from its locked `url` (a toplevel as `evaluate` does) and checks it; `@@x-nix-cache` lines. |
 | `cache_build`     | Builds one target, pushes it, checks it.                                              |
 | `cache_push`      | Pushes one target, checks it.                                                         |
 | `cache_build_all` | `nix-eval-jobs` over every target, builds and pushes each as it is ready, checks all. |

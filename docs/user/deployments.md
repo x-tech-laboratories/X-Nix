@@ -37,6 +37,21 @@ flake, whose working tree can change under the same revision, is evaluated every
 A failed evaluation is tried again after `retry_interval`. When the running system changes between evaluations, X-Nix
 evaluates again before judging drift, so a switch made by hand does not read as drift.
 
+### What an evaluation costs
+
+Nix cannot evaluate only what a commit changed: any commit is a new flake, and its systems are evaluated afresh. What
+X-Nix avoids is fetching and evaluating the same thing twice. An evaluation of a remote flake reads `nix flake metadata`
+with `--refresh` once, which fetches the branch's newest commit, and then evaluates the locked reference that read names
+(the exact commit and its hash) without fetching again. So the commit the page reports is always the one evaluated, and
+evaluating a commit the host evaluated before is answered from nix's evaluation cache in about a second instead of
+evaluating the whole system again. Builds and switches use the commit last evaluated, which nix already holds, so they
+fetch nothing either. A local path flake is read from disk each time, as before.
+
+Deployments that evaluate the same flake, at the same pin, on the same host (an `eval_agent` they share, or the server)
+share one pass when several are due at once, as after a push or an update: the first to start evaluates all of their
+systems together, which costs little more than one of them, as they share nixpkgs and most of NixOS, and the others wait
+for it. Each then runs its own evaluation, with its own job and errors, which reads what the pass left in nix's cache.
+
 ### Automatic switch
 
 With `auto_switch`, a deployment switches by itself once drift has lasted `auto_switch_after`. It switches once per
@@ -102,6 +117,9 @@ unavailable.
 
 Build, daily or by hand, builds the commit X-Nix last evaluated for a remote flake, so it builds the system the page
 names as the target even after the branch moved on; before any evaluation it builds the pin, or else the branch head.
+For a remote flake whose last evaluation succeeded, the build host is handed the system and the derivation that
+evaluation named: when it holds that derivation (as the host that evaluated does) it builds it without evaluating the
+flake again, and with `cache_url` it asks the cache for that system without evaluating it first.
 With a `cache`, Build runs that cache's build of the system at that commit, and pushes what it built. No action ever waits on a cache being healthy: a cache only speeds things up.
 
 ## Switch, boot, test, dry-activate
@@ -125,8 +143,9 @@ of the derivations (a host without `nix-diff` says so). When the new system is n
 
 A switch built on the switching host itself first looks for the system X-Nix last evaluated: when the host's store
 already holds it, or `cache_url` holds it and the host can fetch all of it (as once a cache's Build all built and pushed
-it), the switch fetches and activates that store path without evaluating the flake again, and its output says so.
-Otherwise, and always with `target_host` or `build_host`, or while a fresh evaluation runs or is due, it runs
+it), the switch fetches and activates that store path without evaluating the flake again, and its output says so. When
+the host holds only the derivation the evaluation named, as the host that evaluated its own remote flake does, the
+switch builds that derivation and activates the result, again without evaluating the flake. Otherwise, and always with `target_host` or `build_host`, or while a fresh evaluation runs or is due, it runs
 `nixos-rebuild` straight away. For a
 remote flake it builds and switches the commit X-Nix last evaluated, not whatever the branch holds by then, so a push
 between the build and the activation cannot make the activation build a newer system against `activation_timeout`. A

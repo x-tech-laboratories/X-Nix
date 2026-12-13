@@ -6,7 +6,9 @@ import type { AgentPool } from "../agents/agent.ts";
 import type { Cache } from "../cache.ts";
 import type { DeploymentSettings } from "../config.ts";
 import type { Host } from "../host.ts";
+import { eval_operation, fixed_at_commit, type EvaluatedSystem } from "../nixos/commands.ts";
 import { local_path, pinned_flake } from "../nixos/flake.ts";
+import { is_derivation, is_store_path } from "../../shared/operations.ts";
 import type { Job, JobKind, Store } from "../store.ts";
 import { Supersessions } from "../supersede.ts";
 import type { Evaluation, Message, Reading, SwitchStep } from "../../shared/api_types.ts";
@@ -26,6 +28,8 @@ export interface CoreOptions {
   check_cache?: (cache: Cache) => void;
   // Has the flake with this id read its metadata again now, so its revision can be compared with the evaluation's.
   read_flake?: (flake_id: string) => void;
+  // Every deployment of the server, among which those evaluating the same flake on the same host share one pass.
+  siblings?: () => DeploymentCore[];
 }
 
 const empty_evaluation: Evaluation = {
@@ -47,6 +51,7 @@ export abstract class DeploymentCore {
   readonly host: Host | null;
   readonly check_cache: (cache: Cache) => void;
   readonly read_flake: (flake_id: string) => void;
+  readonly siblings: () => DeploymentCore[];
   // Set when a job ends or the running closure changes, so the next cycle evaluates at once.
   force_eval = false;
   // The target an automatic switch is due for on the next cycle.
@@ -73,6 +78,7 @@ export abstract class DeploymentCore {
     this.host = options.host ?? null;
     this.check_cache = options.check_cache ?? (() => {});
     this.read_flake = options.read_flake ?? (() => {});
+    this.siblings = options.siblings ?? (() => []);
   }
 
   // Why an automatic switch to this revision waits on other deployments, such as earlier fleet stages, or null when it need not.
@@ -175,6 +181,20 @@ export abstract class DeploymentCore {
     if (revision === null || !/^[0-9a-f]{40}$/.test(revision) || local_path(settings.flake) !== null) return settings;
     const flake = pinned_flake(settings.flake, revision);
     return flake === null ? settings : { ...settings, flake };
+  }
+
+  // The system the last evaluation named, with its derivation when the evaluating host named one, while that evaluation
+  // fully succeeded, is of what the deployment evaluates now, and fixed a commit that builds and switches use: so they
+  // can take its store path or derivation rather than evaluate the flake again. Null for a local flake, whose working
+  // tree may have changed since.
+  evaluated_system(): EvaluatedSystem | null {
+    const evaluation = this.evaluation();
+    const target = evaluation.target;
+    if (target === null || !is_store_path(target) || evaluation.eval_error !== null || evaluation.metadata_error !== null) return null;
+    if (!fixed_at_commit(this.evaluated_settings().flake)) return null;
+    if (evaluation.evaluated_operation !== JSON.stringify(eval_operation(this.effective_settings(), this.attribute()))) return null;
+    const drv = evaluation.target_drv ?? null;
+    return { target, drv: drv !== null && is_derivation(drv) ? drv : null };
   }
 
   // ── Hosts ────────────────────────────────────────────────────────────────

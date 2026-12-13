@@ -179,6 +179,9 @@ export interface EvaluateOperation extends NixSettings {
   // The nixosConfigurations attribute; the evaluating host's own hostname when null.
   attribute: string | null;
   refresh: boolean;
+  // Other deployments' attributes of the same flake, evaluated with this one in a single pass that fills nix's
+  // evaluation cache, so their own evaluations of the same commit on this host read it; absent when none.
+  also?: string[];
 }
 
 // Realises the host's closure without activating it, unless the cache already holds it.
@@ -191,6 +194,10 @@ export interface BuildOperation extends NixSettings {
   // The link that roots the build, replaced by each build; none keeps no root.
   root_link: string | null;
   cache_url: string | null;
+  // The system and its derivation the last evaluation of this commit named, so the build need not evaluate the flake
+  // again; absent from servers that do not send them, and either may be null when unknown.
+  target?: string | null;
+  drv?: string | null;
 }
 
 // What the watchdog and the guarded switch need to know to roll a switch back.
@@ -464,6 +471,11 @@ export function toplevel(flake: string, attribute: string): string {
 // Whether a value is a top-level store path, the only kind handed to a program as one.
 export function is_store_path(value: string): boolean {
   return /^\/nix\/store\/[0-9a-z]{32}-[A-Za-z0-9+._?=-]+$/.test(value);
+}
+
+// Whether a value is a derivation's store path.
+export function is_derivation(value: string): boolean {
+  return is_store_path(value) && value.endsWith(".drv");
 }
 
 // Asks a cache afresh: nix remembers a path the cache lacked for an hour, so one checked before its push would read as

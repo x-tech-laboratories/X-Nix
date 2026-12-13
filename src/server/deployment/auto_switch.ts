@@ -10,7 +10,7 @@ import type { Evaluation, Message } from "../../shared/api_types.ts";
 import type { DeploymentCore } from "./core.ts";
 import { launch, operation_for, record_failed_launch } from "./jobs.ts";
 import { absent_agent, ask_about_revision, revision_refusal, stale_inputs } from "./refusals.ts";
-import { known_target, known_target_operation, wait_for_dependencies } from "./switch_wait.ts";
+import { known_target, known_target_note, known_target_operation, wait_for_dependencies } from "./switch_wait.ts";
 
 // Decides whether this drift switches on the next cycle, answering with messages that explain a hold.
 export function consider_auto_switch(d: DeploymentCore, fields: ProbeFields, evaluation: Evaluation, target: string, now: number): Message[] {
@@ -79,5 +79,8 @@ async function start_auto_switch(d: DeploymentCore, target: string): Promise<voi
   evaluation.auto_switch_target = target;
   d.store.save_evaluation(d.id, evaluation);
   if (launched.job_id === null) record_failed_launch(d, "switch", operation, "automatic", launched.error);
-  else d.store.add_event(d.id, d.now(), "info", "Automatic switch started");
+  else {
+    if (known !== null) d.store.append_output(launched.job_id, known_target_note(known));
+    d.store.add_event(d.id, d.now(), "info", "Automatic switch started");
+  }
 }
