@@ -5,6 +5,7 @@ import { AgentError, AgentPool } from "../src/server/agents/agent.ts";
 import { Cache } from "../src/server/cache.ts";
 import { cache_settings, deployment_settings, flake_settings } from "../src/server/config.ts";
 import { Deployment, latest_slot, unchanged_eval_interval_in_seconds } from "../src/server/deployment.ts";
+import { wall_clock } from "../src/server/windows.ts";
 import { Store } from "../src/server/store.ts";
 import {
   announcement, clock, collect, current_closure, cycle, eval_output, FakeAgent, from_flake, generations_result, kernel, make_deployment, messages_of, metadata, new_kernel, probe, result,
@@ -728,6 +729,46 @@ describe("automatic switch", () => {
 
     expect(harness.deployment.running_job()).toBeNull();
     expect(messages_of(harness)).toContain("Not switching automatically: the oldest locked input nixpkgs changed 1 day ago, longer ago than the 12 hours auto_switch_max_input_age allows");
+  });
+
+  // A window on every day, starting some minutes from the test clock's time of day in UTC and an hour long.
+  const window_from_now = (minutes: number) => {
+    const clock_at = (minute: number) => `${String(Math.floor(minute / 60) % 24).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+    const now = wall_clock(clock.now, "UTC").minute + 1440;
+    return [{ from: clock_at(now + minutes), to: clock_at(now + minutes + 60) }];
+  };
+
+  async function windowed(minutes: number) {
+    const harness = make_deployment({ ...automatic, auto_switch_windows: window_from_now(minutes) });
+    harness.deployment.settings = { ...harness.deployment.settings, time_zone: "UTC" };
+    await collect(harness, { metadata: newer_flake() });
+    rewind_drift(harness, 1801);
+    await collect(harness);
+    return harness;
+  }
+
+  it("waits for its maintenance window, saying when it opens, and switches inside it", async () => {
+    const outside = await windowed(120);
+    await cycle(outside);
+
+    expect(outside.deployment.running_job()).toBeNull();
+    expect(messages_of(outside).find((text) => text.startsWith("Waiting to switch automatically"))).toMatch(
+      /^Waiting to switch automatically: outside its maintenance windows \(every day \d\d:\d\d–\d\d:\d\d, UTC\); the next opens \w{3} \d\d:\d\d$/,
+    );
+
+    const inside = await windowed(-30);
+    await cycle(inside);
+
+    expect(inside.deployment.running_job()?.trigger).toBe("automatic");
+  });
+
+  it("starts no switch found due once its window has closed", async () => {
+    const harness = await windowed(-30);
+    harness.deployment.settings = { ...harness.deployment.settings, time_zone: "Etc/GMT-12" };
+
+    await cycle(harness);
+
+    expect(harness.deployment.running_job()).toBeNull();
   });
 
   it("switches a system the flake built even when its generation is newer than the flake's last change", async () => {

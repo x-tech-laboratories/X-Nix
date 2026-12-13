@@ -10,6 +10,7 @@ import { parse_duration } from "@x-tech-laboratories/x-app/durations";
 import { read_channels, type Channel } from "@x-tech-laboratories/x-app/server/notify/channels";
 
 import type { WakeSettings } from "./agents/wake.ts";
+import { day_names, known_time_zone, type DayName, type MaintenanceWindow } from "./windows.ts";
 import { is_pin, pinned_flake } from "./nixos/flake.ts";
 import { defer_parts, host_command_name, type DeferPart } from "../shared/operations.ts";
 import type { Status, DirectOn } from "../shared/api_types.ts";
@@ -154,6 +155,10 @@ export interface DeploymentSettings {
   auto_switch_after: number;
   // How old the oldest locked input may be for a switch to start by itself; null lets any age switch.
   auto_switch_max_input_age: number | null;
+  // When an automatic switch may start, its own or else the fleet's; none is any time.
+  auto_switch_windows: MaintenanceWindow[];
+  // The time zone the windows are read in, the fleet's; the server's own when null.
+  time_zone: string | null;
   build_at: TimeOfDay | null;
   switch_wrapper: string[];
   post_switch: string | null;
@@ -202,6 +207,10 @@ export interface FleetSettings {
   approve_stages: boolean;
   // Whether an automatic switch waits for every earlier stage to have switched to the same revision and soaked.
   auto_switch_staged: boolean;
+  // When every deployment's automatic switch may start, unless it names its own windows; none is any time.
+  auto_switch_windows: MaintenanceWindow[];
+  // The time zone maintenance windows are read in, such as "Europe/Berlin"; the server's own when null.
+  time_zone: string | null;
 }
 
 // A host that builds the fleet's closures, and the Attic cache they are pushed to.
@@ -345,7 +354,8 @@ export function parse_config(raw: unknown, own_host = hostname()): Config {
   const by_id = new Map(flakes.map((flake) => [flake.id, flake]));
   const parsed_caches = list("caches").map((entry, index) => cache_settings(entry, index, by_id));
   const caches_by_id = new Map(parsed_caches.map((cache) => [cache.id, cache]));
-  const parsed = list("deployments").map((entry, index) => deployment_settings(entry, index, by_id, host_of, caches_by_id, own_host));
+  const fleet = fleet_settings(values.fleet);
+  const parsed = list("deployments").map((entry, index) => deployment_settings(entry, index, by_id, host_of, caches_by_id, own_host, fleet));
   // Jobs and events are kept by id, so no two flakes, deployments or caches may share one.
   const seen = new Set<string>();
   for (const { id } of [...flakes, ...parsed, ...parsed_caches]) {
@@ -364,7 +374,7 @@ export function parse_config(raw: unknown, own_host = hostname()): Config {
   return {
     hosts: every_host, flakes, deployments: parsed, caches: parsed_caches, provisioning: provisioning_settings(values.provisioning),
     ...host_lookups(every_host),
-    fleet: fleet_settings(values.fleet),
+    fleet,
     notifications: notification_channels(values.notifications),
   };
 }
@@ -492,9 +502,12 @@ export function fleet_settings(entry: unknown): FleetSettings {
   const parallel = read.limit("parallel", 4) ?? 4;
   if (!Number.isInteger(parallel) || parallel < 1) throw new ConfigError("`parallel` of the fleet must be a whole number of at least 1");
   const stages = read.list("stages", []);
+  const time_zone = read.text("time_zone");
+  if (time_zone !== null && !known_time_zone(time_zone)) throw new ConfigError(`\`time_zone\` of the fleet must be a time zone such as "Europe/Berlin", not ${JSON.stringify(time_zone)}`);
   return {
     parallel, stages, sync_timeout: read.duration("sync_timeout", "30m"), soak: read.duration("soak", "0s"),
     approve_stages: read.flag("approve_stages", false), auto_switch_staged: read.flag("auto_switch_staged", stages.length > 0),
+    auto_switch_windows: read.windows("auto_switch_windows") ?? [], time_zone,
   };
 }
 
@@ -590,7 +603,7 @@ function default_info_url(cache_url: string): string | null {
 // The settings of one deployment, with the flake and cache it names resolved and its host's sudo and sleep settings.
 export function deployment_settings(
   entry: unknown, index = 0, flakes = new Map<string, FlakeSettings>(), host_of: (name: string | null) => HostSettings = (name) => host_settings({ id: name ?? "localhost" }),
-  caches = new Map<string, CacheSettings>(), own_host: string | null = null,
+  caches = new Map<string, CacheSettings>(), own_host: string | null = null, fleet: Pick<FleetSettings, "auto_switch_windows" | "time_zone"> | null = null,
 ): DeploymentSettings {
   if (typeof entry !== "object" || entry === null) throw new ConfigError(`Deployment ${index + 1} must be an object`);
   const values = entry as Record<string, unknown>;
@@ -660,6 +673,8 @@ export function deployment_settings(
     auto_switch: read.flag("auto_switch", false),
     auto_switch_after: read.duration("auto_switch_after", "30m"),
     auto_switch_max_input_age: read.optional_duration("auto_switch_max_input_age"),
+    auto_switch_windows: read.windows("auto_switch_windows") ?? fleet?.auto_switch_windows ?? [],
+    time_zone: fleet?.time_zone ?? null,
     build_at: read.time_of_day("build_at"),
     switch_wrapper: read.list("switch_wrapper", []),
     post_switch: read.text("post_switch"),
@@ -812,6 +827,26 @@ class Reader {
   status(key: string, fallback: Status): Status {
     const value = this.values[key];
     return typeof value === "string" && Object.hasOwn(status_severity, value) ? (value as Status) : fallback;
+  }
+
+  // Maintenance windows, each `{ days, from, to }` with days such as "mon" (every day when left out) and times of day;
+  // null when the key is not set.
+  windows(key: string): MaintenanceWindow[] | null {
+    const value = this.values[key];
+    if (value === undefined || value === null) return null;
+    if (!Array.isArray(value)) throw new ConfigError(`\`${key}\` of ${this.owner} must be a list of windows such as { "days": ["sat"], "from": "02:00", "to": "05:00" }`);
+    return value.map((entry, index) => {
+      const owner = `window ${index + 1} of \`${key}\` of ${this.owner}`;
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) throw new ConfigError(`${owner} must be an object of days, from and to`);
+      const read = new Reader(entry as Record<string, unknown>, owner);
+      const days = read.list("days", [...day_names]).map((day) => day.toLowerCase().slice(0, 3));
+      const wrong = days.find((day) => !day_names.includes(day as DayName));
+      if (wrong !== undefined || days.length === 0) throw new ConfigError(`\`days\` of ${owner} must list days such as "mon" and "sat"`);
+      const from = read.time_of_day("from");
+      const to = read.time_of_day("to");
+      if (from === null || to === null) throw new ConfigError(`${owner} needs \`from\` and \`to\`, times of day such as "02:00"`);
+      return { days: [...new Set(days.map((day) => day_names.indexOf(day as DayName)))].sort(), from: from.hour * 60 + from.minute, to: to.hour * 60 + to.minute };
+    });
   }
 
   time_of_day(key: string): TimeOfDay | null {

@@ -79,3 +79,5 @@ The config's `fleet` object:
 | `soak`           | `0s`    | How long each finished stage must stay healthy before the next starts. |
 | `approve_stages` | `false` | Wait for an admin's approval before each next stage.             |
 | `auto_switch_staged` | `true` with `stages`, else `false` | Have automatic switches of a later stage wait for the earlier stages to switch and soak. |
+| `auto_switch_windows` | none | The [maintenance windows](/user/deployments/#maintenance-windows) of every deployment that names none of its own; none lets it switch at any time. |
+| `time_zone` | the server's | The time zone maintenance windows are read in, such as `Europe/Berlin`. |

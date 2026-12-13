@@ -43,9 +43,9 @@ function states(run: FleetRun | null): Record<string, string> {
 
 describe("fleet settings", () => {
   it("default to four at once, no stages and a 30 minute sync timeout", () => {
-    expect(parse_config({}).fleet).toEqual({ parallel: 4, stages: [], sync_timeout: 1800, soak: 0, approve_stages: false, auto_switch_staged: false });
+    expect(parse_config({}).fleet).toEqual({ parallel: 4, stages: [], sync_timeout: 1800, soak: 0, approve_stages: false, auto_switch_staged: false, auto_switch_windows: [], time_zone: null });
     expect(parse_config({ fleet: { parallel: 2, stages: ["@canary", "web-*"], sync_timeout: "10m", soak: "15m", approve_stages: true } }).fleet)
-      .toEqual({ parallel: 2, stages: ["@canary", "web-*"], sync_timeout: 600, soak: 900, approve_stages: true, auto_switch_staged: true });
+      .toEqual({ parallel: 2, stages: ["@canary", "web-*"], sync_timeout: 600, soak: 900, approve_stages: true, auto_switch_staged: true, auto_switch_windows: [], time_zone: null });
     expect(parse_config({ fleet: { stages: ["@canary"], auto_switch_staged: false } }).fleet.auto_switch_staged).toBe(false);
     expect(() => parse_config({ fleet: { parallel: 0 } })).toThrow(ConfigError);
     expect(() => parse_config({ fleet: [] })).toThrow(ConfigError);
