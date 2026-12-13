@@ -429,8 +429,8 @@ describe("a pull report", () => {
     const harness = make_deployment({ host: "orbit" });
     const elsewhere = make_deployment({ id: "elsewhere", host: "tide" }, { store: harness.store });
 
-    const kept = record_pulls(harness.store, [harness.deployment, elsewhere.deployment], "orbit", [report, { nonsense: true }], clock.now);
-    record_pulls(harness.store, [harness.deployment], "orbit", [report], clock.now);
+    const kept = record_pulls(harness.store, [harness.deployment, elsewhere.deployment], "orbit", "server", [report, { nonsense: true }], clock.now);
+    record_pulls(harness.store, [harness.deployment], "orbit", "server", [report], clock.now);
 
     expect(kept).toEqual(["pull-1-abc"]);
     const jobs = harness.store.jobs({ deployment_id: "host-deploy" });
@@ -441,11 +441,19 @@ describe("a pull report", () => {
     expect(harness.deployment.due_for_evaluation()).toBe(true);
   });
 
+  it("joins the history of a deployment without a host when the server's own host reports it", () => {
+    const harness = make_deployment({ host: null });
+
+    expect(record_pulls(harness.store, [harness.deployment], "server", "server", [report], clock.now)).toEqual(["pull-1-abc"]);
+
+    expect(harness.store.jobs({ deployment_id: harness.deployment.id }).map((job) => [job.trigger, job.agent])).toEqual([["agent pull", null]]);
+  });
+
   it("adds a refusal to the host's deployments as an event, with no job", () => {
     const harness = make_deployment({ host: "orbit" });
     const refusal = { ...report, run_id: "pull-refused-1-abc", command: "", exit_code: null, refused: "it does not descend from the deployed revision" };
 
-    expect(record_pulls(harness.store, [harness.deployment], "orbit", [refusal], clock.now)).toEqual(["pull-refused-1-abc"]);
+    expect(record_pulls(harness.store, [harness.deployment], "orbit", "server", [refusal], clock.now)).toEqual(["pull-refused-1-abc"]);
 
     expect(harness.store.jobs({ deployment_id: "host-deploy" })).toEqual([]);
     expect(harness.store.events("host-deploy")[0]).toMatchObject({
@@ -455,7 +463,7 @@ describe("a pull report", () => {
 
   it("records a failed switch as failed", () => {
     const harness = make_deployment({ host: "orbit" });
-    record_pulls(harness.store, [harness.deployment], "orbit", [{ ...report, exit_code: 1 }], clock.now);
+    record_pulls(harness.store, [harness.deployment], "orbit", "server", [{ ...report, exit_code: 1 }], clock.now);
     expect(harness.store.jobs({ deployment_id: "host-deploy" })[0]).toMatchObject({ state: "failed", error: "Exited with status 1" });
   });
 });
@@ -467,7 +475,7 @@ describe("a pull report's limits", () => {
       run_id: `pull-${index}`, started_epoch: clock.now, exit_code: 0, remote: "r".repeat(max_report_field_length * 4), output: "o".repeat(400 * 1024),
     }));
 
-    const kept = record_pulls(harness.store, [harness.deployment], "orbit", many, clock.now);
+    const kept = record_pulls(harness.store, [harness.deployment], "orbit", "server", many, clock.now);
 
     expect(kept).toHaveLength(max_reports_per_message);
     expect(read_report(many[0])!.remote).toHaveLength(max_report_field_length);

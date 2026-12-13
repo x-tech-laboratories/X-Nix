@@ -27,9 +27,9 @@ import { Flake } from "./flake.ts";
 import { Host } from "./host.ts";
 import { target_attributes } from "./nixos/attic.ts";
 import { OverdueJobs } from "./overdue.ts";
-import { Poller } from "./poller.ts";
+import { cycle_log, Poller } from "./poller.ts";
 import { Provisioner } from "./provisioning.ts";
-import { record_pulls } from "./pull_reports.ts";
+import { deploys_to, record_pulls } from "./pull_reports.ts";
 import { keep_pruning } from "./retention.ts";
 import { stop_job } from "./runs.ts";
 import { Store } from "./store.ts";
@@ -119,8 +119,8 @@ export async function nix_services(context: HostContext, settings: NixSettings =
     server_key,
     // Switches an agent ran on its own while the server was away join its deployments' job history once it reconnects.
     on_pulls: (host, pulls) => {
-      const kept = record_pulls(store, poller.deployments.values(), host, pulls, Math.floor(Date.now() / 1000));
-      for (const deployment of poller.deployments.values()) if (deployment.settings.host === host) poller.soon(deployment);
+      const kept = record_pulls(store, poller.deployments.values(), host, server_name, pulls, Math.floor(Date.now() / 1000));
+      for (const deployment of poller.deployments.values()) if (deploys_to(deployment, host, server_name)) poller.soon(deployment);
       return kept;
     },
   });
@@ -171,7 +171,7 @@ export async function nix_services(context: HostContext, settings: NixSettings =
   // A flake warns when the deployments switching to it by themselves would take an update nothing checked.
   const auto_switched_by = (flake: Flake) => deployments.filter((deployment) => deployment.settings.flake_id === flake.id && deployment.settings.auto_switch).map((deployment) => deployment.settings.name);
   const flakes = config.flakes.map((flake_settings) => new Flake(flake_settings, { store, agents, on_updated, checked_attributes, auto_switched_by }));
-  const poller = new Poller(deployments, null, caches, [provisioner], flakes, [...hosts.values()]);
+  const poller = new Poller(deployments, cycle_log, caches, [provisioner], flakes, [...hosts.values()]);
   poller.follow_new_jobs(store);
   const fleet = new Fleet(poller.deployments, {
     store, settings: config.fleet, poke: (deployment) => poller.soon(deployment),

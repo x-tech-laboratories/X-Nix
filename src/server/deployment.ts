@@ -35,7 +35,7 @@ import { AgentError, type AgentPool, type RunResult } from "./agents/agent.ts";
 import { built_store_path, record_builds } from "./builds.ts";
 import type { Cache } from "./cache.ts";
 import type { FlakeReading } from "./flake.ts";
-import type { Host } from "./host.ts";
+import { busy_deployment_kinds, type Host } from "./host.ts";
 import { build_operation as cache_build_operation, parse_report } from "./nixos/attic.ts";
 import { level_of_status, worse, type DeploymentSettings, type Status, type TimeOfDay } from "./config.ts";
 import {
@@ -744,6 +744,10 @@ export class Deployment {
     if (mismatch !== null) return this.ask_about_revision(mismatch);
     // A hold that began since the cycle that found the switch due is noted by the next one.
     if (this.auto_switch_hold(this, this.evaluation().flake_revision) !== null) return;
+    return this.holding_host(() => this.start_auto_switch(target));
+  }
+
+  private async start_auto_switch(target: string): Promise<void> {
     const operation = this.operation_for("switch");
     // Built elsewhere, the switch builds there first, as any switch does.
     const waiting = await this.wait_for_dependencies("switch", operation, "automatic");
@@ -905,26 +909,41 @@ export class Deployment {
       }
       if (refusal !== null) return { ok: false, message: refusal, job_id: null };
       if (action === "reboot") return this.host === null ? { ok: false, message: "No host to reboot", job_id: null } : this.host.act("reboot", trigger);
-      const building = this.waiting_build();
-      // A Build asked for while a switch builds first is that build, and the switch goes on.
-      if (action === "build" && building !== null) return { ok: true, message: `Build already running, job #${building}`, job_id: building };
-      this.preempt_wait(action, building);
-      const operation = this.operation_for(action);
-      if (is_switch_kind(action)) {
-        const waiting = await this.wait_for_dependencies(action, operation, trigger, building);
-        if (waiting !== null) return waiting;
-      }
-      if (action === "build") {
-        const held = this.hold_build(trigger);
-        if (held !== null) return { ok: true, message: `Build waits: ${held.blocker}; it starts once that ends`, job_id: held.job_id };
-      }
-      const launched = await this.launch_guarded(action, operation, trigger, true);
-      if (launched.job_id === null) {
-        const job_id = this.record_failed_launch(action, operation, trigger, launched.error);
-        return { ok: false, message: `Could not start the ${job_noun(action)}: ${launched.error}`, job_id };
-      }
-      return { ok: true, message: `${capitalise(job_noun(action))} started`, job_id: launched.job_id };
+      return this.holding_host(() => this.start_action(action, trigger));
     });
+  }
+
+  // Starts an action the checks allowed.
+  private async start_action(action: Exclude<ActionId, "reboot">, trigger: string): Promise<ActionOutcome> {
+    const building = this.waiting_build();
+    // A Build asked for while a switch builds first is that build, and the switch goes on.
+    if (action === "build" && building !== null) return { ok: true, message: `Build already running, job #${building}`, job_id: building };
+    this.preempt_wait(action, building);
+    const operation = this.operation_for(action);
+    if (is_switch_kind(action)) {
+      const waiting = await this.wait_for_dependencies(action, operation, trigger, building);
+      if (waiting !== null) return waiting;
+    }
+    if (action === "build") {
+      const held = this.hold_build(trigger);
+      if (held !== null) return { ok: true, message: `Build waits: ${held.blocker}; it starts once that ends`, job_id: held.job_id };
+    }
+    const launched = await this.launch_guarded(action, operation, trigger, true);
+    if (launched.job_id === null) {
+      const job_id = this.record_failed_launch(action, operation, trigger, launched.error);
+      return { ok: false, message: `Could not start the ${job_noun(action)}: ${launched.error}`, job_id };
+    }
+    return { ok: true, message: `${capitalise(job_noun(action))} started`, job_id: launched.job_id };
+  }
+
+  // Holds the host's collection and reboot off while the work starts a job, from the checks that let it start until its job is stored.
+  private async holding_host<Answer>(work: () => Promise<Answer>): Promise<Answer> {
+    const release = this.host?.hold_for_deployment() ?? null;
+    try {
+      return await work();
+    } finally {
+      release?.();
+    }
   }
 
   // ── What a switch depends on ────────────────────────────────────────────
@@ -1097,6 +1116,8 @@ export class Deployment {
       this.store.append_output(job.id, `${(error as Error).message}\n`);
       this.store.finish_job(job.id, "failed", null, "The job could not be started", this.now());
       this.store.add_event(this.id, this.now(), "error", `Could not start the ${job_noun(job.kind)}: ${(error as Error).message}`);
+      // A fleet's later stages wait on the outcome, so the switch is failed at this revision.
+      this.note_switch_end(job.kind, `Could not start the ${job_noun(job.kind)}: ${(error as Error).message}`);
       return;
     }
     this.store.set_progress(job.id, "Switching");
@@ -1301,14 +1322,18 @@ export class Deployment {
     // Each run gets a marker token of its own, which the job keeps in its command.
     operation = with_marker_token(operation);
     let waking: Promise<void> | null;
+    // A job the host's collection and reboot wait for holds them off from before its run starts.
+    const release = busy_deployment_kinds.includes(kind) ? this.host?.hold_for_deployment() ?? null : null;
     try {
       // A sleeping host is woken for any job but the periodic evaluation, which would keep it from ever sleeping.
       ({ waking } = await start_run(this.agents, agent, run_id, operation, null, wake));
     } catch (error) {
+      release?.();
       const unreachable = error instanceof AgentError && error.unreachable;
       return { job_id: null, error: (error as Error).message, unreachable };
     }
     const job_id = this.store.create_job({ deployment_id: this.id, kind, command: JSON.stringify(operation), agent, run_id, trigger, started_epoch: this.now() });
+    release?.();
     if (waking !== null) {
       track_wake(this.store, job_id, agent ?? this.agents.own_host, waking, this.now, (error) => {
         this.store.add_event(this.id, this.now(), "error", `Could not start the ${job_noun(kind)}: ${error}`);
@@ -1334,6 +1359,7 @@ export class Deployment {
     this.store.append_output(job_id, `${error}\n`);
     this.store.finish_job(job_id, "failed", null, "The job could not be started", this.now());
     this.store.add_event(this.id, this.now(), "error", `Could not start the ${job_noun(kind)}: ${error}`);
+    this.note_switch_end(kind, `Could not start the ${job_noun(kind)}: ${error}`);
     return job_id;
   }
 
@@ -1527,20 +1553,24 @@ export class Deployment {
       if (this.running_job() !== null) return { ok: false, message: "A job is already running for this deployment", job_id: null };
       const collecting = this.host?.collection_refusal() ?? null;
       if (collecting !== null) return { ok: false, message: collecting, job_id: null };
-      const { generations, error } = await this.generations();
-      if (error !== null) return { ok: false, message: error, job_id: null };
-      const chosen = generations.find((candidate) => candidate.generation === generation);
-      if (chosen === undefined) return { ok: false, message: `Generation ${generation} is not one of the host's system generations`, job_id: null };
-      if (chosen.current && chosen.profile) return { ok: false, message: `Generation ${generation} is already running`, job_id: null };
-      const operation = rollback_operation(this.settings, generation, reason);
-      const launched = await this.launch("rollback", operation, trigger, false);
-      if (launched.job_id === null) {
-        const job_id = this.record_failed_launch("rollback", operation, trigger, launched.error);
-        return { ok: false, message: `Could not start the rollback: ${launched.error}`, job_id };
-      }
-      this.store.add_event(this.id, this.now(), "warning", `Rolling back to generation ${generation}: ${reason}`);
-      return { ok: true, message: `Rollback to generation ${generation} started`, job_id: launched.job_id };
+      return this.holding_host(() => this.start_roll_back(generation, reason, trigger));
     });
+  }
+
+  private async start_roll_back(generation: number, reason: string, trigger: string): Promise<ActionOutcome> {
+    const { generations, error } = await this.generations();
+    if (error !== null) return { ok: false, message: error, job_id: null };
+    const chosen = generations.find((candidate) => candidate.generation === generation);
+    if (chosen === undefined) return { ok: false, message: `Generation ${generation} is not one of the host's system generations`, job_id: null };
+    if (chosen.current && chosen.profile) return { ok: false, message: `Generation ${generation} is already running`, job_id: null };
+    const operation = rollback_operation(this.settings, generation, reason);
+    const launched = await this.launch("rollback", operation, trigger, false);
+    if (launched.job_id === null) {
+      const job_id = this.record_failed_launch("rollback", operation, trigger, launched.error);
+      return { ok: false, message: `Could not start the rollback: ${launched.error}`, job_id };
+    }
+    this.store.add_event(this.id, this.now(), "warning", `Rolling back to generation ${generation}: ${reason}`);
+    return { ok: true, message: `Rollback to generation ${generation} started`, job_id: launched.job_id };
   }
 
   // ── Closure browser ──────────────────────────────────────────────────────

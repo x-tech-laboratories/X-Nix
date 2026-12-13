@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { Notifier, type Notification } from "@x-tech-laboratories/x-app/server/notify/channels";
 import { allowance, OverdueJobs, overdue_text } from "../src/server/overdue.ts";
@@ -67,5 +67,41 @@ describe("an overdue job", () => {
 
     expect(sent).toEqual([{ title: "X-Nix: a job on orbit is overdue", body: `The switch job ${id} has run for 2 hours, well past the 1 hour it should take`, level: "warning" }]);
     expect(store.events("orbit").filter((event) => event.level === "warning")).toHaveLength(1);
+  });
+
+  it("forgets a job once it ends, so the jobs it remembers never outgrow those running", async () => {
+    const store = store_with([]);
+    const id = start(store);
+    const watch = new OverdueJobs(store, new Notifier([]), () => 2 * hour);
+    const noted = (watch as unknown as { noted: Set<number> }).noted;
+
+    await watch.check();
+    expect([...noted]).toEqual([id]);
+    store.finish_job(id, "failed", 1, "stopped", 2 * hour);
+    await watch.check();
+
+    expect(noted.size).toBe(0);
+  });
+
+  it("logs a look that fails and keeps looking", async () => {
+    vi.useFakeTimers();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const store = store_with([]);
+    let looks = 0;
+    store.all_running_jobs = () => {
+      looks += 1;
+      throw new Error("database is locked");
+    };
+    const watch = new OverdueJobs(store, new Notifier([]));
+    try {
+      watch.start();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(looks).toBe(2);
+      expect(logged).toHaveBeenCalledWith("Could not look for overdue jobs:", expect.objectContaining({ message: "database is locked" }));
+    } finally {
+      watch.stop();
+      logged.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

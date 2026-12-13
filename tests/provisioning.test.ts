@@ -552,6 +552,10 @@ describe("/api/provisioning", () => {
     const foreign = await post("/api/provisioning/media", { flake: "github:stranger/fleet", configuration: "freya", format: "iso" });
     expect(foreign.statusCode).toBe(409);
     expect(foreign.json()).toMatchObject({ ok: false, job_id: null, message: expect.stringContaining("allowed_flakes") });
+    // Built for no deployment, the medium is kept apart from any deployment, flake or cache of the configuration's name.
+    const built = await post("/api/provisioning/media", { flake: "/srv/fleet", configuration: "freya", format: "iso" });
+    expect(built.statusCode).toBe(200);
+    expect(harness.store.job(built.json().job_id)?.deployment_id).toBe("media:freya");
 
     const view = (await server.inject({ method: "GET", url: "/api/provisioning", headers: { cookie } })).json<ProvisioningView>();
     expect(view.install_refusal).toBeNull();

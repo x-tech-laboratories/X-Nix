@@ -805,7 +805,7 @@ class Reader {
   // An unrecognised status falls back to the default rather than stopping the server.
   status(key: string, fallback: Status): Status {
     const value = this.values[key];
-    return typeof value === "string" && value in status_severity ? (value as Status) : fallback;
+    return typeof value === "string" && Object.hasOwn(status_severity, value) ? (value as Status) : fallback;
   }
 
   time_of_day(key: string): TimeOfDay | null {

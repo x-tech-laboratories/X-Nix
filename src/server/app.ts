@@ -766,7 +766,8 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
         flake = deployment.settings.flake;
         configuration = configuration || deployment.settings.configuration;
       } else {
-        owner = typeof configuration === "string" ? configuration.trim() : "";
+        // Kept apart from any deployment, flake or cache that shares the configuration's name, as a host's jobs are.
+        owner = `media:${typeof configuration === "string" ? configuration.trim() : ""}`;
       }
       for (const [name, value] of [["flake", flake], ["configuration", configuration]] as const) {
         if (typeof value !== "string" || value.trim() === "" || /[\n\r\0]/.test(value)) return reply.code(400).send({ error: `Name the ${name} to build from` });

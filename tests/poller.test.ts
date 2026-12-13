@@ -42,6 +42,17 @@ describe("the poller", () => {
     poller.stop();
   });
 
+  it("logs a cycle that throws, naming what it was for", async () => {
+    const failing = Object.assign(new IdleCache(), { cycle: () => Promise.reject(new Error("no agent")) });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await new Poller([], undefined, [failing as never]).refresh(failing as never);
+      expect(logged).toHaveBeenCalledWith("Cycle failed for cache:", expect.objectContaining({ message: "no agent" }));
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it("leaves its timers alone for a job no watched owns, and stops following once asked", async () => {
     const store = new Store(":memory:");
     const cache = new IdleCache();

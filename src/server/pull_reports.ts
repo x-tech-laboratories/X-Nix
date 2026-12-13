@@ -45,9 +45,14 @@ export function read_report(raw: unknown): PullReport | null {
 
 // ── Recording ────────────────────────────────────────────────────────────────
 
+// Whether the deployment switches the named host, a deployment without a host switching the server's own.
+export function deploys_to(deployment: Deployment, host: string, server_name: string): boolean {
+  return (deployment.settings.host ?? server_name) === host;
+}
+
 // Adds each switch report as a finished job, and each refusal as an event, to every deployment the host serves, answering with the run ids kept.
-export function record_pulls(store: Store, deployments: Iterable<Deployment>, host: string, pulls: unknown[], now: number): string[] {
-  const owners = [...deployments].filter((deployment) => deployment.settings.host === host);
+export function record_pulls(store: Store, deployments: Iterable<Deployment>, host: string, server_name: string, pulls: unknown[], now: number): string[] {
+  const owners = [...deployments].filter((deployment) => deploys_to(deployment, host, server_name));
   const kept: string[] = [];
   for (const raw of pulls.slice(0, max_reports_per_message)) {
     const report = read_report(raw);
@@ -61,7 +66,7 @@ export function record_pulls(store: Store, deployments: Iterable<Deployment>, ho
     for (const deployment of owners) {
       if (store.job_for_run(deployment.id, report.run_id) !== null) continue;
       const job_id = store.create_job({
-        deployment_id: deployment.id, kind: "switch", command: report.command, agent: host, run_id: report.run_id, trigger: "agent pull",
+        deployment_id: deployment.id, kind: "switch", command: report.command, agent: deployment.settings.host, run_id: report.run_id, trigger: "agent pull",
         started_epoch: report.started_epoch,
       });
       store.append_output(job_id, report.output);

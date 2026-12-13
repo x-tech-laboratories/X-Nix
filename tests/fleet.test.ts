@@ -529,6 +529,17 @@ describe("staged automatic switches", () => {
     }
   });
 
+  it("never holds a pinned deployment of a later stage, which switches to its pin rather than to what the earlier stages follow", async () => {
+    const { harnesses } = make_fleet([{ id: "canary", tags: ["canary"], ...automatic }, { id: "server", tags: ["servers"], ...automatic, pin: commit }], { stages: ["@canary", "@servers"] });
+    const server = harnesses.get("server")!;
+
+    await drift(server);
+    await cycle(server);
+
+    expect(texts(server).filter((text) => text.startsWith("Not switching automatically"))).toEqual([]);
+    expect(server.deployment.running_job()?.trigger).toBe("automatic");
+  });
+
   it("waits only on earlier deployments that switch the same flake by themselves", async () => {
     const { harnesses } = make_fleet([
       { id: "canary", tags: ["canary"], flake }, { id: "pinned", tags: ["canary"], ...automatic, pin: commit }, { id: "elsewhere", tags: ["canary"], ...automatic, flake: "github:owner/other" },

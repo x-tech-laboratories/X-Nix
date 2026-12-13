@@ -63,7 +63,8 @@ host's system differs.
 While it waits, its page says "Not switching automatically: …" naming the deployment it waits for, and its history notes
 the hold once per system. When one of those earlier deployments failed to switch to that revision, or rolled back, the
 later stages hold until a newer revision arrives or a switch there succeeds; a person can still switch any of them.
-Deployments no stage names, those of the first stage, and local checkouts such as `/etc/nixos`, which each host holds
+Deployments no stage names, those of the first stage, pinned ones, which switch to their pin rather than to the
+revision the earlier stages follow, and local checkouts such as `/etc/nixos`, which each host holds
 its own copy of, switch as they would without stages. A switch set for the next boot counts once the host runs it.
 
 ## Settings

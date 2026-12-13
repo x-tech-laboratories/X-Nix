@@ -12,6 +12,15 @@ version.
 
 ### 2026-12-12
 
+- test: raise the coverage floor to 63% of functions and 69% of branches
+- fix(overdue): forget jobs that ended, and log a look for overdue jobs that fails rather than ending the server
+- fix(provisioning): keep media built for no deployment under a media: owner, apart from a deployment, flake or cache of the configuration's name
+- fix(config): fall back to the default status for a status named like an object property, such as constructor
+- fix(fleet): never hold a pinned deployment's automatic switch behind the earlier stages, which follow the branch head
+- fix(deployment): keep a switch that could not start as the deployment's failed switch, so a fleet's later stages stop waiting on it
+- fix(poller): log a flake's, deployment's, cache's or host's cycle that throws, instead of dropping the error
+- fix(pull): record the pull reports of the server's own host in the deployments without a host
+- fix(host): hold a collection or reboot off while a deployment on the host starts a switch, and a switch off while a collection or reboot starts
 - fix(nix): create a custom provisioning.media_root_dir for the agent and server, so the server starts with it in ReadWritePaths
 - fix(agent): name the sudoAllow option when a host's sudo rules leave out the sleep inhibitor, rather than trying it
 - fix(agent): stop a timed operation at once when its run was stopped before it began
