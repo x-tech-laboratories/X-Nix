@@ -465,19 +465,39 @@ describe("the update", () => {
     expect(output()).toContain("main moved during the update");
   });
 
-  it("leaves the update to the next run when the branch changed its own lock during the check", async () => {
+  it("updates and checks the branch's new tip again when the branch changed its own lock during the check", async () => {
     const operation = update_operation(flake(github)).operation as GithubUpdateOperation;
+    let pushes = 0;
     const { context, ran, output } = fake_context((argv) => {
-      if (argv.includes("diff") || argv.includes("push")) return { exit_code: 1 };
+      if (argv.includes("diff")) return { exit_code: 1 };
+      if (argv.includes("push")) return { exit_code: ++pushes === 1 ? 1 : 0 };
       if (argv.includes("--abbrev-ref")) return { stdout: "main\n" };
+      if (argv.some((word) => word.endsWith(":flake.lock"))) return { stdout: "aaa\nbbb\n" };
+      if (argv.includes("update")) return { stderr: "• Updated input 'nixpkgs':\n" };
+      return {};
+    });
+
+    expect(await github_update(context, operation)).toBe(0);
+    expect(pushes).toBe(2);
+    expect(ran).toContainEqual(expect.arrayContaining(["reset", "--quiet", "--hard", "FETCH_HEAD"]));
+    expect(ran.filter((argv) => argv.includes("flake") && argv.includes("update"))).toHaveLength(2);
+    expect(ran.filter((argv) => argv.includes("commit"))).toHaveLength(2);
+    expect(ran.some((argv) => argv.includes("checkout"))).toBe(false);
+    expect(output()).toContain("changed its lock during the update; updating its new tip again");
+  });
+
+  it("stops without pushing when the branch's new tip already has every input current", async () => {
+    const operation = update_operation(flake(github)).operation as GithubUpdateOperation;
+    let diffs = 0;
+    const { context, ran } = fake_context((argv) => {
+      if (argv.includes("diff")) return { exit_code: ++diffs === 1 ? 1 : 0 };
+      if (argv.includes("push")) return { exit_code: 1 };
       if (argv.some((word) => word.endsWith(":flake.lock"))) return { stdout: "aaa\nbbb\n" };
       return {};
     });
 
-    expect(await github_update(context, operation)).toBe(1);
+    expect(await github_update(context, operation)).toBe(0);
     expect(ran.filter((argv) => argv.includes("push"))).toHaveLength(1);
-    expect(ran.some((argv) => argv.includes("reset"))).toBe(false);
-    expect(output()).toContain("changed its lock during the update");
   });
 
   it("gives up after three refused pushes", async () => {
