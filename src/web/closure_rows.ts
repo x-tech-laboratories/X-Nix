@@ -2,6 +2,11 @@
 
 import type { ClosureTree } from "./api.ts";
 
+// What the closure browser shows: the running closure, the flake's, or a generation's.
+export function closure_title(generation: string | null, which: "current" | "target"): string {
+  return generation !== null ? `Generation ${generation}` : which === "target" ? "The flake's closure" : "The running closure";
+}
+
 // One place a path shows in the tree, named by the indexes down to it.
 export interface PathRow {
   id: string;

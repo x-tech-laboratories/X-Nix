@@ -10,7 +10,7 @@ import { bytes } from "@x-tech-laboratories/x-app/web/format";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useState } from "react";
 import { api, type ClosurePath, type ClosureTree, type Host } from "../api.ts";
-import { opened_after, shown_rows, type PathRow } from "../closure_rows.ts";
+import { closure_title, opened_after, shown_rows, type PathRow } from "../closure_rows.ts";
 
 // How many paths the largest-paths table lists.
 const largest_count = 25;
@@ -18,11 +18,6 @@ const largest_count = 25;
 type Choice = "current" | "target" | "generation";
 
 // ── View ─────────────────────────────────────────────────────────────────────
-
-// What the closure browser shows: the running closure, the flake's, or a generation's.
-export function closure_title(generation: string | null, which: "current" | "target"): string {
-  return generation !== null ? `Generation ${generation}` : which === "target" ? "The flake's closure" : "The running closure";
-}
 
 // The closure browser of the deployment a host runs.
 export function ClosureView({ host_name, generation, which }: { host_name: string; generation: string | null; which: "current" | "target" }) {

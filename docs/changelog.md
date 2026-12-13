@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- perf(web): load each page's view the first time it opens and keep React in a chunk of its own, so no chunk passes 500 kB and the first page skips 70 kB of other views
 - test: raise the coverage floor to 75% of statements
 - test: give the server start test 30 s, as loading a server process under the whole suite's load can pass the 5 s default
 - docs: describe the counted store migrations, job output pieces, averaged samples and quiet unchanged saves

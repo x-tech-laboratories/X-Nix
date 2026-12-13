@@ -16,10 +16,10 @@ import { toggled, with_range } from "@x-tech-laboratories/x-app/web/selection";
 import { useState } from "react";
 import {
   api, type ActionOutcome, type AgentRun, type Deployment, type EventRow, type Fleet, type FleetActionId, type FleetOutcome, type Host, type Job, type ProvisionedAgent, type Provisioning,
-  type Sample, type Status,
+  type Sample,
 } from "../api.ts";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
-import { agent_presence, type AgentPresence } from "../../shared/agent_presence.ts";
+import { host_presence, host_rows, host_tabs, row_status, tab_labels, type HostTab, type Row } from "../host_rows.ts";
 import { StatusBadge } from "../ui.tsx";
 import { BootTab, load_boot } from "./boot.tsx";
 import { load_samples, points_of } from "./charts.tsx";
@@ -29,38 +29,6 @@ import {
 } from "./shared.tsx";
 import { last_collection_tone, load_store, store_used_color, StoreTab } from "./store.tsx";
 import { GenerationsSection, load_system, SystemTab, type SystemData } from "./system.tsx";
-
-export type HostTab = "system" | "store" | "boot" | "machine";
-
-export const host_tabs: HostTab[] = ["system", "store", "boot", "machine"];
-
-export const tab_labels: Record<HostTab, string> = { system: "System", store: "Store", boot: "Boot", machine: "Machine" };
-
-const status_severity: Record<Status, number> = { online: 0, info: 1, unavailable: 2, warning: 3, failed: 4 };
-
-// A host and the deployment it runs, if any.
-export interface Row {
-  host: Host;
-  deployment: Deployment | null;
-}
-
-// The worse of the host's own status and its deployment's.
-export function row_status({ host, deployment }: Row): Status | null {
-  const statuses = [host.reading?.status, deployment?.reading?.status].filter((status): status is Status => status !== undefined);
-  return statuses.length === 0 ? null : statuses.reduce((worst, status) => (status_severity[status] > status_severity[worst] ? status : worst));
-}
-
-// Whether the host's agent is connected, redialling after it went away, asleep until woken, or offline.
-export function host_presence(host: Host, now = Math.floor(Date.now() / 1000)): AgentPresence {
-  return agent_presence({ own: host.own, connected: host.agent !== null, gone_epoch: host.agent_gone_epoch, wakes: host.wake !== null, wake_failed: host.wake_failed }, now);
-}
-
-// Every host with the deployment it runs.
-export async function host_rows(): Promise<Row[]> {
-  const [hosts, deployments] = await Promise.all([api<Host[]>("/api/hosts"), api<Deployment[]>("/api/deployments")]);
-  const by_host = new Map(deployments.flatMap((deployment) => (deployment.host_name === null ? [] : [[deployment.host_name, deployment] as const])));
-  return hosts.map((host) => ({ host, deployment: by_host.get(host.name) ?? null }));
-}
 
 // ── List ─────────────────────────────────────────────────────────────────────
 
