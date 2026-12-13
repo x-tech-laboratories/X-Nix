@@ -67,6 +67,7 @@ describe("the server key file", () => {
     expect(() => read_server_key(garbage_file)).not.toThrow(/not a key at all/);
   });
 
+  // Each server process takes seconds to load while the other test files keep the machine busy, past the 5 s default.
   it("stops the server at start with the reason when it cannot be used", async () => {
     const accounts_file = join(folder, "accounts");
     writeFileSync(accounts_file, `admin:${hash_password("a test password")}\n`);
@@ -80,7 +81,7 @@ describe("the server key file", () => {
     expect(unreadable).toEqual({ exit_code: 2, stderr: `Could not read the server key file ${join(folder, "missing")}: ENOENT\n` });
     expect(not_ed25519.exit_code).toBe(2);
     expect(not_ed25519.stderr).toContain(`The server key file ${ecdsa_file} must be an ssh-ed25519 key`);
-  });
+  }, 30_000);
 });
 
 // ── The agent's server keys ──────────────────────────────────────────────────

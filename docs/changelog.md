@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- test: give the server start test 30 s, as loading a server process under the whole suite's load can pass the 5 s default
 - docs: describe the counted store migrations, job output pieces, averaged samples and quiet unchanged saves
 - perf(fleet): start the hosts a stage has room for together, rather than each once the last has started
 - perf(deployment): skip a timed evaluation while the flake's own later read finds the revision it evaluated, evaluating at least daily
