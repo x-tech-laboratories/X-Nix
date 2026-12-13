@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { fingerprint_of, generate_agent_key, parse_private_key } from "@x-tech-laboratories/x-app/agent/keys";
+import { fingerprint_of, generate_agent_key, parse_private_key } from "@x-tech-laboratories/x-app-agent/keys";
 
 import { read_server_keys_file, start_agent, type RunningAgent } from "../src/agent/agent.ts";
 import { AgentPool } from "../src/server/agents/agent.ts";

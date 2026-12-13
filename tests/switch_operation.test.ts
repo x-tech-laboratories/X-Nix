@@ -6,10 +6,11 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { perform } from "../src/agent/operations/index.ts";
 import { confirm_switch, signal_rollback, switch_system } from "../src/agent/operations/switch.ts";
-import { announce_marker_token, spawn_program, type Context, type ProgramResult, type RunProgram } from "../src/agent/programs.ts";
+import { announce_marker_token, spawn_program, type Context, type RunProgram } from "../src/agent/programs.ts";
 import { watch_switch } from "../src/agent/watchdog.ts";
 import { switch_verdict } from "../src/server/nixos/switch.ts";
 import { switch_folders_variable, watch_folder, watch_folders_parent, type SwitchOperation, type SwitchWatch } from "../src/shared/operations.ts";
+import { fake_context } from "./helpers/agent_context.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -20,19 +21,6 @@ afterEach(() => {
 });
 
 // A context whose programs answer what the test says, keeping every program run and everything printed.
-function fake_context(answer: (argv: string[]) => Partial<ProgramResult> = () => ({})) {
-  const ran: string[][] = [];
-  let output = "";
-  const sink = { write: (chunk: Buffer | string) => void (output += chunk.toString()) };
-  const program: RunProgram = async (context, argv, options = {}) => {
-    ran.push(argv);
-    const result = { exit_code: 0, stdout: "", stderr: "", ...answer(argv) };
-    if ((options.stdout ?? "show") === "show") context.out.write(result.stdout);
-    return result;
-  };
-  const context: Context = { out: sink, err: sink, signal: new AbortController().signal, own_groups: false, log: true, stdin: null, program };
-  return { context, ran, output: () => output };
-}
 
 function token(): string {
   const value = randomBytes(6).toString("hex");

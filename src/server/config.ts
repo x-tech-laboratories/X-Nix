@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 
-import { AgentKeyError, parse_public_key } from "@x-tech-laboratories/x-app/agent/keys";
+import { AgentKeyError, parse_public_key } from "@x-tech-laboratories/x-app-agent/keys";
 import { parse_duration } from "@x-tech-laboratories/x-app/durations";
 import { read_channels, type Channel } from "@x-tech-laboratories/x-app/server/notify/channels";
 

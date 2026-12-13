@@ -11,7 +11,7 @@
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 
-import { generate_agent_key, key_fingerprint } from "@x-tech-laboratories/x-app/agent/keys";
+import { generate_agent_key, key_fingerprint } from "@x-tech-laboratories/x-app-agent/keys";
 
 import type { AgentPool } from "./agents/agent.ts";
 import { command_marker_token, type Operation } from "../shared/operations.ts";

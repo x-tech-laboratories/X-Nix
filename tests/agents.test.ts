@@ -6,8 +6,8 @@ import { join } from "node:path";
 import fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { key_fingerprint, parse_private_key, parse_public_key, sign_challenge, verify_challenge } from "@x-tech-laboratories/x-app/agent/keys";
-import { encode_message } from "@x-tech-laboratories/x-app/agent/protocol";
+import { key_fingerprint, parse_private_key, parse_public_key, sign_challenge, verify_challenge } from "@x-tech-laboratories/x-app-agent/keys";
+import { encode_message } from "@x-tech-laboratories/x-app-agent/protocol";
 import { admission_refused } from "@x-tech-laboratories/x-app/server/agents/hub";
 import { LocalAgent } from "@x-tech-laboratories/x-app/server/agents/local";
 import { register_agent_route } from "@x-tech-laboratories/x-app/server/agents/route";

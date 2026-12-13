@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { LongRuns } from "@x-tech-laboratories/x-app/agent/long_runs";
+import { LongRuns } from "@x-tech-laboratories/x-app-agent/long_runs";
 import { describe, expect, it } from "vitest";
 
 import { local_update } from "../src/agent/operations/deploy.ts";
@@ -10,11 +10,12 @@ import { spawn_program, step_argv, type Context, type ProgramOptions, type Progr
 import { off_groups, sudo_group, sudo_groups_variable, sudo_refusal } from "../src/agent/sudo_groups.ts";
 import { watchdog_unit_argv } from "../src/agent/operations/switch.ts";
 import { operation_runner, run_unit } from "../src/agent/tasks.ts";
-import { deployment_settings, flake_settings, host_settings } from "../src/server/config.ts";
+import { flake_settings } from "../src/server/config.ts";
 import { next_boot_operation } from "../src/server/nixos/boot.ts";
 import { cache_switch_steps, post_switch_argv, reboot_operation, update_operation } from "../src/server/nixos/commands.ts";
 import { inhibitor_step, rollback_operation } from "../src/server/nixos/switch.ts";
 import type { LocalUpdateOperation, Operation, ProgramsOperation } from "../src/shared/operations.ts";
+import { orbit_settings } from "./fake_agent.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -41,9 +42,7 @@ function allowed(name: string, argv: string[], run_unit_properties?: Record<stri
   return pattern(name, run_unit_properties).test(argv.slice(3).join(" "));
 }
 
-function settings(values: Record<string, unknown> = {}) {
-  return deployment_settings({ id: "orbit-deploy", flake: "/etc/nixos", ...values }, 0, undefined, () => host_settings({ id: "orbit" }));
-}
+const settings = orbit_settings;
 
 const system = "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-orbit-26.05.20261120.abcdef0";
 
