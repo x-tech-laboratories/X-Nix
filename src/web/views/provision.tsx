@@ -213,7 +213,7 @@ function KeysTable({ agents, done }: { agents: ProvisionedAgent[]; done: () => v
       { label: "Fingerprint", cell: (agent) => <code className="small" title={agent.public_line}>{agent.fingerprint}</code> },
       { label: "Install", cell: (agent) => <a href={link(["jobs", String(agent.job_id)])}>#{agent.job_id}</a> },
       { label: "Added", cell: (agent) => <Age epoch={agent.added_epoch} /> },
-      { label: "Actions", cell: (agent) => <div className="row-actions"><button className="danger" onClick={() => forget_key(agent, done)}>Forget</button></div> },
+      { label: "Actions", cell: (agent) => <div className="row-actions"><button className="danger" aria-label={`Forget the key of ${agent.host}`} onClick={() => forget_key(agent, done)}>Forget</button></div> },
     ]} />
   );
 }
@@ -285,7 +285,7 @@ function MediaTable({ builds, done }: { builds: MediaView[]; done: () => void })
       } },
       { label: "Actions", cell: (build) => build.files !== null && (
         <div className="row-actions">
-          <button className="danger" onClick={() => confirm_dialog({
+          <button className="danger" aria-label={`Remove media build #${build.job.id}`} onClick={() => confirm_dialog({
             title: `Remove media build #${build.job.id}`,
             message: "Remove the link that keeps this build in the store? The next garbage collection deletes it.",
             confirm_label: "Remove",

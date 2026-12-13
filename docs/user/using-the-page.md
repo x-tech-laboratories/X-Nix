@@ -30,6 +30,10 @@ needed, a job overdue. **What builds what** maps the fleet from left to right: e
 it, and the hosts they deploy to, each with its status. A line from a flake straight to a host means the host builds
 for itself. **Running now** lists the jobs still running.
 
+Under the map, **The map as a list** opens the same fleet as text: each flake, cache and host with its state, details
+and a link to its page, and each line with what it joins, for a keyboard or a screen reader, which cannot reach the
+drawing's boxes.
+
 ### Arranging a dashboard
 
 **Arrange** lets you drag a card by its handle and resize it from its corner, or move it with the arrow keys and
@@ -108,6 +112,14 @@ adds the hourly evaluations and cache checks. The **Builds** tab lists every fin
 ## Provision
 
 Installs NixOS on a new machine and builds install media. See [Provisioning](/user/provisioning/).
+
+## Accessibility
+
+Every chart X-Nix draws also carries its readings in words that a screen reader reads and the page does not show: a
+table of the bars or spans, such as each build's outcome and duration or each owner's jobs by outcome, or for a line its
+latest, lowest and highest reading. A status shown only by colour, such as a cache target's name or an input older than
+`max_input_age`, has its word beside it for a screen reader, and a button repeated on every row, such as **Build**,
+**Roll back** or **Forget**, names its row, such as "Roll back to generation 40".
 
 ## Users, Account and Settings
 

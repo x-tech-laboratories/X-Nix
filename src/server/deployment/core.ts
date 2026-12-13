@@ -42,7 +42,8 @@ const empty_evaluation: Evaluation = {
 const main_job_kinds: JobKind[] = ["update", "build", "switch", "boot", "test", "dry-activate", "rollback", "collect"];
 
 export abstract class DeploymentCore {
-  readonly settings: DeploymentSettings;
+  // Replaced as a whole when the config is read again.
+  settings: DeploymentSettings;
   readonly store: Store;
   readonly agents: AgentPool;
   readonly now: () => number;

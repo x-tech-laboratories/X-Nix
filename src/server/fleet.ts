@@ -117,7 +117,8 @@ function first_stage(stages: string[], settings: Pick<DeploymentSettings, "id" |
 // ── Fleet ────────────────────────────────────────────────────────────────────
 
 export class Fleet {
-  readonly settings: FleetSettings;
+  // Replaced as a whole when the config is read again.
+  settings: FleetSettings;
   private readonly deployments: Map<string, Deployment>;
   private readonly store: Store;
   private readonly poke: (deployment: Deployment) => void;

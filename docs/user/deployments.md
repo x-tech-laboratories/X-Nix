@@ -75,6 +75,27 @@ With the fleet's `stages`, an automatic switch of a later stage waits for the ea
 With `auto_switch_max_input_age`, a deployment does not switch by itself while the oldest locked input changed longer
 ago than that, and says so on its page; a person can still switch it.
 
+### Maintenance windows
+
+With `auto_switch_windows`, a deployment switches by itself only inside those windows; outside them a switch that is
+due waits for the next one, and the page says "Waiting to switch automatically: outside its maintenance windows" with
+the windows and when the next opens. A deployment that names no windows takes the fleet's
+[`auto_switch_windows`](/user/fleet/#settings), and `"auto_switch_windows": []` lets it switch at any time whatever the
+fleet's say. Each window is an object of `days`, every day when left out, and the times of day it opens and closes:
+
+```json
+"auto_switch_windows": [
+  { "days": ["sat", "sun"], "from": "02:00", "to": "06:00" },
+  { "days": ["mon", "tue", "wed", "thu", "fri"], "from": "22:00", "to": "01:00" }
+]
+```
+
+A window whose `to` is before its `from` runs past midnight, belonging to the day it opens, and one whose `to` is its
+`from` lasts the whole day. Times are read on the server's clock, or in the fleet's `time_zone`, and keep their local
+hours across summer time. A deployment checks every `interval`, so a switch starts within one interval of its window
+opening. The windows limit only switches a deployment makes by itself: a person, a fleet run and the host's own pull
+switches are not held. A switch that began building inside a window runs on if the window closes while it builds.
+
 ## Superseded jobs
 
 With `cancel_superseded`, on by default, a deployment whose declared flake moves to a newer revision stops what is
@@ -326,6 +347,7 @@ named `configuration`; a switch to a `target_host` always switches.
 | `auto_switch`       | `false`                           | Switch by itself once drift lasts `auto_switch_after`.               |
 | `auto_switch_after` | `30m`                             | How long drift lasts before an automatic switch.                     |
 | `auto_switch_max_input_age` | none                      | Do not switch by itself while the oldest locked input is older than this. |
+| `auto_switch_windows` | the fleet's                     | When an automatic switch may start; see [maintenance windows](#maintenance-windows). |
 | `cancel_superseded` | `true`                            | Stop an evaluation, Build or automatic switch still building that a newer revision made stale. |
 | `max_supersede_delay` | `30m`                           | How long jobs may keep being superseded before one runs to its end.  |
 | `build_at`          | none                              | Build daily at this local time.                                      |

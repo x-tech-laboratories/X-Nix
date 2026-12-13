@@ -9,6 +9,7 @@ import { link } from "@x-tech-laboratories/x-app/web/router";
 import { api, type FleetActionId, type FleetHostState, type FleetOutcome, type FleetRun } from "../api.ts";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { FleetHostBadge, FleetRunBadge } from "../ui.tsx";
+import { ChartTable, counted } from "./chart_text.tsx";
 import { live, run_action, plain_toast } from "./shared.tsx";
 
 export const action_labels: Record<FleetActionId, string> = { build: "Build", switch: "Rebuild and switch", reboot: "Reboot" };
@@ -97,8 +98,12 @@ function StageChart({ run }: { run: FleetRun }) {
     parts: host_state_parts.map(([state, color]) => ({ label: state, color, value: run.hosts.filter((host) => host.stage === index && host.state === state).length })),
   }));
   return (
-    <StackedBarChart title="Hosts by stage" stacks={stacks} legend={host_state_parts.map(([state, color]): [string, string] => [state, color])}
-      format={(value) => `${Math.round(value)} hosts`} />
+    <>
+      <StackedBarChart title="Hosts by stage" stacks={stacks} legend={host_state_parts.map(([state, color]): [string, string] => [state, color])}
+        format={(value) => `${Math.round(value)} hosts`} />
+      <ChartTable caption="Hosts by stage" head={["Stage", "Hosts"]}
+        rows={stacks.map((stack) => [stack.label, counted(stack.parts.map((part) => [part.label, part.value]))])} />
+    </>
   );
 }
 

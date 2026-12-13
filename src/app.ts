@@ -8,6 +8,10 @@ import { define_app } from "@x-tech-laboratories/x-app/app/define";
 import package_json from "../package.json" with { type: "json" };
 import { instructions, nix_api } from "./shared/nix_api.ts";
 
+// Least to most able: a viewer reads, an operator also runs the day-to-day actions, an admin also changes what X-Nix
+// is told to do and who may use it.
+export const roles = ["viewer", "operator", "admin"] as const;
+
 // ── App ──────────────────────────────────────────────────────────────────────
 
 export const app = define_app({
@@ -25,10 +29,12 @@ export const app = define_app({
   ports: { server: 7720, peer: 7721 },
   server_example: "https://nix.example.org",
   features: [],
-  roles: ["viewer", "admin"],
+  roles: [...roles],
   sync: false,
   // The token start X-Nix gave before it ran on the base app, so its tokens keep working.
   token_prefix: "xn",
+  // Tokens the config declares under `tokens`, so another app's token, such as a monitor's, can live in a NixOS config.
+  declared_tokens: { key: "tokens", scopes: { read: { role: "viewer", read_only: true } } },
   // Every call stays its own MCP tool, as the sessions that drive X-Nix call them by name.
   mcp_listing: "all",
   history_days: 0,

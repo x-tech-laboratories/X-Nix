@@ -55,14 +55,15 @@ let
     remembered_seconds = seconds_of cfg.signIn.rememberedLifetime;
     token_days = if token_seconds == null then null else lib.max 1 (token_seconds / 86400);
   }
-  // lib.optionalAttrs cfg.signIn.adminSecondFactor { second_factor_from = "admin"; }
+  # An operator switches and reboots hosts as root through their agents too, so the second factor starts with them.
+  // lib.optionalAttrs cfg.signIn.adminSecondFactor { second_factor_from = "operator"; }
   // {
     hosts = lib.mapAttrsToList (id: settings: { inherit id; } // settings) cfg.hosts;
     flakes = lib.mapAttrsToList (id: settings: { inherit id; } // settings) cfg.flakes;
     deployments = lib.mapAttrsToList (id: settings: { inherit id; } // settings) cfg.deployments;
     caches = lib.mapAttrsToList (id: settings: { inherit id; } // settings) cfg.caches;
     inherit provisioning;
-    inherit (cfg) fleet notifications;
+    inherit (cfg) fleet notifications tokens;
   });
 
   agent_enabled = config.services ? x-nix-agent && config.services.x-nix-agent.enable;
@@ -305,6 +306,23 @@ in
       '';
     };
 
+    tokens = mkOption {
+      type = types.listOf json.type;
+      default = [ ];
+      example = [
+        {
+          name = "x-monitor";
+          scope = "read";
+          token_file = "/var/lib/x-nix-tokens/x-monitor";
+        }
+      ];
+      description = ''
+        Tokens declared here rather than made on the Account page, for another app such as a monitor: each has a
+        `name`, the `read` scope (a read-only viewer) and its secret as `token_file`, a file the x-nix user can read,
+        or `token_hash` (`sha256:<hex>`). They never expire, and changing the list restarts the server.
+      '';
+    };
+
     webhookSecretFile = mkOption {
       type = types.nullOr types.str;
       default = null;
@@ -354,7 +372,7 @@ in
       adminSecondFactor = mkOption {
         type = types.bool;
         default = true;
-        description = "Have each admin set up a second factor on their account page before they can change anything; until then they only read.";
+        description = "Have each admin and operator set up a second factor on their account page before they can change anything; until then they only read.";
       };
     };
 
@@ -480,6 +498,8 @@ in
           LoadCredential =
             lib.optional (cfg.webhookSecretFile != null) "webhook-secret:${cfg.webhookSecretFile}"
             ++ lib.optional (cfg.serverKeyFile != null) "server-key:${cfg.serverKeyFile}";
+          # The server reads its config file again on SIGHUP, applying what changes without a restart.
+          ExecReload = "${pkgs.coreutils}/bin/kill -HUP $MAINPID";
           # A restart stops only the server, so a running switch carries on and is followed again from its output.
           KillMode = "process";
         };

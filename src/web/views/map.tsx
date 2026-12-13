@@ -107,6 +107,41 @@ export function fleet_map({ flakes, caches, hosts, deployments }: Fleet): { colu
   };
 }
 
+// ── As a list ────────────────────────────────────────────────────────────────
+
+const tone_words: Record<FlowTone, string> = { ok: "OK", warning: "warning", critical: "failing", running: "running", unknown: "not read yet" };
+
+// The map in words, for a screen reader or a keyboard, as the drawing is an image whose boxes no keyboard reaches: each
+// column's boxes with their state and details, and each line with what it joins.
+export function MapList({ columns, links }: { columns: FlowColumn[]; links: FlowLink[] }) {
+  return (
+    <details className="map-list">
+      <summary>The map as a list</summary>
+      {columns.map((column) => (
+        <section key={column.title}>
+          <h4>{column.title}</h4>
+          {(column.nodes ?? []).length === 0 ? <p className="muted">None.</p> : (
+            <ul>
+              {(column.nodes ?? []).map((node) => (
+                <li key={node.id}>
+                  {node.href ? <a href={node.href}>{node.label}</a> : node.label}: {tone_words[node.tone ?? "unknown"]}
+                  {(node.details ?? []).length > 0 && <>; {(node.details ?? []).map((detail) => detail.text).join("; ")}</>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ))}
+      {links.length > 0 && (
+        <section>
+          <h4>What builds what</h4>
+          <ul>{links.map((line, index) => <li key={index}>{line.title ?? `${line.from} → ${line.to}`}: {tone_words[line.tone ?? "unknown"]}</li>)}</ul>
+        </section>
+      )}
+    </details>
+  );
+}
+
 // ── Card ─────────────────────────────────────────────────────────────────────
 
 export function MapCard() {
@@ -125,7 +160,12 @@ export function MapCard() {
         {(found) => {
           if (found.flakes.length === 0 && found.hosts.length === 0) return <Empty title="Nothing to map yet." hint="Flakes, caches and hosts appear here once they are configured." />;
           const { columns, links } = fleet_map(found);
-          return <FlowMap label="Which flakes build which caches, and the hosts they deploy to" columns={columns} links={links} handle={handle} legend={["ok", "warning", "critical", "running", "unknown"]} />;
+          return (
+            <>
+              <FlowMap label="Which flakes build which caches, and the hosts they deploy to" columns={columns} links={links} handle={handle} legend={["ok", "warning", "critical", "running", "unknown"]} />
+              <MapList columns={columns} links={links} />
+            </>
+          );
         }}
       </Loaded>
     </>

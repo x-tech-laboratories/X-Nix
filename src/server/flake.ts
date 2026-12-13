@@ -14,6 +14,7 @@ import { format_age, format_duration } from "@x-tech-laboratories/x-app/duration
 
 import type { AgentPool } from "./agents/agent.ts";
 import { level_of_status, worse, type FlakeSettings, type Status } from "./config.ts";
+import { fleet_frozen } from "./fleet_freeze.ts";
 import { due_slot } from "./schedule.ts";
 import type { RemoteHeads } from "../shared/operations.ts";
 import { clip, last_output_line } from "../shared/text.ts";
@@ -62,7 +63,8 @@ const flake_job_kinds: Job["kind"][] = ["update"];
 // ── Flake ────────────────────────────────────────────────────────────────────
 
 export class Flake {
-  readonly settings: FlakeSettings;
+  // Replaced as a whole when the config is read again.
+  settings: FlakeSettings;
   private readonly store: Store;
   private readonly agents: AgentPool;
   private readonly on_updated: (flake: Flake) => void;
@@ -137,7 +139,8 @@ export class Flake {
       const slot = this.update_due();
       if (slot !== null) return this.launch_scheduled(slot);
       if ((options.force_eval || this.read_due()) && (await this.read())) this.on_updated(this);
-      if (this.checks_inputs()) await this.check_inputs();
+      // A frozen fleet asks no remote, so an input that moved meanwhile starts its update once the fleet thaws.
+      if (this.checks_inputs() && fleet_frozen(this.store) === null) await this.check_inputs();
     });
   }
 
@@ -279,6 +282,12 @@ export class Flake {
   }
 
   private async launch_scheduled(slot: number): Promise<void> {
+    const frozen = fleet_frozen(this.store);
+    if (frozen !== null) {
+      this.store.save_evaluation(this.id, { ...this.state(), scheduled_update: slot });
+      this.store.add_event(this.id, this.now(), "info", `Scheduled update skipped: ${frozen}`);
+      return;
+    }
     const launched = await this.launch("schedule");
     // A host that never answered started nothing, so a later cycle may try again.
     if (launched.unreachable) {
@@ -292,12 +301,18 @@ export class Flake {
 
   // ── Actions ──────────────────────────────────────────────────────────────
 
-  // Updates the flake's lock, naming in the job what started it.
-  update(trigger = "manual"): Promise<FlakeActionOutcome> {
-    return this.serial(() => this.start_update(trigger));
+  // Updates the flake's lock, naming in the job what started it; one that starts by itself, as a push does, is refused
+  // while the fleet is frozen.
+  update(trigger = "manual", automatic = false): Promise<FlakeActionOutcome> {
+    return this.serial(() => this.start_update(trigger, automatic));
   }
 
-  private async start_update(trigger: string): Promise<FlakeActionOutcome> {
+  private async start_update(trigger: string, automatic = false): Promise<FlakeActionOutcome> {
+    const frozen = automatic ? fleet_frozen(this.store) : null;
+    if (frozen !== null) {
+      this.store.add_event(this.id, this.now(), "info", `Update on ${trigger} skipped: ${frozen}`);
+      return { ok: false, message: `Not updating: ${frozen}`, job_id: null };
+    }
     const refusal = this.update_refusal();
     if (refusal !== null) return { ok: false, message: refusal, job_id: null };
     const launched = await this.launch(trigger);
