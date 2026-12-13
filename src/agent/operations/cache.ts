@@ -296,10 +296,18 @@ function evaluate_jobs(context: Context, argv: string[], each: (job: EvaluatedJo
       stderr = (stderr + chunk.toString("utf8")).slice(-4096);
     });
     createInterface({ input: child.stdout }).on("line", (line) => {
+      let job: EvaluatedJob;
       try {
-        each(JSON.parse(line) as EvaluatedJob);
+        job = JSON.parse(line) as EvaluatedJob;
       } catch {
-        // A line that is not a job is not one of ours.
+        // A line that is not JSON is not one of the jobs.
+        return;
+      }
+      // A job the handler cannot take is said in the output, rather than left to look as if it was never evaluated.
+      try {
+        each(job);
+      } catch (error) {
+        context.err.write(`Could not take the evaluated job ${JSON.stringify(job.attr ?? null)}: ${error instanceof Error ? error.message : String(error)}\n`);
       }
     });
     const stop = () => child.kill("SIGTERM");
