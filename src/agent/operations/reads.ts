@@ -36,7 +36,7 @@ export function link_target(path: string): string | null {
 }
 
 // When a link itself was made or last changed, in seconds.
-export function link_epoch(path: string): number | null {
+function link_epoch(path: string): number | null {
   try {
     return Math.floor(lstatSync(path).mtimeMs / 1000);
   } catch {
@@ -44,12 +44,18 @@ export function link_epoch(path: string): number | null {
   }
 }
 
-function read_text(path: string): string | null {
+// The file's text, or null when it cannot be read.
+export function read_text(path: string): string | null {
   try {
-    return readFileSync(path, "utf8").trim() || null;
+    return readFileSync(path, "utf8");
   } catch {
     return null;
   }
+}
+
+// The file's text without surrounding white space, or null when it cannot be read or holds none.
+function read_trimmed(path: string): string | null {
+  return read_text(path)?.trim() || null;
 }
 
 function is_link(path: string): boolean {
@@ -84,7 +90,7 @@ export async function probe(context: Context): Promise<number> {
     switched_epoch: link_epoch("/run/current-system"),
     profile_created_epoch: profile_link === null ? null : link_epoch(resolve(profiles_folder, profile_link)),
     generation: generation_of(profile_link ?? ""),
-    version: read_text("/run/current-system/nixos-version") ?? (await version_from_tool(context)),
+    version: read_trimmed("/run/current-system/nixos-version") ?? (await version_from_tool(context)),
     booted_parts: boot_parts.map((part) => real(`/run/booted-system/${part}`) ?? ""),
     current_parts: boot_parts.map((part) => real(`/run/current-system/${part}`) ?? ""),
   };
@@ -226,7 +232,7 @@ export async function generations(context: Context): Promise<number> {
       generation: number,
       created_epoch: link_epoch(`${profiles_folder}/${name}`),
       path,
-      version: read_text(`${profiles_folder}/${name}/nixos-version`),
+      version: read_trimmed(`${profiles_folder}/${name}/nixos-version`),
       current: path === current,
       booted: path === booted,
       profile: name === profile,
@@ -246,7 +252,7 @@ function size_inside(store_path: string, path: string): number | null {
 }
 
 export async function products(context: Context, operation: ProductsOperation): Promise<number> {
-  const list = read_text(`${operation.store_path}/nix-support/hydra-build-products`) ?? "";
+  const list = read_trimmed(`${operation.store_path}/nix-support/hydra-build-products`) ?? "";
   const found: BuildProduct[] = [];
   for (const line of list.split("\n")) {
     const [type, subtype, quoted] = line.trim().split(/\s+/);

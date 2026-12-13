@@ -11,6 +11,7 @@ export const fleet_action_ids: FleetActionId[] = ["build", "switch", "reboot"];
 
 export type MediaFormat = "iso" | "netboot" | "kexec";
 export const media_formats: MediaFormat[] = ["iso", "netboot", "kexec"];
+export const media_format_labels: Record<MediaFormat, string> = { iso: "Installer ISO", netboot: "Netboot (iPXE)", kexec: "Kexec tarball" };
 
 export type ActionId = "build" | "switch" | "reboot" | "boot" | "test" | "dry-activate";
 export const action_ids: ActionId[] = ["build", "switch", "reboot", "boot", "test", "dry-activate"];

@@ -4,7 +4,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -13,6 +13,7 @@ import {
   type ClosureDiffOperation, type EvaluateOperation, type GithubUpdateOperation, type LocalUpdateOperation, type UpdateCheck, type UpdatePullRequest,
 } from "../../shared/operations.ts";
 import { marker, on_path, type Context } from "../programs.ts";
+import { read_text } from "./reads.ts";
 
 // ── Evaluation ───────────────────────────────────────────────────────────────
 
@@ -236,7 +237,7 @@ async function land_as_pull_request(
 }
 
 // The github.com token of a nix.conf's access-tokens, read only to call GitHub's API with; null when it has none.
-export function github_token(file: string): string | null {
+function github_token(file: string): string | null {
   for (const line of (read_text(file) ?? "").split("\n")) {
     const tokens = /^\s*(?:extra-)?access-tokens\s*=(.*)$/.exec(line)?.[1] ?? "";
     for (const pair of tokens.trim().split(/\s+/)) {
@@ -297,12 +298,4 @@ async function check_lock(context: Context, nix: string[], flake: string, lock_a
 // The inputs nix said it moved, one line each.
 function updated_inputs(updated: { stdout: string; stderr: string }): string[] {
   return [...`${updated.stdout}\n${updated.stderr}`.matchAll(/Updated input '([^']*)'/g)].map((match) => `- ${match[1]}`);
-}
-
-function read_text(path: string): string | null {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return null;
-  }
 }

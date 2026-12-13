@@ -13,7 +13,7 @@ import { person_command, type Context } from "./programs.ts";
 // ── Settings ─────────────────────────────────────────────────────────────────
 
 export const host_file_variable = "X_NIX_AGENT_HOST_FILE";
-export const default_host_file = "/etc/x-nix-agent/host.json";
+const default_host_file = "/etc/x-nix-agent/host.json";
 
 export type CommandKind = "pre_switch_checks" | "health_commands" | "post_switch";
 

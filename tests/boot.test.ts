@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { boot_probe, efi_entries, grub_entries, grub_menu_entries, systemd_boot_entries } from "../src/agent/operations/boot.ts";
-import type { Context, ProgramResult } from "../src/agent/programs.ts";
+import type { ProgramResult } from "../src/agent/programs.ts";
 import { next_boot_operation, parse_boot } from "../src/server/nixos/boot.ts";
 import type { Boot } from "../src/shared/facts.ts";
 import type { Operation } from "../src/shared/operations.ts";
 import { make_host, result, type HostHarness as Harness } from "./fake_agent.ts";
+import { fake_context } from "./helpers/agent_context.ts";
 
 const bootctl = JSON.stringify([
   { type: "type1", id: "nixos-generation-101.conf", title: "NixOS", showTitle: "NixOS (Generation 101)", isDefault: true, isSelected: true },
@@ -64,17 +65,11 @@ function argv_of(operation: Operation): string[][] {
 }
 
 // A context whose programs answer from a table, recording each one asked for.
-function fake_context(answers: Record<string, ProgramResult>, asked: string[][]): { context: Context; output: () => string } {
-  let output = "";
-  const sink = { write: (chunk: Buffer | string) => void (output += chunk.toString()) };
-  const context: Context = {
-    out: sink, err: sink, signal: new AbortController().signal, own_groups: false, log: false, stdin: null,
-    program: async (_context, argv) => {
-      asked.push(argv);
-      return answers[argv.join(" ")] ?? { exit_code: 1, stdout: "", stderr: "not here" };
-    },
-  };
-  return { context, output: () => output };
+function boot_context(answers: Record<string, ProgramResult>, asked: string[][]) {
+  return fake_context((argv) => {
+    asked.push(argv);
+    return answers[argv.join(" ")] ?? { exit_code: 1, stdout: "", stderr: "not here" };
+  }, { log: false, shows: false });
 }
 
 // A deployment that has read these boot entries.
@@ -133,7 +128,7 @@ describe("parsing", () => {
 describe("the read", () => {
   it("tries sudo, then falls back to reading unprivileged", async () => {
     const asked: string[][] = [];
-    const { context, output } = fake_context({ "bootctl list --json=short": { exit_code: 0, stdout: bootctl, stderr: "" } }, asked);
+    const { context, output } = boot_context({ "bootctl list --json=short": { exit_code: 0, stdout: bootctl, stderr: "" } }, asked);
     expect(await boot_probe(context, { kind: "boot_probe", require_sudo: true })).toBe(0);
     expect(asked.slice(0, 2)).toEqual([["sudo", "-n", "bootctl", "list", "--json=short"], ["bootctl", "list", "--json=short"]]);
     expect(JSON.parse(output())).toMatchObject({ loader: "systemd-boot", default: "nixos-generation-101.conf" });
@@ -141,7 +136,7 @@ describe("the read", () => {
 
   it("asks bootctl without sudo when require_sudo is off", async () => {
     const asked: string[][] = [];
-    const { context, output } = fake_context({ "bootctl list --json=short": { exit_code: 0, stdout: bootctl, stderr: "" } }, asked);
+    const { context, output } = boot_context({ "bootctl list --json=short": { exit_code: 0, stdout: bootctl, stderr: "" } }, asked);
     await boot_probe(context, { kind: "boot_probe", require_sudo: false });
     expect(asked.flat()).not.toContain("sudo");
     expect(JSON.parse(output()).entries).toHaveLength(3);

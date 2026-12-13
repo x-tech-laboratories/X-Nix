@@ -7,19 +7,17 @@ import { JobBadge } from "@x-tech-laboratories/x-app/web/react/jobs";
 import { Facts, FormRow, PageHeading, Section, Stack } from "@x-tech-laboratories/x-app/web/react/layout";
 import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
 import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
-import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 import { bytes } from "@x-tech-laboratories/x-app/web/format";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useState, type FormEvent } from "react";
 import {
-  api, type ActionOutcome, type AgentEntry, type Deployment, type Health, type Host, type InstallView, type MediaFormat, type MediaView, type ProvisionedAgent,
+  api, type AgentEntry, type Deployment, type Health, type Host, type InstallView, type MediaView, type ProvisionedAgent,
   type Provisioning,
 } from "../api.ts";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { forget_key } from "./hosts.tsx";
-import { error_toast, job_toast, live } from "./shared.tsx";
-
-const format_labels: Record<MediaFormat, string> = { iso: "Installer ISO", netboot: "Netboot (iPXE)", kexec: "Kexec tarball" };
+import { live, run_action, good_toast } from "./shared.tsx";
+import { media_format_labels, media_formats } from "../../shared/action_ids.ts";
 
 // ── Page ─────────────────────────────────────────────────────────────────────
 
@@ -108,17 +106,12 @@ function InstallFields({ provisioning, health, agents, done }: { provisioning: P
     const form = new FormData(event.currentTarget);
     const agent = field(form, "agent");
     set_busy(true);
-    try {
-      const outcome = await api<ActionOutcome>("/api/provisioning/install", "POST", {
-        host: field(form, "host"), address: address.trim(), user: field(form, "user"), port: Number(form.get("port")), flake: field(form, "flake"),
-        configuration: field(form, "configuration"), agent: agent === health.server_name ? null : agent, stop_after_partitioning: form.has("stop"),
-        generate_hardware_config: form.has("hardware"), host_key: host_key.trim(), trust_unknown_host: host_key.trim() === "" && trust_unknown_host, confirm,
-      });
-      job_toast(outcome.message, outcome.job_id);
-      set_confirm("");
-    } catch (error) {
-      error_toast(error);
-    }
+    const body = {
+      host: field(form, "host"), address: address.trim(), user: field(form, "user"), port: Number(form.get("port")), flake: field(form, "flake"),
+      configuration: field(form, "configuration"), agent: agent === health.server_name ? null : agent, stop_after_partitioning: form.has("stop"),
+      generate_hardware_config: form.has("hardware"), host_key: host_key.trim(), trust_unknown_host: host_key.trim() === "" && trust_unknown_host, confirm,
+    };
+    if ((await run_action("/api/provisioning/install", { body })) !== null) set_confirm("");
     set_busy(false);
     done();
   };
@@ -235,14 +228,8 @@ function MediaFields({ deployments, done }: { deployments: Deployment[]; done: (
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     set_busy(true);
-    try {
-      const outcome = await api<ActionOutcome>("/api/provisioning/media", "POST", {
-        deployment, flake: field(form, "flake"), configuration: field(form, "configuration"), format: field(form, "format"),
-      });
-      job_toast(outcome.message, outcome.job_id);
-    } catch (error) {
-      error_toast(error);
-    }
+    const body = { deployment, flake: field(form, "flake"), configuration: field(form, "configuration"), format: field(form, "format") };
+    await run_action("/api/provisioning/media", { body });
     set_busy(false);
     done();
   };
@@ -262,7 +249,7 @@ function MediaFields({ deployments, done }: { deployments: Deployment[]; done: (
         </FormRow>
         <FormRow label="Format" id="media-format" hint="The configuration's own isoImage, netboot or kexecTarball build when it has one, otherwise it extended with nixpkgs' installer. Media is built on this server.">
           <select id="media-format" name="format">
-            {(Object.keys(format_labels) as MediaFormat[]).map((name) => <option key={name} value={name}>{format_labels[name]}</option>)}
+            {media_formats.map((name) => <option key={name} value={name}>{media_format_labels[name]}</option>)}
           </select>
         </FormRow>
       </div>
@@ -274,17 +261,12 @@ function MediaFields({ deployments, done }: { deployments: Deployment[]; done: (
 function MediaTable({ builds, done }: { builds: MediaView[]; done: () => void }) {
   if (builds.length === 0) return <Empty title="No media built yet." />;
   const remove = async (build: MediaView) => {
-    try {
-      toast((await api<ActionOutcome>(`/api/provisioning/media/${build.job.id}/remove`, "POST")).message, { tone: "good" });
-    } catch (error) {
-      error_toast(error);
-    }
-    done();
+    await run_action(`/api/provisioning/media/${build.job.id}/remove`, { done, tell: good_toast });
   };
   return (
     <DataTable<MediaView> caption="Install media" rows={builds} row_key={(build) => build.job.id} columns={[
       { label: "Job", cell: (build) => <a href={link(["jobs", String(build.job.id)])}>#{build.job.id}</a> },
-      { label: "Format", cell: (build) => (build.format ? format_labels[build.format] : "—") },
+      { label: "Format", cell: (build) => (build.format ? media_format_labels[build.format] : "—") },
       { label: "Configuration", cell: (build) => (build.configuration ? <code className="small">{`${build.flake}#${build.configuration}`}</code> : "—") },
       { label: "State", cell: (build) => <JobBadge state={build.job.state} /> },
       { label: "Started", cell: (build) => <Age epoch={build.job.started_epoch} /> },

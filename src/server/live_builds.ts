@@ -19,7 +19,7 @@ const build_kinds: JobKind[] = ["build", "build-target", "build-all"];
 
 // ── Following ────────────────────────────────────────────────────────────────
 
-export function prints_build_log(job: Job): boolean {
+function prints_build_log(job: Job): boolean {
   return job.command.includes("internal-json");
 }
 

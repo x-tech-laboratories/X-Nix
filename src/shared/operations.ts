@@ -420,7 +420,7 @@ export type Operation = (
 
 export type OperationKind = Operation["kind"];
 
-export const operation_kinds: OperationKind[] = [
+const operation_kinds: OperationKind[] = [
   "probe", "store_probe", "boot_probe", "generations", "products", "locate", "piece", "derivations", "cache_holds", "freeze_runs", "closure_diff", "remote_heads", "programs", "wake",
   "kept_awake", "timed", "nix_config", "evaluate", "build", "switch", "github_update", "local_update", "confirm_switch", "signal_rollback", "cache_check", "cache_build",
   "cache_push", "cache_build_all", "install", "media",
@@ -563,7 +563,7 @@ export function one_line(text: string): string {
 }
 
 // Whether a run's output holds the line its agent prints first when it puts the token in every marker line.
-export function prints_marker_token(output: string, token: string): boolean {
+function prints_marker_token(output: string, token: string): boolean {
   return `\n${output}\n`.includes(`\n${markers_mark} ${token}\n`);
 }
 

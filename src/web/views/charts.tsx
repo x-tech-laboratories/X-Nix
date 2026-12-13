@@ -15,7 +15,7 @@ export const periods: Record<Period, { label: string; seconds: number; bucket: "
   week: { label: "Last 7 days", seconds: 7 * day_in_seconds, bucket: "day" },
 };
 
-export function now_seconds(): number {
+function now_seconds(): number {
   return Math.floor(Date.now() / 1000);
 }
 

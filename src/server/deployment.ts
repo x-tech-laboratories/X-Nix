@@ -31,7 +31,7 @@ import { randomBytes } from "node:crypto";
 
 import { format_age, format_duration } from "@x-tech-laboratories/x-app/durations";
 
-import { AgentError, type AgentPool, type RunResult } from "./agents/agent.ts";
+import type { AgentPool, RunResult } from "./agents/agent.ts";
 import { built_store_path, record_builds } from "./builds.ts";
 import type { Cache } from "./cache.ts";
 import type { FlakeReading } from "./flake.ts";
@@ -40,10 +40,10 @@ import { freeze_jobs, runs_in_the_way, thaw_ended } from "./force.ts";
 import { build_operation as cache_build_operation, parse_report } from "./nixos/attic.ts";
 import { level_of_status, worse, type DeploymentSettings, type Status, type TimeOfDay } from "./config.ts";
 import {
-  closure_operation, closure_size_operation, closure_sizes, diff_operation, is_store_path, parse_closure, parse_diff, type ClosureDiff, type ClosureTree,
+  closure_operation, closure_size_operation, closure_sizes, diff_operation, is_store_path, parse_closure, parse_diff, type ClosureTree,
 } from "./nixos/closure.ts";
 import {
-  build_operation, cache_holds_operation, eval_operation, nix, split_eval_output, switch_modes, timed_out_exit_code, type SwitchMode,
+  build_operation, cache_holds_operation, eval_operation, nix, split_eval_output, switch_modes, type SwitchMode,
 } from "./nixos/commands.ts";
 import {
   confirm_operation, generations_operation, has_health_checks, parse_generations, rollback_operation, rollback_signal_operation, switch_job_operation, switch_verdict, watch_token,
@@ -53,7 +53,7 @@ import { is_pin, local_path, parse_metadata, pinned_flake, short_revision } from
 import { parse_probe, probe_operation, reboot_required, type ProbeFields } from "./nixos/probe.ts";
 import { overdue_text } from "./overdue.ts";
 import { build_translation, tend_build } from "./live_builds.ts";
-import { follow, start_run, stop_job, track_wake, type Followed } from "./runs.ts";
+import { fail_unstarted, follow_job, launch_job, new_run_id, record_failed_job, start_run, stop_job, track_wake, type Followed, type Launched } from "./runs.ts";
 import { note_kept, stop_superseded, superseded_reason, Supersessions } from "./supersede.ts";
 import { output_cut_line, type EventLevel, type Job, type JobKind, type JobWithOutput, type Store } from "./store.ts";
 import {
@@ -62,104 +62,14 @@ import {
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-export type ScheduledKind = "build";
 export { action_ids, type ActionId } from "../shared/action_ids.ts";
 import type { ActionId } from "../shared/action_ids.ts";
-
+import { clip } from "../shared/text.ts";
+import type { GenerationSize, Message, Reading, ScheduledKind, Evaluation, SwitchStep, SwitchWait, DiffOutcome, ActionOutcome } from "../shared/api_types.ts";
+export type { Message, Reading, ScheduledKind, Evaluation, SwitchStep, SwitchWait, DiffOutcome, ActionOutcome } from "../shared/api_types.ts";
 
 // The actions that run as a job of their own kind.
 type JobAction = Exclude<ActionId, "reboot">;
-
-// The last evaluation and what the deployment remembers between cycles.
-export interface Evaluation {
-  evaluated_epoch: number | null;
-  target: string | null;
-  eval_error: string | null;
-  // The evaluating host never answered, which measures nothing, unlike an evaluation that ran and failed.
-  eval_unreachable: boolean;
-  metadata_error: string | null;
-  flake_revision: string | null;
-  // The host that read flake_revision, the server's own when null; absent when unknown.
-  evaluated_on?: string | null;
-  flake_last_modified_epoch: number | null;
-  oldest_input: string | null;
-  inputs_last_modified_epoch: number | null;
-  drift_target: string | null;
-  drift_since_epoch: number | null;
-  auto_switch_target: string | null;
-  // The last slot of each daily job that has been handled.
-  scheduled: Partial<Record<ScheduledKind, number>>;
-  // The pin set on the page, null to follow the branch head, or absent to use the settings' pin.
-  pin_override?: string | null;
-  // The last package diff between a running closure and a built one.
-  last_diff: ClosureDiff | null;
-  // A switch waiting on what it depends on before its run starts; absent when none waits.
-  switch_wait?: SwitchWait;
-  // The Build job held until no other system builds on its host; absent when none is held.
-  held_build?: number;
-  // A Build a newer revision stopped, started again once that revision is evaluated; absent when none waits.
-  superseded_build?: { trigger: string; revision: string; since_epoch: number };
-  // The evaluation's operation as JSON when it was launched, so a change of what is evaluated is evaluated afresh; absent
-  // from evaluations made before it was kept.
-  evaluated_operation?: string;
-  // A switch set for the next boot, and the system running when it was, until the host runs another; absent when none waits.
-  deferred_switch?: { reason: string; running: string | null };
-  // The units that failed to start in the system a switch kept, until the host runs another; running is that system once read.
-  units_failed?: { units: string; running: string | null };
-  // The revision the host has run in sync with since when; absent while it drifts.
-  in_sync?: { revision: string | null; since_epoch: number };
-  // The revision the last switch failed or rolled back at, and why; absent once a switch succeeds.
-  switch_failure?: { revision: string | null; reason: string };
-  // The target an automatic switch was last noted as held for, so each hold is noted once.
-  auto_switch_held?: string;
-  // The system the flake was last seen to build, at the revision it was evaluated at: recorded when the host runs the
-  // evaluated target or a switch succeeds, the system then filled in from the next reading. Absent when never seen.
-  flake_system?: { system: string | null; revision: string | null };
-}
-
-// What a switch waits on: a build on another host, or the system it built reaching the cache.
-export type SwitchStep = "build" | "push";
-
-// A switch job whose run starts once the steps it depends on have succeeded.
-export interface SwitchWait {
-  job_id: number;
-  step: SwitchStep;
-  // The step's own job, null until it starts or for a step that has none.
-  step_job_id: number | null;
-  // The store path the switch fetches from the cache, null until its build names it.
-  target: string | null;
-  // When the step began, so a wait for the cache gives up in time.
-  since_epoch: number;
-  // How much of the step's job output the switch's job already shows; absent for none.
-  copied?: number;
-}
-
-export interface Message {
-  level: EventLevel;
-  text: string;
-}
-
-// What the last cycle read from the host and made of it.
-export interface Reading {
-  status: Status;
-  checked_epoch: number;
-  messages: Message[];
-  hostname: string | null;
-  current: string | null;
-  booted: string | null;
-  version: string | null;
-  generation: number | null;
-  switched_epoch: number | null;
-  up_to_date: boolean | null;
-  reboot_required: boolean | null;
-  flake_reachable: boolean | null;
-}
-
-export interface ActionOutcome {
-  ok: boolean;
-  message: string;
-  job_id: number | null;
-}
 
 export interface DeploymentOptions {
   store: Store;
@@ -178,12 +88,6 @@ export interface DeploymentOptions {
   read_flake?: (flake_id: string) => void;
   // Why an automatic switch to this revision waits on other deployments, such as earlier fleet stages, or null when it need not.
   auto_switch_hold?: (deployment: Deployment, revision: string | null) => Message | null;
-}
-
-// What a request for the package diff answers: the diff, or why there is none.
-export interface DiffOutcome {
-  diff: ClosureDiff | null;
-  message: string | null;
 }
 
 const empty_evaluation: Evaluation = {
@@ -699,7 +603,7 @@ export class Deployment {
 
   // Advances the running evaluation, answering with its result once it has ended.
   private async poll_evaluation(job: Job): Promise<Evaluation | null> {
-    const followed = await this.follow(job);
+    const followed = await this.follow(job, null);
     if (followed.outcome === "unreachable") {
       const unreachable: RunResult = { exit_code: -1, stdout: "", stderr: `Could not poll the running evaluation: ${followed.error}` };
       return this.fold_evaluation(unreachable, unreachable, job.agent);
@@ -1060,7 +964,7 @@ export class Deployment {
   private async wait_for_dependencies(kind: SwitchMode, operation: Operation, trigger: string, building: number | null = null): Promise<ActionOutcome | null> {
     const step = this.build_step();
     if (step === null) return null;
-    const run_id = `${this.id}-${kind}-${this.now()}-${randomBytes(3).toString("hex")}`;
+    const run_id = new_run_id(this.id, kind, this.now());
     const job_id = this.store.create_job({
       deployment_id: this.id, kind, command: JSON.stringify(operation), agent: this.agent_for(kind), run_id, trigger, started_epoch: this.now(),
     });
@@ -1185,9 +1089,7 @@ export class Deployment {
     try {
       ({ waking } = await start_run(this.agents, job.agent, job.run_id!, operation_of(command)!));
     } catch (error) {
-      this.store.append_output(job.id, `${(error as Error).message}\n`);
-      this.store.finish_job(job.id, "failed", null, "The job could not be started", this.now());
-      this.store.add_event(this.id, this.now(), "error", `Could not start the ${job_noun(job.kind)}: ${(error as Error).message}`);
+      fail_unstarted(this.store, this.now, this.id, job.id, job_noun(job.kind), (error as Error).message);
       // A fleet's later stages wait on the outcome, so the switch is failed at this revision.
       this.note_switch_end(job.kind, `Could not start the ${job_noun(job.kind)}: ${(error as Error).message}`);
       return;
@@ -1232,16 +1134,14 @@ export class Deployment {
     const blocker = this.build_blocker(host);
     if (blocker !== null) return this.store.set_progress(job.id, `Waiting to build on ${host}: ${blocker}`);
     const operation = with_marker_token(this.build_operation());
-    const run_id = `${this.id}-build-${this.now()}-${randomBytes(3).toString("hex")}`;
+    const run_id = new_run_id(this.id, "build", this.now());
     starting_builds.add(host);
     let waking: Promise<void> | null;
     try {
       ({ waking } = await start_run(this.agents, job.agent, run_id, operation));
     } catch (error) {
       this.release_held_build();
-      this.store.append_output(job.id, `${(error as Error).message}\n`);
-      this.store.finish_job(job.id, "failed", null, "The job could not be started", this.now());
-      this.store.add_event(this.id, this.now(), "error", `Could not start the build: ${(error as Error).message}`);
+      fail_unstarted(this.store, this.now, this.id, job.id, "build", (error as Error).message);
       return;
     } finally {
       starting_builds.delete(host);
@@ -1416,31 +1316,18 @@ export class Deployment {
 
   private async launch(
     kind: JobKind, operation: Operation, trigger: string, announce: boolean, wake = kind !== "eval",
-  ): Promise<{ job_id: number | null; error: string; unreachable: boolean }> {
-    const agent = this.agent_for(kind);
-    const run_id = `${this.id}-${kind}-${this.now()}-${randomBytes(3).toString("hex")}`;
-    // Each run gets a marker token of its own, which the job keeps in its command.
-    operation = with_marker_token(operation);
-    let waking: Promise<void> | null;
-    // A job the host's collection and reboot wait for holds them off from before its run starts.
+  ): Promise<Launched> {
+    // A job the host's collection and reboot wait for holds them off from before its run starts until its job is kept.
     const release = busy_deployment_kinds.includes(kind) ? this.host?.hold_for_deployment() ?? null : null;
+    let launched: Launched;
     try {
       // A sleeping host is woken for any job but the periodic evaluation, which would keep it from ever sleeping.
-      ({ waking } = await start_run(this.agents, agent, run_id, operation, null, wake));
-    } catch (error) {
+      launched = await launch_job(this.store, this.agents, this.now, { owner: this.id, kind, noun: job_noun(kind), agent: this.agent_for(kind), operation, trigger, wake });
+    } finally {
       release?.();
-      const unreachable = error instanceof AgentError && error.unreachable;
-      return { job_id: null, error: (error as Error).message, unreachable };
     }
-    const job_id = this.store.create_job({ deployment_id: this.id, kind, command: JSON.stringify(operation), agent, run_id, trigger, started_epoch: this.now() });
-    release?.();
-    if (waking !== null) {
-      track_wake(this.store, job_id, agent ?? this.agents.own_host, waking, this.now, (error) => {
-        this.store.add_event(this.id, this.now(), "error", `Could not start the ${job_noun(kind)}: ${error}`);
-      });
-    }
-    if (announce) this.store.add_event(this.id, this.now(), "info", `${capitalise(job_noun(kind))} started`);
-    return { job_id, error: "", unreachable: false };
+    if (announce && launched.job_id !== null) this.store.add_event(this.id, this.now(), "info", `${capitalise(job_noun(kind))} started`);
+    return launched;
   }
 
   // Launches a job, holding a build's host from other builds until its job names the run.
@@ -1455,17 +1342,15 @@ export class Deployment {
 
   // Keeps a job that could not start in the history, with why.
   private record_failed_launch(kind: JobKind, operation: Operation, trigger: string, error: string): number {
-    const job_id = this.store.create_job({ deployment_id: this.id, kind, command: JSON.stringify(operation), agent: this.agent_for(kind), run_id: null, trigger, started_epoch: this.now() });
-    this.store.append_output(job_id, `${error}\n`);
-    this.store.finish_job(job_id, "failed", null, "The job could not be started", this.now());
-    this.store.add_event(this.id, this.now(), "error", `Could not start the ${job_noun(kind)}: ${error}`);
+    const job_id = record_failed_job(this.store, this.now, { owner: this.id, kind, noun: job_noun(kind), agent: this.agent_for(kind), operation, trigger }, error);
     this.note_switch_end(kind, `Could not start the ${job_noun(kind)}: ${error}`);
     return job_id;
   }
 
-  private follow(job: Job): Promise<Followed> {
-    const timed_out = (exit_code: number) => (exit_code === timed_out_exit_code && job.kind === "eval" ? `Timed out after ${format_duration(this.settings.eval_timeout)}` : null);
-    return follow(this.store, this.agents, job, this.now, timed_out, build_translation(this.store, job, this.now));
+  // Follows the job's run; one whose noun is given notes in the history when it could not be read.
+  private follow(job: Job, noun: string | null): Promise<Followed> {
+    const timeout_in_seconds = job.kind === "eval" ? this.settings.eval_timeout : null;
+    return follow_job(this.store, this.agents, job, this.now, { noun, timeout_in_seconds, translate: build_translation(this.store, job, this.now) });
   }
 
   private async poll_job(job: Job): Promise<void> {
@@ -1473,11 +1358,8 @@ export class Deployment {
     const waiting = this.evaluation().switch_wait;
     if (waiting?.job_id === job.id) return this.advance_wait(job, waiting);
     if (this.evaluation().held_build === job.id) return this.advance_held_build(job);
-    const followed = await this.follow(job);
-    if (followed.outcome === "unreachable") {
-      this.store.add_event(this.id, this.now(), "warning", `Could not poll the running ${job.kind}: ${followed.error}`);
-      return;
-    }
+    const followed = await this.follow(job, job.kind);
+    if (followed.outcome === "unreachable") return;
     // The job's progress names what is building rather than the last line printed.
     await tend_build(this.store, this.agents, job);
     // A switch waiting on this job shows its output as it comes.
@@ -1633,7 +1515,7 @@ export class Deployment {
   }
 
   // The closure size of each system generation, newest first, leaving out any nix could not size.
-  async generation_sizes(): Promise<{ sizes: { generation: number; closure_size_bytes: number }[]; error: string | null }> {
+  async generation_sizes(): Promise<{ sizes: GenerationSize[]; error: string | null }> {
     const { generations, error } = await this.generations();
     if (error !== null) return { sizes: [], error };
     const paths = generations.map((generation) => generation.path).filter(is_store_path);
@@ -1731,10 +1613,6 @@ function job_noun(kind: JobKind): string {
     diff: "closure diff",
   };
   return nouns[kind] ?? kind;
-}
-
-function clip(text: string, length: number): string {
-  return text.trim().slice(0, length);
 }
 
 function capitalise(word: string): string {

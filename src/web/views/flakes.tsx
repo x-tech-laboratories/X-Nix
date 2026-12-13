@@ -9,10 +9,10 @@ import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 import { age, duration, stamp } from "@x-tech-laboratories/x-app/web/format";
 import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { link } from "@x-tech-laboratories/x-app/web/router";
-import { api, type ActionOutcome, type EventRow, type Flake, type Job, type LockedInput, type Status } from "../api.ts";
+import { api, type EventRow, type Flake, type Job, type LockedInput, type Status } from "../api.ts";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { StatusBadge } from "../ui.tsx";
-import { error_toast, job_toast, JobsTable, MessagesList, live, short_revision } from "./shared.tsx";
+import { JobsTable, MessagesList, live, short_revision, run_action } from "./shared.tsx";
 
 const status_tones: Record<Status, string> = { online: "good", info: "good", unavailable: "warn", warning: "warn", failed: "bad" };
 
@@ -78,13 +78,7 @@ export function FlakeView({ id }: { id: string }) {
   };
 
   const run_update = async () => {
-    try {
-      const outcome = await api<ActionOutcome>(`${path}/update`, "POST");
-      job_toast(outcome.message, outcome.job_id);
-    } catch (error) {
-      error_toast(error);
-    }
-    await page.reload(true);
+    await run_action(`${path}/update`, { done: () => page.reload(true) });
   };
 
   const ask_update = (shown: Flake) => {

@@ -8,53 +8,13 @@
 import type { DeploymentSettings } from "../config.ts";
 import { accepted_prefix, diff_mark, marker_words, type Operation } from "../../shared/operations.ts";
 import { nix } from "./commands.ts";
+import { finite_number, strip_colours } from "../../shared/text.ts";
 
 export { diff_mark, is_store_path } from "../../shared/operations.ts";
+import type { PackageChange, ClosureDiff, ClosurePath, ClosureTree } from "../../shared/api_types.ts";
+export type { PackageChange, ClosureDiff, ClosurePath, ClosureTree } from "../../shared/api_types.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
-
-export interface PackageChange {
-  name: string;
-  from: string[];
-  to: string[];
-  // How much the package's own paths grew, in bytes; negative when they shrank.
-  size_delta_bytes: number | null;
-}
-
-export interface ClosureDiff {
-  from: string;
-  to: string;
-  checked_epoch: number;
-  // The job that holds the diff's whole output.
-  job_id: number | null;
-  // Whether the new closure is in the host's store, without which nothing could be compared.
-  built: boolean;
-  added: PackageChange[];
-  removed: PackageChange[];
-  changed: PackageChange[];
-  // Packages whose version stayed but whose size changed.
-  resized: PackageChange[];
-  closure_before_bytes: number | null;
-  closure_after_bytes: number | null;
-  // nix-diff's account of the derivations, when no package changed but the paths differ.
-  derivation_diff: string | null;
-  // Why something could not be compared, such as nix-diff missing.
-  note: string | null;
-  error: string | null;
-}
-
-export interface ClosurePath {
-  path: string;
-  nar_size: number;
-  closure_size: number;
-  // The paths it refers to, as indexes into the list, itself left out.
-  references: number[];
-}
-
-export interface ClosureTree {
-  root: string;
-  paths: ClosurePath[];
-}
 
 // ── Diff ─────────────────────────────────────────────────────────────────────
 
@@ -155,12 +115,12 @@ export function parse_closure(json: string, root: string): ClosureTree {
   const entries = path_info_entries(json);
   const index = new Map<string, number>();
   // The root comes first, and the rest from the largest closure down.
-  entries.sort((first, second) => (first.path === root ? -1 : second.path === root ? 1 : (number(second.info.closureSize) - number(first.info.closureSize))));
+  entries.sort((first, second) => (first.path === root ? -1 : second.path === root ? 1 : ((finite_number(second.info.closureSize) ?? 0) - (finite_number(first.info.closureSize) ?? 0))));
   entries.forEach((entry, position) => index.set(entry.path, position));
   const paths = entries.map((entry): ClosurePath => ({
     path: entry.path,
-    nar_size: number(entry.info.narSize),
-    closure_size: number(entry.info.closureSize),
+    nar_size: finite_number(entry.info.narSize) ?? 0,
+    closure_size: finite_number(entry.info.closureSize) ?? 0,
     references: (Array.isArray(entry.info.references) ? entry.info.references : [])
       .map((reference) => index.get(full_path(String(reference))))
       .filter((position): position is number => position !== undefined && entries[position].path !== entry.path),
@@ -195,13 +155,3 @@ function full_path(path: string): string {
   return path.startsWith("/") ? path : `/nix/store/${path}`;
 }
 
-function number(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-// The escape sequences nix colours its output with, built from the escape character so no control character is written.
-const colour_pattern = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
-
-function strip_colours(text: string): string {
-  return text.replaceAll(colour_pattern, "");
-}

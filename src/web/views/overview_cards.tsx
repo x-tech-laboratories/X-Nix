@@ -90,7 +90,7 @@ function RunningCard() {
 }
 
 // The newest job of each deployment, host, cache and flake, by how it went.
-export function latest_job_states(jobs: readonly Job[]): Job["state"][] {
+function latest_job_states(jobs: readonly Job[]): Job["state"][] {
   const latest = new Map<string, Job>();
   for (const job of jobs) if (!latest.has(job.deployment_id)) latest.set(job.deployment_id, job);
   return [...latest.values()].map((job) => job.state);

@@ -4,21 +4,16 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { store_probe } from "../src/agent/operations/reads.ts";
-import type { Context, ProgramResult } from "../src/agent/programs.ts";
+import type { ProgramResult } from "../src/agent/programs.ts";
 import type { GcFields } from "../src/shared/facts.ts";
+import { fake_context } from "./helpers/agent_context.ts";
+
+// A context whose programs answer from `answer` and print nothing, as a read runs them.
+const quiet_context = (answer: (argv: string[]) => ProgramResult) => fake_context(answer, { log: false, shows: false });
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 // A context whose programs answer by their first word, printing into one string.
-function fake_context(answer: (argv: string[]) => ProgramResult): { context: Context; output: () => string } {
-  let output = "";
-  const sink = { write: (chunk: Buffer | string) => void (output += chunk.toString()) };
-  const context: Context = {
-    out: sink, err: sink, signal: new AbortController().signal, own_groups: false, log: false, stdin: null,
-    program: async (_context, argv) => answer(argv),
-  };
-  return { context, output: () => output };
-}
 
 const ok = (stdout: string): ProgramResult => ({ exit_code: 0, stdout, stderr: "" });
 
@@ -26,7 +21,7 @@ const ok = (stdout: string): ProgramResult => ({ exit_code: 0, stdout, stderr: "
 
 describe("the store read", () => {
   it("reads the unit, the timer and the journal's last lines", async () => {
-    const { context, output } = fake_context((argv) => {
+    const { context, output } = quiet_context((argv) => {
       if (argv[0] === "systemctl" && argv[2] === "nix-gc.service") return ok("ActiveState=inactive\nResult=success\nInactiveEnterTimestamp=@1788757200\n");
       if (argv[0] === "systemctl") return ok("LoadState=loaded\nActiveState=active\nNextElapseUSecRealtime=@1789000000\n");
       if (argv.includes("store paths deleted")) return ok("1788757199.2 host nix-gc-start[1]: 12 store paths deleted, 1.0 GiB freed\n");
@@ -48,7 +43,7 @@ describe("the store read", () => {
     const calls: string[][] = [];
     let running = 0;
     let most = 0;
-    const { context } = fake_context(() => ({ exit_code: 0, stdout: "", stderr: "" }));
+    const { context } = quiet_context(() => ({ exit_code: 0, stdout: "", stderr: "" }));
     context.program = async (_context, argv) => {
       calls.push(argv);
       most = Math.max(most, ++running);
@@ -68,7 +63,7 @@ describe("the store read", () => {
 
   it("looks through the whole journal for the summary when nothing tells when the last run was", async () => {
     const calls: string[][] = [];
-    const { context } = fake_context((argv) => {
+    const { context } = quiet_context((argv) => {
       calls.push(argv);
       return ok("");
     });
@@ -82,7 +77,7 @@ describe("the store read", () => {
     try {
       for (const name of ["a-one", "b-two", "c-three", ".links"]) mkdirSync(join(store, name));
       writeFileSync(join(store, "d-four.drv"), "");
-      const { context, output } = fake_context(() => ok(""));
+      const { context, output } = quiet_context(() => ok(""));
       await store_probe(context, { kind: "store_probe", unit: "nix-gc.service", timer: "nix-gc.timer", store });
       expect((JSON.parse(output()) as GcFields).paths).toBe(4);
     } finally {
@@ -91,7 +86,7 @@ describe("the store read", () => {
   });
 
   it("answers empty facts when systemd and the journal say nothing", async () => {
-    const { context, output } = fake_context(() => ({ exit_code: 1, stdout: "", stderr: "no such unit" }));
+    const { context, output } = quiet_context(() => ({ exit_code: 1, stdout: "", stderr: "no such unit" }));
     await store_probe(context, { kind: "store_probe", unit: "nix-gc.service", timer: "nix-gc.timer", store: "/nonexistent-store" });
     expect(JSON.parse(output())).toMatchObject({ svc_state: "", timer_load: "", summary: "", size_bytes: null, paths: null });
   });

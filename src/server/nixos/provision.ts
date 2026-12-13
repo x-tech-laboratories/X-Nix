@@ -18,35 +18,10 @@ export { hardware_mark, media_mark, missing_tool_exit_code, nix_string } from ".
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-// What a person asks to install, checked by `parse_install_request`.
-export interface InstallRequest {
-  // The new host's name, which its agent logs in as and its deployment would be called.
-  host: string;
-  // The target's SSH address, a hostname or an IP address.
-  address: string;
-  user: string;
-  port: number;
-  flake: string;
-  configuration: string;
-  // The host that runs nixos-anywhere; the server's own host when null.
-  agent: string | null;
-  stop_after_partitioning: boolean;
-  generate_hardware_config: boolean;
-  // The target's SSH host key line, which every SSH connection of the install must find, or null when trust_unknown_host.
-  host_key: string | null;
-  // Whether the install goes ahead with no host key, trusting whatever host key answers; never set with a host key.
-  trust_unknown_host: boolean;
-}
-
-// What the install operation records, so the job's own command says what it installs.
-export interface InstallRecord extends InstallRequest {
-  // The new agent's public key line, or null when the install stops after partitioning and places no key.
-  public_line: string | null;
-  agent_key_path: string;
-}
-
 export { media_formats, type MediaFormat } from "../../shared/action_ids.ts";
 import type { MediaFormat } from "../../shared/action_ids.ts";
+import type { InstallRequest, InstallRecord } from "../../shared/api_types.ts";
+export type { InstallRequest, InstallRecord } from "../../shared/api_types.ts";
 
 // What a media build's output says it builds.
 export interface MediaRecord {
@@ -54,9 +29,6 @@ export interface MediaRecord {
   configuration: string;
   format: MediaFormat;
 }
-
-
-export const media_format_labels: Record<MediaFormat, string> = { iso: "Installer ISO", netboot: "Netboot (iPXE)", kexec: "Kexec tarball" };
 
 // ── Checking ─────────────────────────────────────────────────────────────────
 
@@ -113,7 +85,7 @@ const configuration_pattern = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 const flake_query_keys = new Set(["ref", "rev", "allRefs", "dir", "host"]);
 
 // A flake reference as the allowlist compares it: its repository for a remote flake, else the reference without its query and trailing slashes.
-export function flake_key(flake: string): string {
+function flake_key(flake: string): string {
   const repository = repository_of(flake);
   if (repository !== null) return repository.repository;
   return without_trailing_slashes(flake.split("?", 1)[0]);

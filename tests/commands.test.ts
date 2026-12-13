@@ -7,8 +7,8 @@ import { describe, expect, it } from "vitest";
 
 import { build, cache_holds, evaluate, github_update, local_update } from "../src/agent/operations/deploy.ts";
 import { perform } from "../src/agent/operations/index.ts";
-import { announce_marker_token, type Context, type ProgramOptions, type ProgramResult, type RunProgram } from "../src/agent/programs.ts";
-import { ConfigError, deployment_settings, flake_settings, host_settings, parse_config } from "../src/server/config.ts";
+import { announce_marker_token, type ProgramResult } from "../src/agent/programs.ts";
+import { ConfigError, deployment_settings, flake_settings, parse_config } from "../src/server/config.ts";
 import {
   build_operation, cache_holds_operation, cache_switch_steps, eval_operation, metadata_operation, post_switch_argv, rebuild_steps, split_eval_output,
   update_operation,
@@ -16,14 +16,12 @@ import {
 import { github_repository, local_path, short_revision } from "../src/server/nixos/flake.ts";
 import { generation_of, parse_probe, reboot_required } from "../src/server/nixos/probe.ts";
 import { unfetchable_exit_code, type BuildOperation, type EvaluateOperation, type GithubUpdateOperation, type LocalUpdateOperation, type Operation } from "../src/shared/operations.ts";
-import { current_closure, host_values } from "./fake_agent.ts";
+import { current_closure, orbit_settings } from "./fake_agent.ts";
+import { fake_context } from "./helpers/agent_context.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
-function settings(values: Record<string, unknown> = {}) {
-  const [own, of_host] = host_values(values);
-  return deployment_settings({ id: "orbit-deploy", flake: "/etc/nixos", ...own }, 0, undefined, () => host_settings({ id: "orbit", ...of_host }));
-}
+const settings = orbit_settings;
 
 function flake(values: Record<string, unknown> = {}) {
   return flake_settings({ id: "config", url: "/etc/nixos", ...values });
@@ -32,22 +30,6 @@ function flake(values: Record<string, unknown> = {}) {
 const nix = ["nix", "--extra-experimental-features", "nix-command flakes"];
 
 // A context whose programs answer what the test says, keeping every program run and everything shown.
-function fake_context(answer: (argv: string[], options: ProgramOptions) => Partial<ProgramResult> = () => ({})) {
-  const ran: string[][] = [];
-  let output = "";
-  const sink = { write: (chunk: Buffer | string) => void (output += chunk.toString()) };
-  const shows = (use: string | undefined) => use === undefined || use === "show" || use === "both";
-  const program: RunProgram = async (context, argv, options = {}) => {
-    ran.push(argv);
-    if (options.echo && context.log) context.out.write(`$ ${argv.join(" ")}\n`);
-    const result = { exit_code: 0, stdout: "", stderr: "", ...answer(argv, options) };
-    if (shows(options.stdout)) context.out.write(result.stdout);
-    if (shows(options.stderr)) context.err.write(result.stderr);
-    return result;
-  };
-  const context: Context = { out: sink, err: sink, signal: new AbortController().signal, own_groups: false, log: true, stdin: null, program };
-  return { context, ran, output: () => output };
-}
 
 // The operation inside a timed wrapper.
 function inner<Kind extends Operation>(operation: Operation): Kind {

@@ -23,6 +23,8 @@ let
 
   sudo_allow = import ./sudo-allow.nix { inherit lib; };
 
+  runtime = import ./runtime.nix { inherit lib pkgs; };
+
   pull_file = json.generate "x-nix-agent-pull.json" {
     inherit (cfg.pull)
       remotes
@@ -350,15 +352,11 @@ in
         + "set it to the public line of the server's services.x-nix.serverKeyFile, which the Provision page shows."
       );
 
-    users.users.x-nix-agent = {
-      isSystemUser = true;
-      group = "x-nix-agent";
-      # Reads the last garbage collection's outcome from the system journal.
-      extraGroups = [ "systemd-journal" ];
+    users = runtime.users {
+      name = "x-nix-agent";
       home = state_directory;
       description = "X-Nix agent";
     };
-    users.groups.x-nix-agent = { };
 
     security.sudo.extraRules = mkIf cfg.sudoRules [
       (sudo_rules {
@@ -396,23 +394,9 @@ in
     systemd.services.x-nix-agent = {
       description = "X-Nix agent";
       wantedBy = [ "multi-user.target" ];
-      wants = [ "network-online.target" ];
-      after = [ "network-online.target" ];
+      inherit (runtime.online) wants after;
 
-      # The setuid sudo in /run/wrappers must come before the plain one in the system profile, which cannot raise privileges.
-      path = [
-        "/run/wrappers"
-        "/run/current-system/sw"
-        pkgs.git
-        # Installs new hosts from the Provision page, logging in to them over SSH.
-        pkgs.nixos-anywhere
-        pkgs.openssh
-        # Build all evaluates every target of a cache with it.
-        pkgs.nix-eval-jobs
-        # Compares the derivations of two closures whose packages are the same, for the diff shown before a switch.
-        pkgs.nix-diff
-      ]
-      ++ cfg.path;
+      path = runtime.path ++ cfg.path;
 
       environment = {
         X_NIX_AGENT_URL = cfg.url;
@@ -426,7 +410,7 @@ in
       // lib.optionalAttrs (cfg.serverPublicKeys != [ ]) { X_NIX_AGENT_SERVER_KEYS_FILE = toString server_keys_file; }
       // lib.optionalAttrs cfg.pull.enable { X_NIX_AGENT_PULL_FILE = toString pull_file; }
       // lib.optionalAttrs cfg.runUnits.enable { X_NIX_AGENT_RUN_UNIT_FILE = toString run_unit_file; }
-      // lib.optionalAttrs cfg.sudoRules { X_NIX_AGENT_SUDO_FILE = toString (sudo_allow.groups_file pkgs cfg.sudoAllow); };
+      // runtime.sudo_environment cfg;
 
       # Only RestrictRealtime sandboxes it, because sudo and every switch it runs inherit the unit's sandbox and must still write the system.
       serviceConfig = {

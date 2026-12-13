@@ -12,7 +12,8 @@ import { Readable } from "node:stream";
 import type { Agent, AgentPool } from "./agents/agent.ts";
 import { read_facts, type LocatedFile } from "../shared/facts.ts";
 import { is_store_path, type Operation } from "../shared/operations.ts";
-import type { BuildRecord, BuildProduct, Job, Store } from "./store.ts";
+import type { BuildRecord, Job, Store } from "./store.ts";
+import type { BuildProduct } from "../shared/facts.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -89,7 +90,7 @@ export function locate_operation(store_path: string, path: string): Operation {
 }
 
 // Reads one piece of a file, as base64 so it travels as text.
-export function piece_operation(path: string, block: number): Operation {
+function piece_operation(path: string, block: number): Operation {
   return { kind: "piece", path, offset: block * block_size_in_bytes, length: blocks_per_piece * block_size_in_bytes };
 }
 

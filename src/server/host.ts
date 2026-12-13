@@ -8,46 +8,27 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { randomBytes } from "node:crypto";
-
-import { AgentError, type AgentPool, type RunResult } from "./agents/agent.ts";
-import { level_of_status, type DeploymentSettings, type HostSettings, type Status } from "./config.ts";
+import type { AgentPool, RunResult } from "./agents/agent.ts";
+import { level_of_status, type DeploymentSettings, type HostSettings } from "./config.ts";
 import { latest_slot, type Message } from "./deployment.ts";
-import { boot_probe_operation, next_boot_operation, parse_boot, type Boot } from "./nixos/boot.ts";
+import { boot_probe_operation, next_boot_operation, parse_boot } from "./nixos/boot.ts";
 import { reboot_operation } from "./nixos/commands.ts";
 import {
   assess_store, collect_operation, finished_collection, fold_collection, observed_collection, parse_gc_probe, store_probe_operation, unread_store,
   type Collection, type StoreReading,
 } from "./nixos/garbage.ts";
 import { switch_verdict, watch_token } from "./nixos/switch.ts";
-import { follow, start_run, track_wake } from "./runs.ts";
+import { follow_job, launch_job, new_run_id, record_failed_job, type LaunchRequest } from "./runs.ts";
 import type { Job, JobKind, Store } from "./store.ts";
-import { command_marker_token, with_marker_token, type Operation } from "../shared/operations.ts";
+import { command_marker_token, type Operation } from "../shared/operations.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
 export { host_action_ids, type HostActionId } from "../shared/action_ids.ts";
 import type { HostActionId } from "../shared/action_ids.ts";
-
-
-// What the last cycle read from the host.
-export interface HostReading {
-  // The store's status, or online when the store is not watched.
-  status: Status;
-  checked_epoch: number;
-  // Null when the store is not watched.
-  store: StoreReading | null;
-  // Null when the boot entries are not read, or never could be.
-  boot: Boot | null;
-}
-
-// What the host remembers between cycles.
-export interface HostState {
-  // The last garbage collection seen, kept after the journal has rotated past it.
-  last_collection: Collection | null;
-  // The last daily collection slot handled.
-  scheduled_collection?: number;
-}
+import { clip } from "../shared/text.ts";
+import type { HostReading, HostState } from "../shared/api_types.ts";
+export type { HostReading, HostState } from "../shared/api_types.ts";
 
 export interface HostActionOutcome {
   ok: boolean;
@@ -313,28 +294,18 @@ export class Host {
   }
 
   private async start_collection(trigger: string): Promise<HostActionOutcome & { unreachable: boolean }> {
-    const operation = with_marker_token(collect_operation(this.settings.gc!, this.settings.require_sudo));
-    const command = JSON.stringify(operation);
-    const run_id = `${this.settings.id}-collect-${this.now()}-${randomBytes(3).toString("hex")}`;
-    let waking: Promise<void> | null;
-    try {
-      ({ waking } = await start_run(this.agents, this.name, run_id, operation));
-    } catch (error) {
-      const message = error instanceof AgentError ? error.message : String(error);
+    const request: LaunchRequest = {
+      owner: this.id, kind: "collect", noun: "collection", agent: this.name, operation: collect_operation(this.settings.gc!, this.settings.require_sudo), trigger,
+      run_id: new_run_id(this.name, "collect", this.now()),
+    };
+    const launched = await launch_job(this.store, this.agents, this.now, request);
+    if (launched.job_id === null) {
       // A scheduled collection on a host that is away waits for it rather than failing every cycle.
-      if (trigger === "schedule" && error instanceof AgentError && error.unreachable) return { ok: false, message, job_id: null, unreachable: true };
-      const job_id = this.store.create_job({ deployment_id: this.id, kind: "collect", command, agent: this.name, run_id: null, trigger, started_epoch: this.now() });
-      this.store.append_output(job_id, `${message}\n`);
-      this.store.finish_job(job_id, "failed", null, "The job could not be started", this.now());
-      this.store.add_event(this.id, this.now(), "error", `Could not start the collection: ${message}`);
-      return { ok: false, message: `Could not start the collection: ${message}`, job_id, unreachable: false };
+      if (trigger === "schedule" && launched.unreachable) return { ok: false, message: launched.error, job_id: null, unreachable: true };
+      const job_id = record_failed_job(this.store, this.now, request, launched.error);
+      return { ok: false, message: `Could not start the collection: ${launched.error}`, job_id, unreachable: false };
     }
-    const job_id = this.store.create_job({ deployment_id: this.id, kind: "collect", command, agent: this.name, run_id, trigger, started_epoch: this.now() });
-    if (waking !== null) {
-      track_wake(this.store, job_id, this.name, waking, this.now, (error) => {
-        this.store.add_event(this.id, this.now(), "error", `Could not start the collection: ${error}`);
-      });
-    }
+    const job_id = launched.job_id;
     const message = trigger === "schedule" ? "Scheduled collection started" : "Collection started";
     this.store.add_event(this.id, this.now(), "info", message);
     return { ok: true, message, job_id, unreachable: false };
@@ -405,12 +376,8 @@ export class Host {
   // ── Jobs ─────────────────────────────────────────────────────────────────
 
   private async poll_job(job: Job): Promise<void> {
-    const followed = await follow(this.store, this.agents, job, this.now);
-    if (followed.outcome === "unreachable") {
-      this.store.add_event(this.id, this.now(), "warning", `Could not poll the running collection: ${followed.error}`);
-      return;
-    }
-    if (followed.outcome === "running") return;
+    const followed = await follow_job(this.store, this.agents, job, this.now, { noun: "collection" });
+    if (followed.outcome !== "ended") return;
     const finished = this.store.job(job.id)!;
     // A manual collection is the last collection, just as a timer run would be.
     const last_collection = finished_collection(finished.output, finished.state === "succeeded", finished.error, this.now());
@@ -420,10 +387,4 @@ export class Host {
     else this.store.add_event(this.id, this.now(), "error", `Collection failed: ${finished.error}`);
     await this.read();
   }
-}
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
-function clip(text: string, length: number): string {
-  return text.trim().slice(0, length);
 }

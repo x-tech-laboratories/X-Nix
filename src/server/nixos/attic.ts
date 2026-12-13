@@ -20,6 +20,8 @@ import { is_store_path, progress_args, timed } from "./commands.ts";
 import { local_path } from "./flake.ts";
 
 export { report_mark } from "../../shared/operations.ts";
+import type { TargetRow } from "../../shared/api_types.ts";
+export type { TargetRow } from "../../shared/api_types.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -42,27 +44,6 @@ export interface Report {
   targets: Map<string, TargetFacts>;
   // `nix flake metadata --json`, as printed.
   metadata: string | null;
-}
-
-export interface TargetRow {
-  name: string;
-  target: string | null;
-  // Null until checked.
-  built: boolean | null;
-  // False once the closure is kept only in the cache.
-  local: boolean;
-  own: number | null;
-  missing_count: number;
-  missing: string[];
-  pushed_ok: boolean;
-  // The Pushed column, such as "All 12" or "2 of 12 missing".
-  pushed: string;
-  status: Status;
-  summary: string;
-  // Why the target's evaluation failed, or null when it evaluated or was not checked.
-  eval_error: string | null;
-  // The host whose store the row was read from, the server's own when null; absent from older readings.
-  host?: string | null;
 }
 
 // ── Targets ──────────────────────────────────────────────────────────────────

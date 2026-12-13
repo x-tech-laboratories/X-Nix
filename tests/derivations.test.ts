@@ -1,19 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { derivations, parse_derivation } from "../src/agent/operations/derivations.ts";
-import type { Context } from "../src/agent/programs.ts";
+import { fake_context } from "./helpers/agent_context.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-function fake_context(): { context: Context; output: () => string } {
-  let output = "";
-  const sink = { write: (chunk: Buffer | string) => void (output += chunk.toString()) };
-  const context: Context = {
-    out: sink, err: sink, signal: new AbortController().signal, own_groups: false, log: false, stdin: null,
-    program: async () => ({ exit_code: 0, stdout: "", stderr: "" }),
-  };
-  return { context, output: () => output };
-}
 
 const store = (hash: string, name: string) => `/nix/store/${hash.repeat(32)}-${name}`;
 
@@ -59,7 +50,7 @@ describe("the derivations read", () => {
       [lib]: derive([["out", store("f", "lib")]], []),
       [zlib]: derive([["out", store("g", "zlib")], ["dev", store("h", "zlib-dev")]], []),
     };
-    const { context, output } = fake_context();
+    const { context, output } = fake_context(() => ({}), { log: false, shows: false });
     const planned = [app, lib, store("h", "zlib-dev"), store("g", "zlib")];
     const read_file = (path: string) => files[path] ?? (() => { throw new Error("missing"); })();
 

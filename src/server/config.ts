@@ -5,35 +5,31 @@
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 
-import { AgentKeyError, parse_public_key } from "@x-tech-laboratories/x-app/agent/keys";
+import { AgentKeyError, parse_public_key } from "@x-tech-laboratories/x-app-agent/keys";
 import { parse_duration } from "@x-tech-laboratories/x-app/durations";
 import { read_channels, type Channel } from "@x-tech-laboratories/x-app/server/notify/channels";
 
 import type { WakeSettings } from "./agents/wake.ts";
 import { is_pin, pinned_flake } from "./nixos/flake.ts";
 import { defer_parts, host_command_name, type DeferPart } from "../shared/operations.ts";
+import type { Status, DirectOn } from "../shared/api_types.ts";
+export type { Status, DirectOn } from "../shared/api_types.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
-export type Status = "online" | "info" | "unavailable" | "warning" | "failed";
-
 const status_severity: Record<Status, number> = { online: 0, info: 1, unavailable: 2, warning: 3, failed: 4 };
 
-// The level a message or event raising each status is logged at.
-// Where Build and a switch build: on the host it switches, on the server, or on the first of the ranked hosts that is there.
-export type DirectOn = "host" | "server" | "ranked";
-
-export const direct_on_values: DirectOn[] = ["host", "server", "ranked"];
+const direct_on_values: DirectOn[] = ["host", "server", "ranked"];
 
 // What a flake's update does to every deployment and cache naming the flake before it writes the new lock.
 export type CheckUpdate = "evaluate" | "build" | "none";
 
-export const check_update_values: CheckUpdate[] = ["evaluate", "build", "none"];
+const check_update_values: CheckUpdate[] = ["evaluate", "build", "none"];
 
 // How a github: flake's update lands its new lock: pushed to the branch the flake follows, or as a pull request to it.
 export type LandUpdate = "push" | "pull_request";
 
-export const land_update_values: LandUpdate[] = ["push", "pull_request"];
+const land_update_values: LandUpdate[] = ["push", "pull_request"];
 
 export const level_of_status: Record<Status, "info" | "warning" | "error"> = { online: "info", info: "info", unavailable: "warning", warning: "warning", failed: "error" };
 

@@ -12,7 +12,7 @@ import { size, size_change } from "@x-tech-laboratories/x-app/web/format";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useState, type ReactNode } from "react";
 import {
-  api, changes, type ActionOutcome, type ActionView, type ClosureDiff, type Deployment, type DiffOutcome, type Host, type Job, type Message, type PackageChange,
+  api, changes, type ActionOutcome, type ActionView, type ClosureDiff, type Deployment, type DiffOutcome, type Job, type Message, type PackageChange,
 } from "../api.ts";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 
@@ -28,6 +28,28 @@ export function job_toast(message: string, job_id: number | null): void {
 
 export function error_toast(error: unknown): void {
   toast(describe_error(error), { tone: "bad" });
+}
+
+// Tells an outcome's message as good news, with no job to follow.
+export const good_toast = (outcome: { message: string }): void => job_toast(outcome.message, null);
+
+// Tells an outcome's message as news, neither good nor bad.
+export const plain_toast = (outcome: { message: string }): void => void toast(outcome.message);
+
+// Posts to one of the server's action routes, tells what it started, or why it could not, then calls done; answers the
+// outcome, or null when the call failed. `tell` replaces the toast that links to the started job.
+export async function run_action<Outcome extends { message: string } = ActionOutcome>(
+  path: string, options: { body?: unknown; done?: () => unknown; tell?: (outcome: Outcome) => void } = {},
+): Promise<Outcome | null> {
+  let outcome: Outcome | null = null;
+  try {
+    outcome = await api<Outcome>(path, "POST", options.body);
+    (options.tell ?? ((told: Outcome) => job_toast(told.message, (told as Partial<ActionOutcome>).job_id ?? null)))(outcome);
+  } catch (error) {
+    error_toast(error);
+  }
+  await options.done?.();
+  return outcome;
 }
 
 // ── Deployments ──────────────────────────────────────────────────────────────
@@ -77,28 +99,23 @@ export function MessagesList({ messages }: { messages: Message[] }) {
 // ── Actions ──────────────────────────────────────────────────────────────────
 
 // The actions that change the running or the booted system, whose confirmation shows what they change.
-const diffed_actions = new Set<ActionView["id"]>(["switch", "boot", "test"]);
+const diffed_actions = new Set<string>(["switch", "boot", "test"]);
 
-// A button that runs one of the deployment's actions, asking first where the action says to, then calls done.
-export function ActionButton({ deployment, action, done }: { deployment: Deployment; action: ActionView; done: () => unknown }) {
+// A button that runs one of a deployment's or a host's actions, posted under actions_path, asking first where the action
+// says to, then calls done; given compare, a path that diffs the closures, the confirmation of a switch shows the diff.
+export function ActionButton({ action, name, actions_path, compare, done }: {
+  action: Pick<ActionView, "label" | "refusal" | "confirm"> & { id: string }; name: string; actions_path: string; compare?: string; done: () => unknown;
+}) {
   const [comparing, set_comparing] = useState(false);
 
-  const run = async () => {
-    try {
-      const outcome = await api<ActionOutcome>(`/api/deployments/${encodeURIComponent(deployment.id)}/actions/${action.id}`, "POST");
-      job_toast(outcome.message, outcome.job_id);
-    } catch (error) {
-      error_toast(error);
-    }
-    await done();
-  };
+  const run = async () => void (await run_action(`${actions_path}/${action.id}`, { done }));
 
   // A switch's confirmation first compares the running closure with the flake's, so the dialog shows the diff.
-  const confirm_with_diff = async (confirm: string) => {
+  const confirm_with_diff = async (compare_path: string, confirm: string) => {
     set_comparing(true);
     let body: ReactNode;
     try {
-      const outcome = await api<DiffOutcome>(`/api/deployments/${encodeURIComponent(deployment.id)}/diff`, "POST", {});
+      const outcome = await api<DiffOutcome>(compare_path, "POST", {});
       body = outcome.diff === null || !outcome.diff.built
         ? <p className="muted">{outcome.message ?? "Nothing to compare."}</p>
         : <DiffView diff={outcome.diff} />;
@@ -107,7 +124,7 @@ export function ActionButton({ deployment, action, done }: { deployment: Deploym
     } finally {
       set_comparing(false);
     }
-    confirm_dialog({ title: `${action.label} ${deployment.name}`, message: <><p>{confirm}</p>{body}</>, confirm_label: action.label, danger: true, wide: true, run });
+    confirm_dialog({ title: `${action.label} ${name}`, message: <><p>{confirm}</p>{body}</>, confirm_label: action.label, danger: true, wide: true, run });
   };
 
   return (
@@ -117,32 +134,9 @@ export function ActionButton({ deployment, action, done }: { deployment: Deploym
       title={action.refusal ?? undefined}
       onClick={() => {
         if (action.confirm === null) void run();
-        else if (diffed_actions.has(action.id)) void confirm_with_diff(action.confirm);
-        else confirm_dialog({ title: `${action.label} ${deployment.name}`, message: action.confirm, confirm_label: action.label, danger: true, run });
+        else if (compare !== undefined && diffed_actions.has(action.id)) void confirm_with_diff(compare, action.confirm);
+        else confirm_dialog({ title: `${action.label} ${name}`, message: action.confirm, confirm_label: action.label, danger: true, run });
       }}
-    >
-      {action.label}
-    </button>
-  );
-}
-
-// A button that runs one of the host's actions, asking first, then calls done.
-export function HostActionButton({ host, action, done }: { host: Host; action: Host["actions"][number]; done: () => unknown }) {
-  const run = async () => {
-    try {
-      const outcome = await api<ActionOutcome>(`/api/hosts/${encodeURIComponent(host.name)}/actions/${action.id}`, "POST");
-      job_toast(outcome.message, outcome.job_id);
-    } catch (error) {
-      error_toast(error);
-    }
-    await done();
-  };
-  return (
-    <button
-      className={action.id === "reboot" ? "danger" : undefined}
-      disabled={action.refusal !== null}
-      title={action.refusal ?? undefined}
-      onClick={() => (action.confirm === null ? void run() : confirm_dialog({ title: `${action.label} ${host.display_name}`, message: action.confirm, confirm_label: action.label, danger: true, run }))}
     >
       {action.label}
     </button>

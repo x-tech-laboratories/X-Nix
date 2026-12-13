@@ -7,13 +7,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { chosen_commands, host_file_variable, read_host, sent_commands, start_host_unit, type HostDeclarations } from "../src/agent/host_commands.ts";
 import { perform } from "../src/agent/operations/index.ts";
 import { switch_system } from "../src/agent/operations/switch.ts";
-import type { Context, ProgramResult, RunProgram } from "../src/agent/programs.ts";
 import { ConfigError, deployment_settings, host_settings } from "../src/server/config.ts";
 import { command_text_settings } from "../src/server/deployment.ts";
 import { collect_operation, host_gc_unit } from "../src/server/nixos/garbage.ts";
 import { switch_job_operation } from "../src/server/nixos/switch.ts";
 import type { GcSettings } from "../src/server/config.ts";
 import type { SwitchOperation } from "../src/shared/operations.ts";
+import { fake_context } from "./helpers/agent_context.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -44,19 +44,6 @@ function declare(host: unknown): void {
   process.env[host_file_variable] = join(folder, "host.json");
 }
 
-function fake_context(answer: (argv: string[]) => Partial<ProgramResult> = () => ({})) {
-  const ran: string[][] = [];
-  let output = "";
-  const sink = { write: (chunk: Buffer | string) => void (output += chunk.toString()) };
-  const program: RunProgram = async (context, argv, options = {}) => {
-    ran.push(argv);
-    const result = { exit_code: 0, stdout: "", stderr: "", ...answer(argv) };
-    if ((options.stdout ?? "show") === "show") context.out.write(result.stdout);
-    return result;
-  };
-  const context: Context = { out: sink, err: sink, signal: new AbortController().signal, own_groups: false, log: true, stdin: null, program };
-  return { context, ran, output: () => output };
-}
 
 function plain_switch(values: Partial<SwitchOperation> = {}): SwitchOperation {
   return { kind: "switch", mode: "switch", activation_name: "nixos-rebuild switch", steps: [{ argv: ["nixos-rebuild", "switch"] }], post_switch: null, pre_switch_checks: [], watch: null, ...values };

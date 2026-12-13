@@ -1,0 +1,797 @@
+// The shapes the server keeps and answers its page with, which the server and the page both name.
+
+import type { AgentStatus } from "@x-tech-laboratories/x-app-agent/server/agents/hub";
+
+import type { LongRun } from "./agent_protocol.ts";
+
+import type { ActionId, CacheActionId, FleetActionId, MediaFormat, metric_names } from "./action_ids.ts";
+import type { Boot, BuildProduct, Profile } from "./facts.ts";
+import type { PlannedPath } from "./build_plan.ts";
+
+// ── Settings ───────────────────────────────────────────────────────────────────
+
+export type Status = "online" | "info" | "unavailable" | "warning" | "failed";
+
+// Where Build and a switch build: on the host it switches, on the server, or on the first of the ranked hosts that is there.
+export type DirectOn = "host" | "server" | "ranked";
+
+// ── Jobs, events, builds and samples ───────────────────────────────────────────
+
+export type EventLevel = "info" | "warning" | "error";
+
+export type JobKind =
+  | "eval" | "update" | "build" | "switch" | "boot" | "test" | "dry-activate" | "rollback" | "diff" | "reboot" | "collect" | "check" | "build-target"
+  | "build-all" | "push" | "next-boot" | "install" | "media";
+
+export type JobState = "running" | "succeeded" | "failed";
+
+export interface Job {
+  id: number;
+  deployment_id: string;
+  kind: JobKind;
+  command: string;
+  // The host whose agent runs it; the server's own when null.
+  agent: string | null;
+  run_id: string | null;
+  state: JobState;
+  exit_code: number | null;
+  error: string | null;
+  // The last line it printed, shown while it runs.
+  progress: string | null;
+  // A build's live progress as JSON, read from nix's structured log; null for any other job.
+  live: string | null;
+  // How many bytes of the run's output have been copied into the job.
+  output_offset: number;
+  // How long the job's output is, in characters as JavaScript counts them, and how many times its middle was cut, which
+  // moves what follows; a page that reads the output from where it left off starts again when the count changes.
+  output_length: number;
+  output_cuts: number;
+  // What started it: a person, a schedule, or an automatic switch.
+  trigger: string;
+  started_epoch: number;
+  finished_epoch: number | null;
+  // The force started job it is frozen for, or null while it runs freely.
+  frozen_by: number | null;
+}
+
+export interface JobWithOutput extends Job {
+  output: string;
+}
+
+// A job with its output from a point on.
+export interface JobWithOutputFrom extends JobWithOutput {
+  // Where the output given starts in the job's whole output.
+  output_from: number;
+}
+
+// One target a build job built, or tried to.
+export interface BuildRecord {
+  id: number;
+  job_id: number;
+  // The deployment or cache the job ran for.
+  owner_id: string;
+  target: string;
+  agent: string | null;
+  store_path: string | null;
+  succeeded: boolean;
+  started_epoch: number;
+  finished_epoch: number;
+  products: BuildProduct[];
+}
+
+export type Metric = (typeof metric_names)[number];
+
+export interface Sample {
+  owner_id: string;
+  metric: Metric;
+  epoch: number;
+  value: number;
+}
+
+export interface EventRow {
+  id: number;
+  deployment_id: string;
+  epoch: number;
+  level: EventLevel;
+  message: string;
+}
+
+// The agent key of a host X-Nix installed, accepted beside the keys the config declares.
+export interface ProvisionedAgent {
+  host: string;
+  public_line: string;
+  job_id: number;
+  added_epoch: number;
+}
+
+// ── Deployments ────────────────────────────────────────────────────────────────
+
+export interface Message {
+  level: EventLevel;
+  text: string;
+}
+
+// What the last cycle read from the host and made of it.
+export interface Reading {
+  status: Status;
+  checked_epoch: number;
+  messages: Message[];
+  hostname: string | null;
+  current: string | null;
+  booted: string | null;
+  version: string | null;
+  generation: number | null;
+  switched_epoch: number | null;
+  up_to_date: boolean | null;
+  reboot_required: boolean | null;
+  flake_reachable: boolean | null;
+}
+
+export type ScheduledKind = "build";
+
+// The last evaluation and what the deployment remembers between cycles.
+export interface Evaluation {
+  evaluated_epoch: number | null;
+  target: string | null;
+  eval_error: string | null;
+  // The evaluating host never answered, which measures nothing, unlike an evaluation that ran and failed.
+  eval_unreachable: boolean;
+  metadata_error: string | null;
+  flake_revision: string | null;
+  // The host that read flake_revision, the server's own when null; absent when unknown.
+  evaluated_on?: string | null;
+  flake_last_modified_epoch: number | null;
+  oldest_input: string | null;
+  inputs_last_modified_epoch: number | null;
+  drift_target: string | null;
+  drift_since_epoch: number | null;
+  auto_switch_target: string | null;
+  // The last slot of each daily job that has been handled.
+  scheduled: Partial<Record<ScheduledKind, number>>;
+  // The pin set on the page, null to follow the branch head, or absent to use the settings' pin.
+  pin_override?: string | null;
+  // The last package diff between a running closure and a built one.
+  last_diff: ClosureDiff | null;
+  // A switch waiting on what it depends on before its run starts; absent when none waits.
+  switch_wait?: SwitchWait;
+  // The Build job held until no other system builds on its host; absent when none is held.
+  held_build?: number;
+  // A Build a newer revision stopped, started again once that revision is evaluated; absent when none waits.
+  superseded_build?: { trigger: string; revision: string; since_epoch: number };
+  // The evaluation's operation as JSON when it was launched, so a change of what is evaluated is evaluated afresh; absent
+  // from evaluations made before it was kept.
+  evaluated_operation?: string;
+  // A switch set for the next boot, and the system running when it was, until the host runs another; absent when none waits.
+  deferred_switch?: { reason: string; running: string | null };
+  // The units that failed to start in the system a switch kept, until the host runs another; running is that system once read.
+  units_failed?: { units: string; running: string | null };
+  // The revision the host has run in sync with since when; absent while it drifts.
+  in_sync?: { revision: string | null; since_epoch: number };
+  // The revision the last switch failed or rolled back at, and why; absent once a switch succeeds.
+  switch_failure?: { revision: string | null; reason: string };
+  // The target an automatic switch was last noted as held for, so each hold is noted once.
+  auto_switch_held?: string;
+  // The system the flake was last seen to build, at the revision it was evaluated at: recorded when the host runs the
+  // evaluated target or a switch succeeds, the system then filled in from the next reading. Absent when never seen.
+  flake_system?: { system: string | null; revision: string | null };
+}
+
+// What a switch waits on: a build on another host, or the system it built reaching the cache.
+export type SwitchStep = "build" | "push";
+
+// A switch job whose run starts once the steps it depends on have succeeded.
+export interface SwitchWait {
+  job_id: number;
+  step: SwitchStep;
+  // The step's own job, null until it starts or for a step that has none.
+  step_job_id: number | null;
+  // The store path the switch fetches from the cache, null until its build names it.
+  target: string | null;
+  // When the step began, so a wait for the cache gives up in time.
+  since_epoch: number;
+  // How much of the step's job output the switch's job already shows; absent for none.
+  copied?: number;
+}
+
+// What a request for the package diff answers: the diff, or why there is none.
+export interface DiffOutcome {
+  diff: ClosureDiff | null;
+  message: string | null;
+}
+
+export interface ActionOutcome {
+  ok: boolean;
+  message: string;
+  job_id: number | null;
+}
+
+// A generation's whole closure size, as a host's generations page charts it.
+export interface GenerationSize {
+  generation: number;
+  closure_size_bytes: number;
+}
+
+// ── Stores and collections ─────────────────────────────────────────────────────
+
+// What the last cycle read of the host's store and made of it.
+export interface StoreReading {
+  status: Status;
+  checked_epoch: number;
+  messages: Message[];
+  store: string;
+  size_bytes: number | null;
+  used_bytes: number | null;
+  avail_bytes: number | null;
+  used_percent: number | null;
+  paths: number | null;
+  roots: number | null;
+  profiles: Profile[];
+  generations: number | null;
+  oldest_generation_epoch: number | null;
+  collecting: boolean;
+  timer_loaded: boolean;
+  timer_active: boolean;
+  next_epoch: number | null;
+}
+
+// One collection, from the journal or from a job X-Nix ran.
+export interface Collection {
+  epoch: number;
+  succeeded: boolean;
+  deleted: number | null;
+  freed_bytes: number | null;
+  error: string | null;
+}
+
+// ── Closures ───────────────────────────────────────────────────────────────────
+
+export interface PackageChange {
+  name: string;
+  from: string[];
+  to: string[];
+  // How much the package's own paths grew, in bytes; negative when they shrank.
+  size_delta_bytes: number | null;
+}
+
+export interface ClosureDiff {
+  from: string;
+  to: string;
+  checked_epoch: number;
+  // The job that holds the diff's whole output.
+  job_id: number | null;
+  // Whether the new closure is in the host's store, without which nothing could be compared.
+  built: boolean;
+  added: PackageChange[];
+  removed: PackageChange[];
+  changed: PackageChange[];
+  // Packages whose version stayed but whose size changed.
+  resized: PackageChange[];
+  closure_before_bytes: number | null;
+  closure_after_bytes: number | null;
+  // nix-diff's account of the derivations, when no package changed but the paths differ.
+  derivation_diff: string | null;
+  // Why something could not be compared, such as nix-diff missing.
+  note: string | null;
+  error: string | null;
+}
+
+export interface ClosurePath {
+  path: string;
+  nar_size: number;
+  closure_size: number;
+  // The paths it refers to, as indexes into the list, itself left out.
+  references: number[];
+}
+
+export interface ClosureTree {
+  root: string;
+  paths: ClosurePath[];
+}
+
+// ── Live builds ────────────────────────────────────────────────────────────────
+
+export interface Activity {
+  type: number;
+  name: string;
+  // The derivation it builds or the path it fetches; absent from progress read before builds kept it.
+  path?: string;
+  phase: string | null;
+}
+
+export interface BuildProgress {
+  // Builds and downloads that have ended, whether or not they succeeded.
+  builds_done: number;
+  builds_failed: number;
+  builds_expected: number | null;
+  downloads_done: number;
+  downloads_expected: number | null;
+  // What is going on now, by nix's activity id; only builds and downloads are kept.
+  activities: Record<string, Activity>;
+  // The ids of the activities whose progress counts the whole build's builds or downloads.
+  totals: Record<string, "builds" | "downloads">;
+  // What nix plans to build and fetch, by store path.
+  planned: Record<string, PlannedPath>;
+  // Which of nix's plan lists the messages are going through.
+  listing: "build" | "fetch" | null;
+  // The start of a line not yet ended by a newline.
+  carry: string;
+}
+
+// ── Hosts ──────────────────────────────────────────────────────────────────────
+
+// What the last cycle read from the host.
+export interface HostReading {
+  // The store's status, or online when the store is not watched.
+  status: Status;
+  checked_epoch: number;
+  // Null when the store is not watched.
+  store: StoreReading | null;
+  // Null when the boot entries are not read, or never could be.
+  boot: Boot | null;
+}
+
+// What the host remembers between cycles.
+export interface HostState {
+  // The last garbage collection seen, kept after the journal has rotated past it.
+  last_collection: Collection | null;
+  // The last daily collection slot handled.
+  scheduled_collection?: number;
+}
+
+// ── Fleet runs ─────────────────────────────────────────────────────────────────
+
+// Verifying is a switched host waiting to read as in sync before a staged rollout moves on.
+export type FleetHostState = "queued" | "running" | "verifying" | "succeeded" | "failed" | "skipped";
+
+export type FleetRunState = "running" | "succeeded" | "failed" | "stopped";
+
+export interface FleetHost {
+  deployment_id: string;
+  name: string;
+  // The index of the stage the host belongs to; every host is in stage 0 of a run that is not staged.
+  stage: number;
+  state: FleetHostState;
+  job_id: number | null;
+  message: string | null;
+  started_epoch: number | null;
+  // When the switch ended, from which the host must read as in sync.
+  verify_since_epoch: number | null;
+  finished_epoch: number | null;
+}
+
+// A finished stage the run holds at before the next: soaking until a time, and waiting for approval when the run needs it.
+export interface StageGate {
+  stage: number;
+  soak_until_epoch: number;
+  approved: boolean;
+  approved_by: string | null;
+}
+
+export interface FleetRun {
+  id: number;
+  action: FleetActionId;
+  // What picked the hosts, as a selector or the list of ids.
+  selector: string;
+  staged: boolean;
+  // The stage selectors in order, and a last stage for hosts no selector named when there are any.
+  stages: string[];
+  parallel: number;
+  state: FleetRunState;
+  current_stage: number;
+  stop_requested: boolean;
+  // The jobs a stop ended while they ran, whose hosts read as skipped rather than failed; absent before any was.
+  stopped_jobs?: number[];
+  // How long each finished stage soaks, and whether the next needs approval; absent from runs started before either was kept.
+  soak?: number;
+  approve?: boolean;
+  // The finished stage the run holds at, or null while none does.
+  gate?: StageGate | null;
+  // Who started it; absent from runs started before it was kept.
+  started_by?: string;
+  started_epoch: number;
+  finished_epoch: number | null;
+  message: string | null;
+  hosts: FleetHost[];
+}
+
+export interface FleetOutcome {
+  ok: boolean;
+  message: string;
+  run: FleetRun | null;
+}
+
+// ── Caches ─────────────────────────────────────────────────────────────────────
+
+export interface TargetRow {
+  name: string;
+  target: string | null;
+  // Null until checked.
+  built: boolean | null;
+  // False once the closure is kept only in the cache.
+  local: boolean;
+  own: number | null;
+  missing_count: number;
+  missing: string[];
+  pushed_ok: boolean;
+  // The Pushed column, such as "All 12" or "2 of 12 missing".
+  pushed: string;
+  status: Status;
+  summary: string;
+  // Why the target's evaluation failed, or null when it evaluated or was not checked.
+  eval_error: string | null;
+  // The host whose store the row was read from, the server's own when null; absent from older readings.
+  host?: string | null;
+}
+
+export interface CheckedFlake {
+  last_modified_epoch: number | null;
+  oldest_input: string | null;
+  inputs_last_modified_epoch: number | null;
+}
+
+// How the last Build all ended for each target: ok, failed, push_failed, eval_failed or not_reported.
+export interface BuildAllOutcome {
+  job_id: number;
+  finished_epoch: number;
+  results: { name: string; result: string; seconds: number | null }[];
+}
+
+// What the last finished check found.
+export interface CacheReading {
+  status: Status;
+  checked_epoch: number;
+  messages: Message[];
+  revision: string | null;
+  rows: TargetRow[];
+  // Absent from readings saved before Build all existed.
+  build_all?: BuildAllOutcome | null;
+  // When the rows were last evaluated, which a check that could not run leaves alone; absent from older readings.
+  evaluated_epoch?: number | null;
+  // When the flake last changed and its oldest locked input, from the last check's metadata.
+  flake?: CheckedFlake | null;
+}
+
+export interface MetricSample {
+  // The metric's name with its labels, as the server printed them.
+  name: string;
+  value: number;
+}
+
+export interface CacheServerReading {
+  status: Status;
+  checked_epoch: number;
+  messages: Message[];
+  // The fields of `/nix-cache-info`, such as StoreDir and Priority; null when it was not read.
+  info: Record<string, string> | null;
+  // Whether `/health` answered with success; null when it is not asked.
+  healthy: boolean | null;
+  // The sum of `size_metric`'s samples; null when there is none.
+  size_bytes: number | null;
+  // The samples of byte-sized metrics and of `size_metric`.
+  metrics: MetricSample[];
+}
+
+// ── Flakes ─────────────────────────────────────────────────────────────────────
+
+export interface InputRemote {
+  url: string;
+  // The branch or tag, or null for the remote's default branch.
+  ref: string | null;
+}
+
+export interface LockedInput {
+  name: string;
+  // Where it comes from, such as github:NixOS/nixpkgs, or the input it follows, such as nixpkgs.
+  source: string | null;
+  follows: string | null;
+  revision: string | null;
+  last_modified_epoch: number | null;
+  // The Git remote and ref the input follows, or null for one that follows nothing a remote can be asked about.
+  remote?: InputRemote | null;
+}
+
+// What the last read of the flake found.
+export interface FlakeReading {
+  status: Status;
+  checked_epoch: number;
+  messages: Message[];
+  revision: string | null;
+  last_modified_epoch: number | null;
+  oldest_input: string | null;
+  inputs_last_modified_epoch: number | null;
+  inputs: LockedInput[];
+  // Why the last read failed, or null when it worked.
+  metadata_error: string | null;
+  // The host that read it, the server's own when null; absent from older readings.
+  host?: string | null;
+}
+
+// How the last update ended.
+export interface UpdateOutcome {
+  job_id: number;
+  succeeded: boolean;
+  finished_epoch: number;
+  // Its last line: the commit it pushed, or that every input was already current.
+  summary: string;
+}
+
+// ── Provisioning ───────────────────────────────────────────────────────────────
+
+// What a person asks to install, checked by `parse_install_request`.
+export interface InstallRequest {
+  // The new host's name, which its agent logs in as and its deployment would be called.
+  host: string;
+  // The target's SSH address, a hostname or an IP address.
+  address: string;
+  user: string;
+  port: number;
+  flake: string;
+  configuration: string;
+  // The host that runs nixos-anywhere; the server's own host when null.
+  agent: string | null;
+  stop_after_partitioning: boolean;
+  generate_hardware_config: boolean;
+  // The target's SSH host key line, which every SSH connection of the install must find, or null when trust_unknown_host.
+  host_key: string | null;
+  // Whether the install goes ahead with no host key, trusting whatever host key answers; never set with a host key.
+  trust_unknown_host: boolean;
+}
+
+// What the install operation records, so the job's own command says what it installs.
+export interface InstallRecord extends InstallRequest {
+  // The new agent's public key line, or null when the install stops after partitioning and places no key.
+  public_line: string | null;
+  agent_key_path: string;
+}
+
+export interface MediaFile {
+  // The file's path inside the built store path.
+  path: string;
+  size: number;
+}
+
+export interface InstallView {
+  job: Job;
+  record: InstallRecord | null;
+  hardware_config: string | null;
+  // Whether the new host's key is accepted now.
+  key_accepted: boolean;
+  snippets: { config_json: string; module_nix: string; host_nix: string } | null;
+}
+
+export interface MediaView {
+  job: Job;
+  format: MediaFormat | null;
+  flake: string | null;
+  configuration: string | null;
+  store_path: string | null;
+  // The files to download, or null when the build is not done or its result is gone.
+  files: MediaFile[] | null;
+}
+
+export interface ProvisionedAgentView extends ProvisionedAgent {
+  fingerprint: string;
+  // Whether a key the config declares for the same host overrides this one.
+  overridden: boolean;
+}
+
+// The server's public key as an operator copies it into each agent's serverPublicKeys.
+export interface ServerKeyView {
+  public_line: string;
+  fingerprint: string;
+}
+
+// ── Agents ───────────────────────────────────────────────────────────────────
+
+// A host with a declared agent key, and its agent when connected.
+export interface AgentEntry {
+  host: string;
+  status: AgentStatus | null;
+}
+
+// ── Agent runs ─────────────────────────────────────────────────────────────────
+
+// A long run on a host's agent, with the job that follows it, or null for a run no job knows, such as one left behind.
+export interface AgentRunView extends LongRun {
+  job: Pick<Job, "id" | "deployment_id" | "kind" | "state"> | null;
+}
+
+// ── Views ──────────────────────────────────────────────────────────────────────
+
+export interface ProvisioningView {
+  own_host: string;
+  // Why no install can start, or null when one can.
+  install_refusal: string | null;
+  install_agent: string | null;
+  ssh_key: string | null;
+  agent_key_path: string;
+  media_root_dir: string;
+  // What the new host's configuration needs for its agent, with its name left as a placeholder.
+  agent_snippet: string;
+  // The server's public key, which every agent lists to check the server, or null when the server signs nothing.
+  server_key: ServerKeyView | null;
+  installs: InstallView[];
+  media: MediaView[];
+  provisioned_agents: ProvisionedAgentView[];
+}
+
+export interface BuildsAnswer {
+  builds: BuildRecord[];
+  // Every deployment or cache with a build, and the targets each built, for the page's filters.
+  targets: { owner_id: string; target: string }[];
+}
+
+export interface HealthAnswer {
+  name: string;
+  version: string;
+  server_name: string;
+  started_epoch: number;
+}
+
+export interface ActionView {
+  id: ActionId;
+  label: string;
+  // Why it cannot run now, or null when it can.
+  refusal: string | null;
+  // The question a person answers before it runs, or null for none.
+  confirm: string | null;
+}
+
+// What names a flake: a deployment or a cache.
+export interface FlakeUser {
+  id: string;
+  name: string;
+}
+
+export interface FlakeView {
+  id: string;
+  name: string;
+  host: string | null;
+  url: string;
+  interval: number;
+  // When the daily update runs, and the last slot handled.
+  update_at: string | null;
+  scheduled_update: number | null;
+  // Why Update cannot run now, or null when it can.
+  update_refusal: string | null;
+  // The repository an update pushes to, or null when it writes a local checkout or cannot update.
+  pushes_to: string | null;
+  commit_author: string;
+  commit_message: string;
+  max_input_age: number | null;
+  reading: FlakeReading | null;
+  last_update: UpdateOutcome | null;
+  running_job: Job | null;
+  deployments: FlakeUser[];
+  caches: FlakeUser[];
+}
+
+// How the store is watched: its units, path, limits and the collection Collect Garbage runs.
+export interface GcView {
+  unit: string;
+  timer: string;
+  store: string;
+  max_age: number;
+  warning: number | null;
+  threshold: number | null;
+  command: string;
+  // When X-Nix collects each day, as "HH:MM", or null when the timer does.
+  collect_at: string | null;
+}
+
+export interface HostView {
+  name: string;
+  display_name: string;
+  // Whether it is the server's own host served by the server itself, which needs no agent.
+  own: boolean;
+  agent_key: boolean;
+  // Its agent's connection, with whether every message to it is signed with the server's key, or null when it is not connected.
+  agent: { agent_version: string; connected_epoch: number; signed_messages: boolean } | null;
+  // Since when its agent has not been connected, or null while it is or when that is not known.
+  agent_gone_epoch: number | null;
+  // Whether its last wake failed and its agent has not dialled in since.
+  wake_failed: boolean;
+  wake: { mac: string; broadcast: string; via: string | null; timeout: number } | null;
+  keep_awake: boolean;
+  interval: number;
+  gc: GcView | null;
+  boot: boolean;
+  reading: HostReading | null;
+  state: HostState;
+  running_job: Job | null;
+  actions: ActionView[];
+  // Why the next boot cannot be set now, or null when it can.
+  next_boot_refusal: string | null;
+  // The running and booted system, as its first deployment last read them.
+  system: { current: string | null; booted: string | null; version: string | null; reboot_required: boolean | null } | null;
+  deployments: FlakeUser[];
+}
+
+export interface DeploymentView {
+  id: string;
+  name: string;
+  host: string | null;
+  flake: string;
+  flake_id: string | null;
+  // The host it runs on, by its agent's name.
+  host_name: string | null;
+  // The cache that builds its system, or null when it builds on its own.
+  cache_id: string | null;
+  // The cache whose check evaluates its system in its place, or null when it evaluates on its own.
+  evaluated_by: string | null;
+  configuration: string | null;
+  tags: string[];
+  // The commit or tag evaluation, build and switch use, or null for the branch head.
+  pin: string | null;
+  // The pin the settings name, which the page's pin replaces until reset.
+  configured_pin: string | null;
+  pin_overridden: boolean;
+  // Whether a fresh evaluation is running or due before the drift can be trusted.
+  sync_pending: boolean;
+  // The hosts other than the deployment's own that its jobs run on.
+  agents: { eval: string | null; build: string | null; switch: string | null };
+  // The hosts Build runs on, most preferred first.
+  build_agents: string[];
+  schedule: { build: string | null };
+  auto_switch: boolean;
+  // Whether a switch activates the evaluated closure from the cache rather than rebuilding.
+  direct_on: DirectOn;
+  // How the store is watched, or null when it is not.
+  reading: Reading | null;
+  evaluation: Evaluation;
+  evaluating: boolean;
+  running_job: Job | null;
+  actions: ActionView[];
+  // Why the next boot cannot be set now, or null when it can.
+  // What guards a switch.
+  safety: {
+    pre_switch_checks: string[];
+    magic_rollback: boolean;
+    activation_timeout: number;
+    confirm_timeout: number;
+    health_commands: string[];
+    health_urls: string[];
+    health_period: number;
+    health_timeout: number;
+    inhibit_sleep: boolean;
+    close_nix_lock_holders: boolean;
+  };
+}
+
+export interface FleetView {
+  parallel: number;
+  stages: string[];
+  sync_timeout: number;
+  soak: number;
+  approve_stages: boolean;
+  tags: string[];
+  runs: FleetRun[];
+}
+
+export interface CacheView {
+  id: string;
+  name: string;
+  // The host its next job runs on, picked from hosts.
+  host: string | null;
+  // The hosts it builds on, most preferred first; this server when empty.
+  hosts: string[];
+  flake: string;
+  flake_id: string | null;
+  cache_url: string;
+  interval: number;
+  // When Build all runs daily, and the last slot handled.
+  build_at: string | null;
+  scheduled_build: number | null;
+  // The deployments whose systems it builds.
+  deployments: FlakeUser[];
+  can_push: boolean;
+  // Why Build all cannot run now, or null when it can.
+  build_all_refusal: string | null;
+  reading: CacheReading | null;
+  // The cache server's endpoints, and what they last answered.
+  server_urls: { info: string | null; health: string | null; metrics: string | null };
+  server: CacheServerReading | null;
+  running_job: Job | null;
+  // Each tracked target with where its build is rooted and why each action cannot run on it now.
+  targets: { name: string; installable: string; build_link: string | null; kept_only_in_cache: boolean; refusals: Record<CacheActionId, string | null> }[];
+}

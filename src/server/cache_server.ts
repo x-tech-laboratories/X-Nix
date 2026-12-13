@@ -4,30 +4,11 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { worse, type CacheSettings, type Status } from "./config.ts";
-import type { Message } from "./deployment.ts";
+import { worse, type CacheSettings } from "./config.ts";
+import type { MetricSample, CacheServerReading } from "../shared/api_types.ts";
+export type { MetricSample, CacheServerReading } from "../shared/api_types.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
-
-export interface MetricSample {
-  // The metric's name with its labels, as the server printed them.
-  name: string;
-  value: number;
-}
-
-export interface CacheServerReading {
-  status: Status;
-  checked_epoch: number;
-  messages: Message[];
-  // The fields of `/nix-cache-info`, such as StoreDir and Priority; null when it was not read.
-  info: Record<string, string> | null;
-  // Whether `/health` answered with success; null when it is not asked.
-  healthy: boolean | null;
-  // The sum of `size_metric`'s samples; null when there is none.
-  size_bytes: number | null;
-  // The samples of byte-sized metrics and of `size_metric`.
-  metrics: MetricSample[];
-}
 
 // How the server fetches a URL; tests pass their own.
 export type Fetcher = (url: string, init: { signal: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
@@ -40,7 +21,7 @@ const metrics_shown = 20;
 // ── Parsing ──────────────────────────────────────────────────────────────────
 
 // The `Key: value` lines of a nix-cache-info file.
-export function parse_cache_info(text: string): Record<string, string> {
+function parse_cache_info(text: string): Record<string, string> {
   const fields: Record<string, string> = {};
   for (const line of text.split("\n")) {
     const match = /^([A-Za-z]+):\s*(.*)$/.exec(line.trim());
@@ -72,7 +53,7 @@ function bare_name(sample: MetricSample): string {
 // ── Probing ──────────────────────────────────────────────────────────────────
 
 // Whether the cache names any endpoint to read.
-export function has_server_urls(settings: CacheSettings): boolean {
+function has_server_urls(settings: CacheSettings): boolean {
   return settings.info_url !== null || settings.health_url !== null || settings.metrics_url !== null;
 }
 

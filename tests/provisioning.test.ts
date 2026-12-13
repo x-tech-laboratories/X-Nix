@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { generate_agent_key, parse_private_key, parse_public_key } from "@x-tech-laboratories/x-app/agent/keys";
+import { generate_agent_key, parse_private_key, parse_public_key } from "@x-tech-laboratories/x-app-agent/keys";
 
 import { host_key_check, pinned_ssh_options } from "../src/agent/operations/provision.ts";
 import { run_operation } from "../src/agent/run.ts";

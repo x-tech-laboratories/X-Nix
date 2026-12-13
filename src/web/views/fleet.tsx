@@ -5,12 +5,11 @@ import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
 import { Crumbs, Facts, PageHeading, Section, Stack } from "@x-tech-laboratories/x-app/web/react/layout";
 import { Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
 import { DataTable, type TableColumn } from "@x-tech-laboratories/x-app/web/react/table";
-import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { api, type FleetActionId, type FleetHostState, type FleetOutcome, type FleetRun } from "../api.ts";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { FleetHostBadge, FleetRunBadge } from "../ui.tsx";
-import { error_toast, live } from "./shared.tsx";
+import { live, run_action, plain_toast } from "./shared.tsx";
 
 export const action_labels: Record<FleetActionId, string> = { build: "Build", switch: "Rebuild and switch", reboot: "Reboot" };
 
@@ -42,12 +41,7 @@ export function FleetRunView({ id }: { id: number }) {
   const run = use_resource(() => api<FleetRun>(`/api/fleet/runs/${id}`), [id], live);
 
   const post = async (action: "stop" | "approve", body?: object) => {
-    try {
-      toast((await api<FleetOutcome>(`/api/fleet/runs/${id}/${action}`, "POST", body)).message);
-    } catch (error) {
-      error_toast(error);
-    }
-    await run.reload(true);
+    await run_action<FleetOutcome>(`/api/fleet/runs/${id}/${action}`, { body, done: () => run.reload(true), tell: plain_toast });
   };
 
   const shown = run.data;

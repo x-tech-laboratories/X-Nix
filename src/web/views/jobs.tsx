@@ -8,13 +8,12 @@ import { Crumbs, PageHeading, Section, Stack, Tabs, Tile, Tiles, type Fact } fro
 import { ProgressBar } from "@x-tech-laboratories/x-app/web/react/progress";
 import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
 import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
-import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 import { duration } from "@x-tech-laboratories/x-app/web/format";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useEffect, useMemo, useState } from "react";
 import { plan_tree, type PlannedPath, type PlannedState, type PlanRow } from "../../shared/build_plan.ts";
-import { api, type ActionOutcome, type BuildProgress, type Job, type JobWithOutput } from "../api.ts";
-import { error_toast, JobOwner, JobsTable, live } from "./shared.tsx";
+import { api, type BuildProgress, type Job, type JobWithOutput } from "../api.ts";
+import { JobOwner, JobsTable, live, run_action, plain_toast } from "./shared.tsx";
 
 // The tabs over the job history: every job, or the finished builds with what they made.
 export function JobsTabs({ active }: { active: "jobs" | "builds" }) {
@@ -73,12 +72,7 @@ export function JobView({ id }: { id: number }) {
   }, [state]);
 
   const stop = async () => {
-    try {
-      toast((await api<ActionOutcome>(`/api/jobs/${id}/stop`, "POST")).message);
-    } catch (error) {
-      error_toast(error);
-    }
-    await job.reload(true);
+    await run_action(`/api/jobs/${id}/stop`, { done: () => job.reload(true), tell: plain_toast });
   };
 
   const force_start = () => confirm_dialog({
@@ -86,12 +80,7 @@ export function JobView({ id }: { id: number }) {
     message: `Start job ${id} now? Every other evaluation, update, check, build and push on ${job.data?.agent ?? "this server"} is frozen until it ends, then resumes.`,
     confirm_label: "Force start",
     run: async () => {
-      try {
-        toast((await api<ActionOutcome>(`/api/jobs/${id}/force-start`, "POST")).message);
-      } catch (error) {
-        error_toast(error);
-      }
-      await job.reload(true);
+      await run_action(`/api/jobs/${id}/force-start`, { done: () => job.reload(true), tell: plain_toast });
     },
   });
   // A held Build and a switch waiting to build say so in their progress until they start.

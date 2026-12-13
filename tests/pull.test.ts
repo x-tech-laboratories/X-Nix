@@ -6,7 +6,7 @@ import { join } from "node:path";
 import fastify, { type FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { LongRuns } from "@x-tech-laboratories/x-app/agent/long_runs";
+import type { LongRuns } from "@x-tech-laboratories/x-app-agent/long_runs";
 import { LocalAgent } from "@x-tech-laboratories/x-app/server/agents/local";
 import { register_agent_route } from "@x-tech-laboratories/x-app/server/agents/route";
 

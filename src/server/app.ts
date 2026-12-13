@@ -7,227 +7,29 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { register_agent_route } from "@x-tech-laboratories/x-app/server/agents/route";
 import { register_webhook_route as register_forge_route } from "@x-tech-laboratories/x-app/server/forge_webhook";
 
-import { agent_gone_epoch, agent_statuses, server_key_view, type Hub, type ServerKeyView } from "./agents/hub.ts";
+import { agent_gone_epoch, agent_statuses, server_key_view, type Hub } from "./agents/hub.ts";
 import { started_by } from "./auth.ts";
 import { download_refusal, locate_product, product_stream } from "./builds.ts";
-import { cache_action_ids, type Cache, type CacheActionId, type CacheReading } from "./cache.ts";
-import type { CacheServerReading } from "./cache_server.ts";
-import { type DeploymentSettings, type DirectOn, type TimeOfDay } from "./config.ts";
-import { action_ids, type ActionId, type Deployment, type Evaluation, type Reading } from "./deployment.ts";
-import type { Flake, FlakeReading, UpdateOutcome } from "./flake.ts";
-import { host_action_ids, type Host, type HostActionId, type HostReading, type HostState } from "./host.ts";
-import type { FleetRequest, FleetRun } from "./fleet.ts";
+import { cache_action_ids, type Cache, type CacheActionId } from "./cache.ts";
+import { type DeploymentSettings, type TimeOfDay } from "./config.ts";
+import { action_ids, type ActionId, type Deployment } from "./deployment.ts";
+import type { Flake } from "./flake.ts";
+import { host_action_ids, type Host, type HostActionId } from "./host.ts";
+import type { FleetRequest } from "./fleet.ts";
 import type { Poller } from "./poller.ts";
 import { build_link, targets } from "./nixos/attic.ts";
 import { pushes_to_github } from "./nixos/commands.ts";
 import { github_repository } from "./nixos/flake.ts";
 import { collect_command } from "./nixos/garbage.ts";
 import { agent_snippet, media_formats, parse_install_request, type MediaFormat } from "./nixos/provision.ts";
-import type { InstallView, MediaView, ProvisionedAgentView } from "./provisioning.ts";
-import { metric_names, sample_retention_in_seconds, type BuildRecord, type EventRow, type Job, type JobKind, type Metric, type Sample, type Store } from "./store.ts";
+import { metric_names, sample_retention_in_seconds, type EventRow, type Job, type JobKind, type Metric, type Sample, type Store } from "./store.ts";
 import { agent_runs, forget_agent_run, stop_agent_run, stop_job, type AgentRunView } from "./runs.ts";
 import type { NixWorld } from "./services.ts";
 import { coverage_entry, drift_entry, type CoverageEntry, type DriftEntry } from "./summaries.ts";
+import type { ProvisioningView, BuildsAnswer, HealthAnswer, FlakeView, HostView, DeploymentView, FleetView, CacheView } from "../shared/api_types.ts";
+export type { ProvisioningView, BuildsAnswer, HealthAnswer, ActionView, FlakeUser, FlakeView, GcView, HostView, DeploymentView, FleetView, CacheView } from "../shared/api_types.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
-
-export interface ProvisioningView {
-  own_host: string;
-  // Why no install can start, or null when one can.
-  install_refusal: string | null;
-  install_agent: string | null;
-  ssh_key: string | null;
-  agent_key_path: string;
-  media_root_dir: string;
-  // What the new host's configuration needs for its agent, with its name left as a placeholder.
-  agent_snippet: string;
-  // The server's public key, which every agent lists to check the server, or null when the server signs nothing.
-  server_key: ServerKeyView | null;
-  installs: InstallView[];
-  media: MediaView[];
-  provisioned_agents: ProvisionedAgentView[];
-}
-
-export interface BuildsAnswer {
-  builds: BuildRecord[];
-  // Every deployment or cache with a build, and the targets each built, for the page's filters.
-  targets: { owner_id: string; target: string }[];
-}
-
-export interface HealthAnswer {
-  name: string;
-  version: string;
-  server_name: string;
-  started_epoch: number;
-}
-
-export interface ActionView {
-  id: ActionId;
-  label: string;
-  // Why it cannot run now, or null when it can.
-  refusal: string | null;
-  // The question a person answers before it runs, or null for none.
-  confirm: string | null;
-}
-
-// What names a flake: a deployment or a cache.
-export interface FlakeUser {
-  id: string;
-  name: string;
-}
-
-export interface FlakeView {
-  id: string;
-  name: string;
-  host: string | null;
-  url: string;
-  interval: number;
-  // When the daily update runs, and the last slot handled.
-  update_at: string | null;
-  scheduled_update: number | null;
-  // Why Update cannot run now, or null when it can.
-  update_refusal: string | null;
-  // The repository an update pushes to, or null when it writes a local checkout or cannot update.
-  pushes_to: string | null;
-  commit_author: string;
-  commit_message: string;
-  max_input_age: number | null;
-  reading: FlakeReading | null;
-  last_update: UpdateOutcome | null;
-  running_job: Job | null;
-  deployments: FlakeUser[];
-  caches: FlakeUser[];
-}
-
-// How the store is watched: its units, path, limits and the collection Collect Garbage runs.
-export interface GcView {
-  unit: string;
-  timer: string;
-  store: string;
-  max_age: number;
-  warning: number | null;
-  threshold: number | null;
-  command: string;
-  // When X-Nix collects each day, as "HH:MM", or null when the timer does.
-  collect_at: string | null;
-}
-
-export interface HostView {
-  name: string;
-  display_name: string;
-  // Whether it is the server's own host served by the server itself, which needs no agent.
-  own: boolean;
-  agent_key: boolean;
-  // Its agent's connection, with whether every message to it is signed with the server's key, or null when it is not connected.
-  agent: { agent_version: string; connected_epoch: number; signed_messages: boolean } | null;
-  // Since when its agent has not been connected, or null while it is or when that is not known.
-  agent_gone_epoch: number | null;
-  // Whether its last wake failed and its agent has not dialled in since.
-  wake_failed: boolean;
-  wake: { mac: string; broadcast: string; via: string | null; timeout: number } | null;
-  keep_awake: boolean;
-  interval: number;
-  gc: GcView | null;
-  boot: boolean;
-  reading: HostReading | null;
-  state: HostState;
-  running_job: Job | null;
-  actions: ActionView[];
-  // Why the next boot cannot be set now, or null when it can.
-  next_boot_refusal: string | null;
-  // The running and booted system, as its first deployment last read them.
-  system: { current: string | null; booted: string | null; version: string | null; reboot_required: boolean | null } | null;
-  deployments: FlakeUser[];
-}
-
-export interface DeploymentView {
-  id: string;
-  name: string;
-  host: string | null;
-  flake: string;
-  flake_id: string | null;
-  // The host it runs on, by its agent's name.
-  host_name: string | null;
-  // The cache that builds its system, or null when it builds on its own.
-  cache_id: string | null;
-  // The cache whose check evaluates its system in its place, or null when it evaluates on its own.
-  evaluated_by: string | null;
-  configuration: string | null;
-  tags: string[];
-  // The commit or tag evaluation, build and switch use, or null for the branch head.
-  pin: string | null;
-  // The pin the settings name, which the page's pin replaces until reset.
-  configured_pin: string | null;
-  pin_overridden: boolean;
-  // Whether a fresh evaluation is running or due before the drift can be trusted.
-  sync_pending: boolean;
-  // The hosts other than the deployment's own that its jobs run on.
-  agents: { eval: string | null; build: string | null; switch: string | null };
-  // The hosts Build runs on, most preferred first.
-  build_agents: string[];
-  schedule: { build: string | null };
-  auto_switch: boolean;
-  // Whether a switch activates the evaluated closure from the cache rather than rebuilding.
-  direct_on: DirectOn;
-  // How the store is watched, or null when it is not.
-  reading: Reading | null;
-  evaluation: Evaluation;
-  evaluating: boolean;
-  running_job: Job | null;
-  actions: ActionView[];
-  // Why the next boot cannot be set now, or null when it can.
-  // What guards a switch.
-  safety: {
-    pre_switch_checks: string[];
-    magic_rollback: boolean;
-    activation_timeout: number;
-    confirm_timeout: number;
-    health_commands: string[];
-    health_urls: string[];
-    health_period: number;
-    health_timeout: number;
-    inhibit_sleep: boolean;
-    close_nix_lock_holders: boolean;
-  };
-}
-
-export interface FleetView {
-  parallel: number;
-  stages: string[];
-  sync_timeout: number;
-  soak: number;
-  approve_stages: boolean;
-  tags: string[];
-  runs: FleetRun[];
-}
-
-export interface CacheView {
-  id: string;
-  name: string;
-  // The host its next job runs on, picked from hosts.
-  host: string | null;
-  // The hosts it builds on, most preferred first; this server when empty.
-  hosts: string[];
-  flake: string;
-  flake_id: string | null;
-  cache_url: string;
-  interval: number;
-  // When Build all runs daily, and the last slot handled.
-  build_at: string | null;
-  scheduled_build: number | null;
-  // The deployments whose systems it builds.
-  deployments: FlakeUser[];
-  can_push: boolean;
-  // Why Build all cannot run now, or null when it can.
-  build_all_refusal: string | null;
-  reading: CacheReading | null;
-  // The cache server's endpoints, and what they last answered.
-  server_urls: { info: string | null; health: string | null; metrics: string | null };
-  server: CacheServerReading | null;
-  running_job: Job | null;
-  // Each tracked target with where its build is rooted and why each action cannot run on it now.
-  targets: { name: string; installable: string; build_link: string | null; kept_only_in_cache: boolean; refusals: Record<CacheActionId, string | null> }[];
-}
 
 const action_labels: Record<ActionId, string> = {
   build: "Build", switch: "Rebuild and switch", reboot: "Reboot",
@@ -243,7 +45,6 @@ const confirmations: Partial<Record<ActionId, (name: string) => string>> = {
 
 const package_file = fileURLToPath(new URL("../../package.json", import.meta.url));
 
-
 // ── Samples ──────────────────────────────────────────────────────────────────
 
 // The spans samples are averaged over, each a whole share of a day so a chart's daily buckets take whole spans.
@@ -253,7 +54,7 @@ const sample_buckets_in_seconds = [300, 900, 1800, 3600, 7200, 10_800, 21_600, 4
 const points_per_series = 500;
 
 // The most samples one answer holds, the newest kept, whatever the period and the number of hosts.
-export const max_samples_answered = 100_000;
+const max_samples_answered = 100_000;
 
 // The shortest span that keeps a period to the points a chart shows, so a month of five-minute readings of every host
 // is not sent whole.

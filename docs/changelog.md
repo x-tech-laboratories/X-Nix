@@ -12,6 +12,13 @@ version.
 
 ### 2026-12-12
 
+- test: raise the coverage floor to 79% of lines and 76% of statements
+- refactor(nix): give the server's and the agent's modules one runtime.nix for the path, system user, network wait and sudo rule file their services share
+- refactor(web): post every action through one run_action, and draw the deployment's and the host's actions with one ActionButton
+- refactor: declare the shapes the server keeps and answers its page with once, in src/shared/api_types.ts, rather than again by hand in the page
+- refactor: build the agent tests' contexts and the orbit deployment's settings from shared test helpers, and import the agent package as x-app-agent rather than through X-App's forwarding modules
+- refactor: launch, record and follow every owner's jobs through one launch_job, record_failed_job and follow_job in runs.ts, rather than five copies
+- refactor: share the copied clip, colour, store path name, number and file reading helpers, drop dead code, and keep exports no other file uses private to their module
 - feat(jobs): Force start a job waiting for its host, freezing the host's other evaluations and builds, with the Nix daemon's processes building for them, until it ends
 - perf(switch): a switch on the host that builds its own system activates the evaluated system when its store or the cache already holds it, instead of evaluating and building the flake again
 - test: raise the coverage floor to 70% of branches

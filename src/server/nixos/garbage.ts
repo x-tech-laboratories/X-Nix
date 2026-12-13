@@ -13,42 +13,14 @@ import { format_age, format_duration } from "@x-tech-laboratories/x-app/duration
 
 import { level_of_status, worse, type GcSettings, type Status } from "../config.ts";
 import { latest_slot, type Message } from "../deployment.ts";
-import { parsable_line, read_facts, type GcFields, type Profile } from "../../shared/facts.ts";
+import { parsable_line, read_facts, type GcFields } from "../../shared/facts.ts";
 import { show_argv, type Argv, type Operation } from "../../shared/operations.ts";
+import type { StoreReading, Collection } from "../../shared/api_types.ts";
+export type { StoreReading, Collection } from "../../shared/api_types.ts";
 
 export type { GcFields, Profile } from "../../shared/facts.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
-
-// One collection, from the journal or from a job X-Nix ran.
-export interface Collection {
-  epoch: number;
-  succeeded: boolean;
-  deleted: number | null;
-  freed_bytes: number | null;
-  error: string | null;
-}
-
-// What the last cycle read of the host's store and made of it.
-export interface StoreReading {
-  status: Status;
-  checked_epoch: number;
-  messages: Message[];
-  store: string;
-  size_bytes: number | null;
-  used_bytes: number | null;
-  avail_bytes: number | null;
-  used_percent: number | null;
-  paths: number | null;
-  roots: number | null;
-  profiles: Profile[];
-  generations: number | null;
-  oldest_generation_epoch: number | null;
-  collecting: boolean;
-  timer_loaded: boolean;
-  timer_active: boolean;
-  next_epoch: number | null;
-}
 
 // A count may not start inside a longer run of digits, and every run is bounded, so a hostile line is matched in linear time.
 const summary_pattern = /(?<!\d)(\d{1,20})\s{1,20}store paths deleted,\s{1,20}([\d.]{1,32})\s{0,20}(\w{1,16})\s{1,20}freed/;
@@ -142,7 +114,7 @@ export function finished_collection(output: string, succeeded: boolean, error: s
 // ── Command ──────────────────────────────────────────────────────────────────
 
 // The same collection the timer runs.
-export function collect_argv(gc: GcSettings, require_sudo: boolean): Argv {
+function collect_argv(gc: GcSettings, require_sudo: boolean): Argv {
   return [...(require_sudo ? ["sudo", "-n"] : []), gc.gc_bin, ...gc.gc_args];
 }
 
@@ -265,7 +237,7 @@ export function format_bytes(bytes: number): string {
 }
 
 // Nix's rendered "44.4 GiB" yield as bytes.
-export function bytes_from(amount: string, unit: string): number | null {
+function bytes_from(amount: string, unit: string): number | null {
   const factor = size_units[unit.toLowerCase()];
   const value = Number(amount);
   return factor === undefined || !Number.isFinite(value) ? null : value * factor;

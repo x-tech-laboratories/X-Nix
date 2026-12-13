@@ -1,5 +1,9 @@
 // Reads flake references and the JSON `nix flake metadata` prints.
 
+import { finite_number } from "../../shared/text.ts";
+import type { InputRemote, LockedInput } from "../../shared/api_types.ts";
+export type { InputRemote, LockedInput } from "../../shared/api_types.ts";
+
 // ── References ───────────────────────────────────────────────────────────────
 
 const local_schemes = ["path:", "git+file://", "file://"];
@@ -146,23 +150,6 @@ export interface FlakeMetadata {
   inputs: LockedInput[];
 }
 
-export interface LockedInput {
-  name: string;
-  // Where it comes from, such as github:NixOS/nixpkgs, or the input it follows, such as nixpkgs.
-  source: string | null;
-  follows: string | null;
-  revision: string | null;
-  last_modified_epoch: number | null;
-  // The Git remote and ref the input follows, or null for one that follows nothing a remote can be asked about.
-  remote?: InputRemote | null;
-}
-
-export interface InputRemote {
-  url: string;
-  // The branch or tag, or null for the remote's default branch.
-  ref: string | null;
-}
-
 export function parse_metadata(raw: string): FlakeMetadata | null {
   const data = as_object(parse_json(raw));
   if (data === null || Object.keys(data).length === 0) return null;
@@ -171,7 +158,7 @@ export function parse_metadata(raw: string): FlakeMetadata | null {
   return {
     // An uncommitted local checkout has no `rev`, only a `dirtyRev`.
     revision: text(data.revision) ?? text(locked.rev) ?? text(locked.dirtyRev),
-    last_modified_epoch: number(data.lastModified) ?? number(locked.lastModified),
+    last_modified_epoch: finite_number(data.lastModified) ?? finite_number(locked.lastModified),
     oldest_input: oldest.name,
     inputs_last_modified_epoch: oldest.epoch,
     inputs: root_inputs(as_object(data.locks) ?? {}),
@@ -187,7 +174,7 @@ function root_inputs(locks: Record<string, unknown>): LockedInput[] {
     if (Array.isArray(target)) return { name, source: null, follows: target.join("/"), revision: null, last_modified_epoch: null, remote: null };
     const node = as_object(nodes[String(target)]);
     const locked = as_object(node?.locked) ?? {};
-    const stamp = number(locked.lastModified);
+    const stamp = finite_number(locked.lastModified);
     return {
       name, source: source_of(locked), follows: null, revision: text(locked.rev), last_modified_epoch: stamp === null ? null : Math.floor(stamp),
       remote: remote_of(as_object(node?.original) ?? {}),
@@ -196,7 +183,7 @@ function root_inputs(locks: Record<string, unknown>): LockedInput[] {
 }
 
 // The remote an input's original reference follows; one pinned to a commit, a path, a tarball or a registry name follows none.
-export function remote_of(original: Record<string, unknown>): InputRemote | null {
+function remote_of(original: Record<string, unknown>): InputRemote | null {
   if (text(original.rev) !== null) return null;
   const type = text(original.type);
   const ref = text(original.ref);
@@ -242,7 +229,7 @@ function oldest_input(locks: Record<string, unknown>): { name: string | null; ep
   let oldest: { name: string | null; epoch: number | null } = { name: null, epoch: null };
   for (const [name, node] of Object.entries(nodes)) {
     if (name === root) continue;
-    const stamp = number(as_object(as_object(node)?.locked)?.lastModified);
+    const stamp = finite_number(as_object(as_object(node)?.locked)?.lastModified);
     if (stamp !== null && (oldest.epoch === null || stamp < oldest.epoch)) oldest = { name, epoch: Math.floor(stamp) };
   }
   return oldest;
@@ -266,6 +253,3 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-function number(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}

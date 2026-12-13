@@ -16,14 +16,11 @@ import {
   accepted_prefix, command_marker_token, marker_token_of, markers_mark, one_line, quote_markers, with_marker_token, type KeptAwakeOperation, type Operation,
   type ProgramsOperation, type SwitchOperation,
 } from "../src/shared/operations.ts";
-import { host_values, target_closure } from "./fake_agent.ts";
+import { orbit_settings, target_closure } from "./fake_agent.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
-function settings(values: Record<string, unknown> = {}) {
-  const [own, of_host] = host_values(values);
-  return deployment_settings({ id: "orbit-deploy", flake: "/etc/nixos", ...own }, 0, undefined, () => host_settings({ id: "orbit", ...of_host }));
-}
+const settings = orbit_settings;
 
 // The switch inside any inhibitor.
 function switch_of(operation: Operation): SwitchOperation {

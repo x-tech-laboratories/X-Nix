@@ -282,6 +282,12 @@ export function from_flake(store: Store, deployment_id: string, system = current
   store.save_evaluation(deployment_id, { ...store.evaluation<Record<string, unknown>>(deployment_id), flake_system: { system, revision } });
 }
 
+// The orbit-deploy deployment's settings on the host orbit, with the test's values split between them as host_values does.
+export function orbit_settings(values: Record<string, unknown> = {}) {
+  const [own, of_host] = host_values(values);
+  return deployment_settings({ id: "orbit-deploy", flake: "/etc/nixos", ...own }, 0, undefined, () => host_settings({ id: "orbit", ...of_host }));
+}
+
 // Splits test values into the deployment's and its host's, as inhibit_sleep is the host's keep_awake.
 export function host_values(values: Record<string, unknown>): [deployment: Record<string, unknown>, host: Record<string, unknown>] {
   const deployment: Record<string, unknown> = {};
