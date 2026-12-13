@@ -4,9 +4,8 @@ import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
 import { Facts, Section, Tile, Tiles } from "@x-tech-laboratories/x-app/web/react/layout";
 import { Empty } from "@x-tech-laboratories/x-app/web/react/states";
 import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
-import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
-import { api, type ActionOutcome, type Boot, type BootEntry, type Host, type Job } from "../api.ts";
-import { error_toast, JobsTable } from "./shared.tsx";
+import { api, type Boot, type BootEntry, type Host, type Job } from "../api.ts";
+import { JobsTable, run_action, good_toast } from "./shared.tsx";
 
 const loader_names: Record<Boot["loader"], string> = { "systemd-boot": "systemd-boot", grub: "GRUB", efi: "EFI firmware", none: "None found" };
 
@@ -40,13 +39,7 @@ export function BootTab({ host, jobs, refresh }: { host: Host; jobs: Job[] | nul
 
 function EntriesTable({ host, boot, refresh }: { host: Host; boot: Boot; refresh: () => void }) {
   const set_next = async (entry: BootEntry, reboot: boolean) => {
-    try {
-      const outcome = await api<ActionOutcome>(`/api/hosts/${encodeURIComponent(host.name)}/next-boot`, "POST", { entry: entry.id, reboot });
-      toast(outcome.message, { tone: "good" });
-    } catch (error) {
-      error_toast(error);
-    }
-    refresh();
+    await run_action(`/api/hosts/${encodeURIComponent(host.name)}/next-boot`, { body: { entry: entry.id, reboot }, done: refresh, tell: good_toast });
   };
   const refusal = host.next_boot_refusal;
 

@@ -11,11 +11,11 @@ import { age, bytes, duration } from "@x-tech-laboratories/x-app/web/format";
 import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { Fragment } from "react";
-import { api, type ActionOutcome, type BuildAllOutcome, type Cache, type CacheActionId, type EventRow, type Job, type Sample as HistorySample, type Status, type TargetRow } from "../api.ts";
+import { api, type BuildAllOutcome, type Cache, type CacheActionId, type EventRow, type Job, type Sample as HistorySample, type Status, type TargetRow } from "../api.ts";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { StatusBadge } from "../ui.tsx";
 import { load_samples, points_of } from "./charts.tsx";
-import { error_toast, FlakeLink, job_toast, JobsTable, MessagesList, live, short_revision } from "./shared.tsx";
+import { FlakeLink, JobsTable, MessagesList, live, short_revision, run_action } from "./shared.tsx";
 
 const status_tones: Record<Status, string> = { online: "good", info: "good", unavailable: "warn", warning: "warn", failed: "bad" };
 
@@ -91,23 +91,11 @@ export function CacheView({ id }: { id: string }) {
   };
 
   const run_build_all = async () => {
-    try {
-      const outcome = await api<ActionOutcome>(`${path}/build-all`, "POST");
-      job_toast(outcome.message, outcome.job_id);
-    } catch (error) {
-      error_toast(error);
-    }
-    await page.reload(true);
+    await run_action(`${path}/build-all`, { done: () => page.reload(true) });
   };
 
-  const run_action = async (name: string, action: CacheActionId) => {
-    try {
-      const outcome = await api<ActionOutcome>(`${path}/targets/${encodeURIComponent(name)}/${action}`, "POST");
-      job_toast(outcome.message, outcome.job_id);
-    } catch (error) {
-      error_toast(error);
-    }
-    await page.reload(true);
+  const run_target = async (name: string, action: CacheActionId) => {
+    await run_action(`${path}/targets/${encodeURIComponent(name)}/${action}`, { done: () => page.reload(true) });
   };
 
   const pushed_note = (shown: Cache) => (shown.can_push ? " What it builds is pushed to the cache." : "");
@@ -129,9 +117,9 @@ export function CacheView({ id }: { id: string }) {
               message: `Build ${row.name} from the latest flake now?${pushed_note(shown)}`,
               confirm_label: "Build",
               danger: true,
-              run: () => run_action(row.name, "build"),
+              run: () => run_target(row.name, "build"),
             })}>Build</button>
-            {shown.can_push && <button className="small" disabled={refusals.push !== null} title={refusals.push ?? undefined} onClick={() => void run_action(row.name, "push")}>Push</button>}
+            {shown.can_push && <button className="small" disabled={refusals.push !== null} title={refusals.push ?? undefined} onClick={() => void run_target(row.name, "push")}>Push</button>}
           </div>
         );
       } },

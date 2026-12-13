@@ -11,9 +11,9 @@ import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 import { age, bytes } from "@x-tech-laboratories/x-app/web/format";
 import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { link } from "@x-tech-laboratories/x-app/web/router";
-import { api, type ActionOutcome, type Deployment, type DiffOutcome, type EventRow, type Generation, type GenerationSize, type Job } from "../api.ts";
+import { api, type Deployment, type DiffOutcome, type EventRow, type Generation, type GenerationSize, type Job } from "../api.ts";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
-import { DiffView, drift_state, error_toast, FlakeLink, job_toast, JobsTable, MessagesList, TagChips } from "./shared.tsx";
+import { DiffView, drift_state, error_toast, FlakeLink, JobsTable, MessagesList, TagChips, run_action, good_toast } from "./shared.tsx";
 
 // ── Tab ──────────────────────────────────────────────────────────────────────
 
@@ -108,12 +108,7 @@ function SystemTiles({ deployment }: { deployment: Deployment }) {
 // The commit or tag the deployment is fixed at, saved once the field is left or Enter is pressed, with buttons to follow the head or go back to the settings.
 function PinForm({ deployment, done }: { deployment: Deployment; done: () => void }) {
   const send = async (body: { pin?: string | null; reset?: boolean }) => {
-    try {
-      toast((await api<ActionOutcome>(`/api/deployments/${encodeURIComponent(deployment.id)}/pin`, "POST", body)).message, { tone: "good" });
-    } catch (error) {
-      error_toast(error);
-    }
-    done();
+    await run_action(`/api/deployments/${encodeURIComponent(deployment.id)}/pin`, { body, done, tell: good_toast });
   };
   const where = deployment.pin_overridden ? "set here" : "from the settings";
   return (
@@ -244,13 +239,7 @@ function GenerationsTable({ deployment, generations, done }: { deployment: Deplo
     confirm_label: "Roll back",
     danger: true,
     run: async () => {
-      try {
-        const outcome = await api<ActionOutcome>(`/api/deployments/${encodeURIComponent(deployment.id)}/rollback`, "POST", { generation: generation.generation });
-        job_toast(outcome.message, outcome.job_id);
-      } catch (error) {
-        error_toast(error);
-      }
-      done();
+      await run_action(`/api/deployments/${encodeURIComponent(deployment.id)}/rollback`, { body: { generation: generation.generation }, done });
     },
   });
   return (

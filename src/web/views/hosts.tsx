@@ -15,7 +15,7 @@ import { current_route, link } from "@x-tech-laboratories/x-app/web/router";
 import { toggled, with_range } from "@x-tech-laboratories/x-app/web/selection";
 import { useState } from "react";
 import {
-  api, type ActionOutcome, type AgentRun, type Deployment, type EventRow, type Fleet, type FleetActionId, type FleetOutcome, type Host, type Job, type ProvisionedAgent, type Provisioning,
+  api, type AgentRun, type Deployment, type EventRow, type Fleet, type FleetActionId, type FleetOutcome, type Host, type Job, type ProvisionedAgent, type Provisioning,
   type Sample,
 } from "../api.ts";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
@@ -24,9 +24,7 @@ import { StatusBadge } from "../ui.tsx";
 import { BootTab, load_boot } from "./boot.tsx";
 import { load_samples, points_of } from "./charts.tsx";
 import { action_labels, RunsTable } from "./fleet.tsx";
-import {
-  ActionButton, error_toast, HostActionButton, live, short_revision, TagChips, WaitingOn,
-} from "./shared.tsx";
+import { ActionButton, error_toast, live, short_revision, TagChips, WaitingOn, run_action, good_toast, plain_toast } from "./shared.tsx";
 import { last_collection_tone, load_store, store_used_color, StoreTab } from "./store.tsx";
 import { GenerationsSection, load_system, SystemTab, type SystemData } from "./system.tsx";
 
@@ -62,17 +60,15 @@ export function HostsView() {
   };
 
   const run = async (action: FleetActionId) => {
-    try {
-      const outcome = await api<FleetOutcome>("/api/fleet/runs", "POST", {
+    await run_action<FleetOutcome>("/api/fleet/runs", {
+      body: {
         action, ids: picked, staged,
         stages: staged ? stages_text.split("\n").map((line) => line.trim()).filter(Boolean) : undefined,
         parallel: parallel === "" ? undefined : Number(parallel),
-      });
-      toast(outcome.message, { tone: "good", link: outcome.run === null ? null : { href: link(["fleet", String(outcome.run.id)]), text: "Follow it" } });
-    } catch (error) {
-      error_toast(error);
-    }
-    await loaded.reload(true);
+      },
+      done: () => loaded.reload(true),
+      tell: (outcome) => toast(outcome.message, { tone: "good", link: outcome.run === null ? null : { href: link(["fleet", String(outcome.run.id)]), text: "Follow it" } }),
+    });
   };
 
   const ask = (action: FleetActionId) => {
@@ -247,8 +243,8 @@ export function HostView({ name, asked }: { name: string; asked: HostTab | null 
         actions={shown && <>
           <button onClick={() => void run_refresh()}>Check now</button>
           {/* A deployment's Reboot reboots its host, so only the host's shows. */}
-          {deployment?.actions.filter((action) => action.id !== "reboot").map((action) => <ActionButton key={action.id} deployment={deployment} action={action} done={refresh} />)}
-          {shown.host.actions.map((action) => <HostActionButton key={action.id} host={shown.host} action={action} done={refresh} />)}
+          {deployment?.actions.filter((action) => action.id !== "reboot").map((action) => <ActionButton key={action.id} action={action} name={deployment.name} actions_path={`/api/deployments/${encodeURIComponent(deployment.id)}/actions`} compare={`/api/deployments/${encodeURIComponent(deployment.id)}/diff`} done={refresh} />)}
+          {shown.host.actions.map((action) => <ActionButton key={action.id} action={action} name={shown.host.display_name} actions_path={`/api/hosts/${encodeURIComponent(shown.host.name)}/actions`} done={refresh} />)}
         </>}
       />
       {shown
@@ -305,12 +301,7 @@ function MachineTab({ host, data, refresh }: { host: Host; data: MachineData; re
 // The long runs on the host's agent: those a job follows link to it, and one nothing follows can be stopped or removed.
 function AgentRunsTable({ host, runs, refresh }: { host: Host; runs: AgentRun[]; refresh: () => void }) {
   const act = async (run: AgentRun, action: "stop" | "forget") => {
-    try {
-      toast((await api<ActionOutcome>(`/api/hosts/${encodeURIComponent(host.name)}/runs/${encodeURIComponent(run.run_id)}/${action}`, "POST")).message);
-    } catch (error) {
-      error_toast(error);
-    }
-    refresh();
+    await run_action(`/api/hosts/${encodeURIComponent(host.name)}/runs/${encodeURIComponent(run.run_id)}/${action}`, { done: refresh, tell: plain_toast });
   };
   const followed = (run: AgentRun) => run.job !== null && run.job.state === "running";
   return (
@@ -386,12 +377,7 @@ export function forget_key(agent: ProvisionedAgent, done: () => void): void {
     confirm_label: "Forget",
     danger: true,
     run: async () => {
-      try {
-        toast((await api<ActionOutcome>(`/api/provisioning/agents/${encodeURIComponent(agent.host)}/forget`, "POST")).message, { tone: "good" });
-      } catch (error) {
-        error_toast(error);
-      }
-      done();
+      await run_action(`/api/provisioning/agents/${encodeURIComponent(agent.host)}/forget`, { done, tell: good_toast });
     },
   });
 }
