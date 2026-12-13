@@ -88,7 +88,9 @@ async function kept_awake(context: Context, operation: KeptAwakeOperation): Prom
 async function timed(context: Context, operation: TimedOperation): Promise<number> {
   const controller = new AbortController();
   const forward = () => controller.abort();
-  context.signal.addEventListener("abort", forward, { once: true });
+  // A run stopped before this operation began is stopped at once, as no abort event comes for it.
+  if (context.signal.aborted) controller.abort();
+  else context.signal.addEventListener("abort", forward, { once: true });
   let timed_out = false;
   const timer = setTimeout(() => {
     timed_out = true;

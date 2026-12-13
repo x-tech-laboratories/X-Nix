@@ -249,6 +249,20 @@ describe("a job on a host that sleeps", () => {
   });
 });
 
+describe("a timed operation", () => {
+  it("stops at once when its run was stopped before it began", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const sink = { write: () => {} };
+    const context: Context = { out: sink, err: sink, signal: controller.signal, own_groups: false, log: false, stdin: null, program: spawn_program };
+    const started = Date.now();
+
+    await perform(context, { kind: "timed", seconds: 60, operation: { kind: "programs", steps: [{ argv: ["sleep", "5"] }] } });
+
+    expect(Date.now() - started).toBeLessThan(3000);
+  }, 10_000);
+});
+
 // ── Config ───────────────────────────────────────────────────────────────────
 
 describe("wake-on-LAN settings", () => {
