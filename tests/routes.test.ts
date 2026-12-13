@@ -67,7 +67,7 @@ describe("X-Nix's routes", () => {
   });
 
   it("answer 503 saying X-Nix is still starting while the services have not started", async () => {
-    const { app, services } = await starting_server();
+    const { app } = await starting_server();
     const cookie = await signed_in_cookie(app);
 
     const deployments = await app.inject({ method: "GET", url: "/api/deployments", headers: { cookie } });
@@ -78,8 +78,13 @@ describe("X-Nix's routes", () => {
     expect(deployments.body).toContain("X-Nix is still starting; try again in a moment.");
     expect(health.statusCode).toBe(503);
     expect([ready.statusCode, ready.json()]).toEqual([503, { ready: false, problems: ["X-Nix is still starting; try again in a moment."], last_tick_epoch: null }]);
-    // Closing the server closes the webhook through the services, which only answer once they have started.
-    services.own = {};
+  });
+
+  it("close before the services have started, with no webhook to close", async () => {
+    const { app } = await starting_server();
+    server = null;
+
+    await expect(app.close()).resolves.toBeUndefined();
   });
 });
 

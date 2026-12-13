@@ -252,7 +252,13 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   // A push before the services started, or with no secret, is refused, and the forge sends it again.
   await register_forge_route(app, {
     receive: (address, headers, body) => world().webhook?.receive(address, headers, body) ?? { status: 404, body: { message: "The push webhook is off" } },
-    close: () => world().webhook?.close(),
+    close: () => {
+      try {
+        world().webhook?.close();
+      } catch {
+        // A server closed before its services started has no webhook to close.
+      }
+    },
   });
 
   const find = (id: string, reply: FastifyReply): Deployment | null => {

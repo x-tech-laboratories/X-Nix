@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-13
 
+- fix(server): close a server stopped before its services started, rather than failing on the webhook it does not have yet
 - test: draw the pages' views from their loaders' answers, covering the hosts, boot, store, system, caches, flakes, jobs, builds, fleet, provisioning and overview views
 - test: cover the route table's schemas and open paths, live build progress, retention, the services' start-up and the agent's entry points
 - test: let the tests make a switch and its watchdog look for their outcome every 20 ms rather than every 2 s and 1 s, so the switch tests take 4 s rather than 23 s
