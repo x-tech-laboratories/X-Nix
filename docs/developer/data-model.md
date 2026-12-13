@@ -27,12 +27,15 @@ Despite its name, this is the state of **every owner**: deployments (by id), fla
 
 | Owner        | `evaluation` holds                                            | `reading` holds                     |
 | ------------ | ------------------------------------------------------------- | ----------------------------------- |
-| Deployment   | `Evaluation`: the target store path, eval and metadata errors, flake revision, the host that read it (`evaluated_on`) and ages, drift start, the auto-switch target, handled schedule slots, a pin override, the last package diff, a waiting switch (`switch_wait`), the revision it has run in sync with since when (`in_sync`), the revision its last switch failed at (`switch_failure`), and the target an automatic switch was last held for (`auto_switch_held`). | `Reading`: status, messages, running/booted system, generation, version, last switch, in sync, reboot required. |
+| Deployment   | `Evaluation`: the target store path, eval and metadata errors, flake revision, the host that read it (`evaluated_on`) and ages, drift start, the auto-switch target, handled schedule slots, a pin override, the last package diff, a waiting switch (`switch_wait`), the revision it has run in sync with since when (`in_sync`), the revision its last switch failed at (`switch_failure`), the target an automatic switch was last held for (`auto_switch_held`), and the operation it last evaluated with (`evaluated_operation`). | `Reading`: status, messages, running/booted system, generation, version, last switch, in sync, reboot required. |
 | Host         | `HostState`: the last collection seen, the last daily collection slot. | `HostReading`: status, the store reading, the boot entries. |
 | Flake        | `FlakeState`: the last update's outcome, the daily slot, the input heads already tried, the last input check error. | `FlakeReading`: status, messages, revision, ages, locked inputs, the host that read it. |
 | Cache        | What the cache remembers between cycles, such as handled slots. | (unused; see `cache_state`)         |
 
-`save_evaluation` and `save_reading` each upsert only their own column, so one never overwrites the other.
+`save_evaluation` and `save_reading` each upsert only their own column, so one never overwrites the other. A document
+saved unchanged is not written, and one whose only change is a `checked_epoch` is written without telling the pages,
+so a probe that finds nothing new does not make every open page load again. A fleet run saved unchanged is not written
+either.
 
 ### `cache_state` and `cache_server_state`
 
@@ -42,16 +45,23 @@ separate statuses, so a down cache server never hides a target that is not built
 
 ### `jobs`
 
-One row per job, whoever owns it. A job holds its output up to `max_job_output_length` (16 MiB); `append_output` cuts the
-middle of a longer one at whole lines, keeping the first `kept_output_head_length` and the last
+One row per job, whoever owns it. Its output is in `job_output` (below), and `output_length` is its length in JavaScript
+characters. A job holds its output up to `max_job_output_length` (16 MiB); `append_output` cuts the
+middle of a longer one at whole lines, counting the cut in `output_cuts`, keeping the first `kept_output_head_length` and the last
 `kept_output_tail_length` with `output_cut_line` between, so parsers that read the end still work. `output_offset` says
 how many bytes of the run's output file are already copied in, so the next poll asks the agent for the rest; a cut never
 changes it. `progress` is the last printed line,
 for lists; `live` is the structured build progress (`BuildPlan` counts and tree). `command` is the operation as JSON,
 which the job page shows.
 
-Two indexes: `jobs_by_deployment (deployment_id, id)` for each owner's history, and a partial index on running jobs,
-which every cycle asks for.
+Three indexes: `jobs_by_deployment (deployment_id, id)` for each owner's history, `jobs_by_run (run_id)` for a run's
+job, and a partial index on running jobs, which every cycle asks for.
+
+### `job_output`
+
+A job's output as the pieces `append_output` added, each at the character it `start`s at (primary key `(job_id,
+start)`), so adding output writes only the new piece. `Store.job` joins them; `job_from` reads from a point on, and
+`output_tail` the end, which the overdue note reads. A cut replaces the pieces with one. Pruning a job deletes its pieces.
 
 `JobKind` is one of `eval`, `update`, `build`, `switch`, `boot`, `test`, `dry-activate`, `rollback`, `diff`, `reboot`,
 `collect`, `check`, `build-target`, `build-all`, `push`, `next-boot`, `install`, `media`. Evaluations and checks are
@@ -76,7 +86,13 @@ its deployment id, stage, state, `job_id` and timing.
 
 Readings kept for charts, one per owner, metric and second, for 180 days (`sample_retention_in_seconds`); each insert
 deletes that owner's older rows of the metric. Metrics: `store_used_percent`, `store_used_bytes`, `store_paths`,
-`collection_freed_bytes` (hosts) and `cache_size_bytes` (caches).
+`collection_freed_bytes` (hosts) and `cache_size_bytes` (caches). Index `samples_by_metric (metric, epoch)` serves the
+fleet-wide charts.
+
+### `sample_hours`
+
+Each hour's `total` and `count` of every owner's metric read on every probe (all but `collection_freed_bytes`), added
+to by `add_sample` and kept as long as the samples, so a long period is averaged from a twelfth of the rows.
 
 ### `provisioned_agents`
 
@@ -101,9 +117,15 @@ remaining build names, or a job any number under a key naming a job (`job_id`, `
 
 ## Migrations
 
-The schema is `CREATE TABLE IF NOT EXISTS`, run at every start. A new column is added in the `Store` constructor after
-checking `PRAGMA table_info`, as `jobs.live` is. JSON documents grow by adding optional fields: code reading an older
-document treats a missing field as absent (see `CacheReading.build_all`).
+`Store` brings the file up to date with X-App's `migrate` and the steps in `migrations` (`src/server/store.ts`), each run
+once, in order and in its own transaction; how far a file got is kept in X-App's `schema_versions` table under the
+owner `x-nix`. The first step is the schema as it was before steps were counted, all `IF NOT EXISTS`, so an older file
+takes it as a no-op. A change of schema is a new step at the end, never an edit of an old one. JSON documents grow by
+adding optional fields: code reading an older document treats a missing field as absent (see
+`CacheReading.build_all`).
+
+Space freed by pruning goes back to the disk through X-App's `tidy_database`, which the X-App server runs on the same
+file when it opens it and once a day: it vacuums once a tenth of the file is free, then truncates the write-ahead log.
 
 ## Files beside the database
 
