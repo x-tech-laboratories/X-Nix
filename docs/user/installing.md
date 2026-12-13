@@ -91,7 +91,7 @@ reference](/user/configuration/). The module writes them into the config file th
 | `signIn.sessionLifetime`, `signIn.rememberedLifetime` | `12h`, `30d` | How long a sign-in lasts without and with Keep me signed in. |
 | `signIn.tokenLifetime` | `90d`        | The longest a token lasts; `never` for no limit.                         |
 | `signIn.adminSecondFactor` | `true`   | Admins must set up a second factor before they change anything.          |
-| `localAgent`        | `false`         | Work on the server's own machine from the server itself rather than through its agent. |
+| `localAgent`        | `false`         | Work on the server's own machine from the server itself rather than through its agent; for development or a loopback-only single host (see [below](#what-runs-as-root)). |
 | `sudoRules`         | `localAgent`    | Install the sudo rules the built-in agent needs; see [below](#what-runs-as-root). |
 | `sudoAllow.*`       | see below       | Add or drop groups of those rules; see [Least privilege](#least-privilege). |
 
@@ -164,7 +164,8 @@ a server that signs with that key, and refuses every message it did not sign.
    ```
 
 4. Check each host's Machine tab: **Server check** says *verifies the server's key* for an agent that checks it and
-   *TLS only* for one that does not. An agent with an empty list also gets a warning when its system is built.
+   *TLS only* for one that does not. An agent with an empty list also gets a warning when its system is built, unless
+   it dials a server on its own machine over loopback (`ws://127.0.0.1:<port>/api/agent`).
 
 Give the server its key first: an agent that lists a key refuses a server that does not sign with it, so an agent
 updated before the server cannot connect until the server has its key. A server that is given a key file it cannot
@@ -178,7 +179,9 @@ The key signs but does not encrypt; TLS still does that. Someone who can end the
 proxy or whoever holds a certificate the agents trust, can still read everything that passes, and can change or make up
 what an agent answers the server. They cannot send an agent an operation, a long run or anything else the server did
 not sign, replay an old message or move one to another connection, and cannot log in to an agent as the server without
-the server's private key. Whoever holds that key, or controls the server, can still run anything on every agent.
+the server's private key. Whoever holds that key, or controls the server, can still run anything on every agent;
+[`allowedFlakes` and `requireSignedCommits`](/user/agents/#what-the-server-may-switch-to) at least keep an admin
+account or token to the flakes and signed commits each host allows.
 
 ## What runs as root
 
@@ -225,7 +228,18 @@ named like a NixOS system, which any user can add to the store. The `post_switch
 mistake or a confused command to the one thing it was meant for; they are not a boundary against someone who controls
 the agent or the server. The server module's unit is left unsandboxed with `localAgent`, so a switch can write the
 system. Set `sudoRules = false` on either module to write your own, such as for a `rebuild_bin` outside the system
-profile.
+profile. To limit which flakes and commits the server may switch a host to, see
+[What the server may switch to](/user/agents/#what-the-server-may-switch-to).
+
+`localAgent` makes the process that answers the web effectively root, so it is meant for development or a single host
+whose server listens only on loopback, behind a reverse proxy on the same machine. The module warns when it is combined
+with `openFirewall` or a `host` other than loopback.
+
+Without `localAgent`, the server's unit is also kept to the system calls of an ordinary service
+(`SystemCallFilter=@system-service`) and to Unix, IP and netlink sockets, sees only its own processes in `/proc`
+(`ProtectProc=invisible`), and has no shared IPC. The agent's unit is not sandboxed further: `sudo`, and every switch,
+build and activation it starts as root without run units, inherit the unit's sandbox, and a system call filter or a
+private mount namespace there would break them.
 
 ### Least privilege
 

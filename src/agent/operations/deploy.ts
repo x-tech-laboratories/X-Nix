@@ -13,6 +13,7 @@ import {
   type ClosureDiffOperation, type EvaluateOperation, type GithubUpdateOperation, type LocalUpdateOperation, type UpdateCheck, type UpdatePullRequest,
 } from "../../shared/operations.ts";
 import { marker, on_path, type Context } from "../programs.ts";
+import { checked_derivation, flake_refusal, is_active, no_policy, policy_refused_exit_code, record_system, signature_refusal } from "../policy.ts";
 import { read_text } from "./reads.ts";
 
 // ── Evaluation ───────────────────────────────────────────────────────────────
@@ -26,11 +27,28 @@ export async function evaluate(context: Context, operation: EvaluateOperation): 
   const mark = marker(context, eval_mark);
   const results: { name: string; exit_code: number; stdout: string }[] = [];
   const refresh = operation.refresh ? ["--refresh"] : [];
+  const policy = context.policy ?? no_policy;
+  // A flake or commit the host's policy leaves out is reported as the evaluation's error, so the page shows why.
+  const refuse = (refusal: string) => {
+    context.out.write(`\n${mark} eval stderr\n${refusal}\n`);
+    for (const result of [...results, { name: "eval", exit_code: policy_refused_exit_code, stdout: "" }]) {
+      context.out.write(`\n${mark} ${result.name} stdout\n${result.stdout}\n${mark} ${result.name} exit\n${result.exit_code}\n`);
+    }
+    return policy_refused_exit_code;
+  };
+  const refused = flake_refusal(operation.flake, policy);
+  if (refused !== null) return refuse(refused);
   context.out.write(`\n${mark} metadata stderr\n`);
   const metadata = await context.program(context, [...operation.nix, "flake", "metadata", "--json", "--no-write-lock-file", ...refresh, operation.flake], { stdout: "keep" });
   results.push({ name: "metadata", ...metadata });
-  const locked = operation.refresh && metadata.exit_code === 0 ? locked_url(metadata.stdout) : null;
+  // A host that only switches to signed commits evaluates a local flake at its locked commit too, so that commit is checked.
+  const locks = operation.refresh || policy.require_signed_commits;
+  const locked = locks && metadata.exit_code === 0 ? locked_url(metadata.stdout) : null;
   const flake = locked ?? operation.flake;
+  if (policy.require_signed_commits) {
+    const unsigned = await signature_refusal(context, flake, policy);
+    if (unsigned !== null) return refuse(unsigned);
+  }
   const args = locked === null ? refresh : [];
   const installable = toplevel(flake, operation.attribute ?? hostname());
   const also = (operation.also ?? []).map((attribute) => toplevel(flake, attribute));
@@ -45,6 +63,7 @@ export async function evaluate(context: Context, operation: EvaluateOperation): 
   const evaluated = await evaluate_toplevel(context, operation.nix, installable, args, "show");
   results.push({ name: "eval", ...evaluated });
   if (evaluated.drv !== null) results.push({ name: "drv", exit_code: 0, stdout: evaluated.drv });
+  if (evaluated.exit_code === 0) record_system(policy, evaluated.stdout, evaluated.drv, flake, policy.require_signed_commits);
   for (const result of results) {
     context.out.write(`\n${mark} ${result.name} stdout\n${result.stdout}\n${mark} ${result.name} exit\n${result.exit_code}\n`);
   }
@@ -107,7 +126,10 @@ export async function build(context: Context, operation: BuildOperation): Promis
       return 0;
     }
   }
-  const drv = operation.drv != null && is_derivation(operation.drv) && (await has_path(context, operation.nix, operation.drv)) ? operation.drv : null;
+  // Under the host's policy only a derivation the agent evaluated itself stands in for the flake.
+  const policy = context.policy ?? no_policy;
+  const checked = (path: string) => !is_active(policy) || checked_derivation(policy, path);
+  const drv = operation.drv != null && is_derivation(operation.drv) && checked(operation.drv) && (await has_path(context, operation.nix, operation.drv)) ? operation.drv : null;
   if (drv !== null) context.out.write(`Building ${drv}, the derivation the evaluation named, without evaluating the flake again\n`);
   if (operation.root_link !== null) mkdirSync(dirname(operation.root_link), { recursive: true });
   const link = operation.root_link === null ? ["--no-link"] : ["--out-link", operation.root_link];

@@ -8,6 +8,7 @@ import { timed_out_exit_code, type KeptAwakeOperation, type NixConfigOperation, 
 import { send_magic_packet } from "@x-tech-laboratories/x-app-agent/wake";
 import { declares_unit, start_host_unit } from "../host_commands.ts";
 import { run_steps, step_argv, type Context } from "../programs.ts";
+import { checks_programs, is_active, operation_refusal, policy_refused_exit_code } from "../policy.ts";
 import { sudo_refusal } from "../sudo_groups.ts";
 import { boot_probe } from "./boot.ts";
 import { cache_build, cache_build_all, cache_check, cache_push } from "./cache.ts";
@@ -20,7 +21,20 @@ import { confirm_switch, signal_rollback, switch_system } from "./switch.ts";
 
 // ── Performing ───────────────────────────────────────────────────────────────
 
+// Refuses an operation the host's policy leaves out, saying why, before it runs anything.
 export async function perform(context: Context, operation: Operation): Promise<number> {
+  const policy = context.policy;
+  if (policy === undefined || !is_active(policy)) return perform_operation(context, operation);
+  const refusal = operation_refusal(operation, policy);
+  if (refusal !== null) {
+    context.err.write(`${refusal}\n`);
+    return policy_refused_exit_code;
+  }
+  // An operation whose own programs are not checked runs them without the policy, which its flake has passed.
+  return perform_operation(checks_programs(operation) ? context : { ...context, policy: undefined }, operation);
+}
+
+async function perform_operation(context: Context, operation: Operation): Promise<number> {
   switch (operation.kind) {
     case "probe": return probe(context);
     case "store_probe": return store_probe(context, operation);

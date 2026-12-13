@@ -13,6 +13,11 @@ X-Nix has two roles:
 | `viewer` | Read everything, change nothing, download nothing.                                   |
 | `admin`  | Also update flakes, build, switch, roll back, reboot, provision, download build products and install media, and manage users. |
 
+An admin switches hosts as root through their agents, so an admin account or token reaches every host's root. A host
+can limit what any admin can switch it to with its agent's
+[`allowedFlakes` and `requireSignedCommits`](/user/agents/#what-the-server-may-switch-to), such as to the fleet's own
+repository and commits signed by its maintainers; pinning a deployment to an unsigned commit is then refused on the host.
+
 **Admins from the password file.** Each line of the file `passwordHashFile` (`X_NIX_PASSWORD_HASH_FILE`) names is a user:
 `name:scrypt$...`. `npm run hash-password -- <name> [file]` adds the user or changes their password, asking at a
 terminal or reading stdin. Removing a user is deleting their line. A line holding only a hash signs in as `admin`. The

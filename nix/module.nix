@@ -160,6 +160,9 @@ let
     ) cfg.notifications
   );
 
+  # Whether the server listens only on this machine.
+  listens_on_loopback = builtins.elem cfg.host [ "localhost" "::1" ] || lib.hasPrefix "127." cfg.host;
+
   # One warning naming every place a check found, or none.
   warn_about = places: text: lib.optional (places != [ ]) "${text}: ${lib.concatStringsSep ", " places}";
 in
@@ -392,7 +395,10 @@ in
       type = types.bool;
       default = false;
       description = ''
-        Whether the server works on this host itself, as root through sudo rules. Off, this host is
+        Whether the server works on this host itself, as root through sudo rules, which leaves the server's
+        unit unsandboxed and makes the process that answers the web effectively root: for development or a
+        single host whose server only listens on loopback. A warning says so when it is combined with
+        `openFirewall` or a `host` other than loopback. Off, this host is
         served by `services.x-nix-agent` like any other, dialling in on `ws://127.0.0.1:<port>/api/agent`
         with the key under its `hosts` entry, so the process that answers the web has no sudo and runs
         sandboxed. Secrets the jobs read, such as a flake's push key or a cache's token, must then be
@@ -439,7 +445,13 @@ in
       ++ warn_about secret_urls "services.x-nix settings are written to the world-readable Nix store; these URLs look like they carry a password or token, which belongs in a file instead, such as a notification's `url_file` or a flake's `access_tokens_file`"
       ++ warn_about inline_apprise_urls "services.x-nix settings are written to the world-readable Nix store, and apprise URLs usually carry credentials; list them in `urls_file` instead"
       ++ warn_about secret_headers "services.x-nix settings are written to the world-readable Nix store; these webhook headers look like credentials, which belong in `bearer_token_file` or the URL's `url_file`"
-      ++ warn_about relative_path_settings "services.x-nix settings that name a secret's file should be absolute paths";
+      ++ warn_about relative_path_settings "services.x-nix settings that name a secret's file should be absolute paths"
+      ++ lib.optional (cfg.localAgent && (cfg.openFirewall || !listens_on_loopback)) (
+        "services.x-nix.localAgent runs the server unsandboxed with NOPASSWD sudo rules, so the process that answers "
+        + "the web is effectively root, and it is reachable from other machines here (openFirewall or a host other "
+        + "than loopback). Use localAgent only for development or a single host behind a loopback-only reverse proxy; "
+        + "otherwise turn it off and serve this host with services.x-nix-agent."
+      );
 
     # Media links are made by the agent and removed by the server, so both may write the folder, the default one or the
     # one provisioning.media_root_dir names; it must exist before the server starts, as its ReadWritePaths names it.
@@ -505,6 +517,20 @@ in
         LockPersonality = true;
         CapabilityBoundingSet = "";
         SystemCallArchitectures = "native";
+        # The server only listens, answers its agents and sends Wake-on-LAN packets over UDP; netlink is how Node and
+        # the C library list the network interfaces.
+        RestrictAddressFamilies = [
+          "AF_UNIX"
+          "AF_INET"
+          "AF_INET6"
+          "AF_NETLINK"
+        ];
+        # A call outside the usual service set fails with EPERM rather than killing the server, so Node falls back.
+        SystemCallFilter = [ "@system-service" ];
+        SystemCallErrorNumber = "EPERM";
+        ProtectProc = "invisible";
+        RemoveIPC = true;
+        PrivateIPC = true;
       }
       // {
         ExecStart = lib.getExe cfg.package;

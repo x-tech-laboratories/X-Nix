@@ -234,7 +234,8 @@ export class Puller {
     this.file = join(state_directory, "pull.json");
     this.repository = join(state_directory, "pull.git");
     this.options = options;
-    this.run = options.run ?? ((operation, timeout_in_seconds) => run_operation(operation, { timeout_in_seconds }));
+    // Pull mode checks its own remotes and signatures, so the policy on what the server sends does not apply to it.
+    this.run = options.run ?? ((operation, timeout_in_seconds) => run_operation(operation, { timeout_in_seconds, policy: null }));
     this.now = options.now ?? (() => Date.now());
     this.disconnected_since = this.now();
   }

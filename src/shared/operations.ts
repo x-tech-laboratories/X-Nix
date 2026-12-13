@@ -254,6 +254,16 @@ export interface SwitchOperation {
   defer?: SwitchDefer | null;
   // Stops what holds the Nix store database open once the activation has waited a minute for it; absent when off.
   close_nix_lock_holders?: { sudo: boolean };
+  // Where the store path a switch from the cache or of the evaluated system activates comes from, so an agent whose
+  // host limits the flakes it switches to can evaluate it and see; absent from a nixos-rebuild switch and an older server's.
+  source?: SwitchSource;
+}
+
+// The flake, fixed at the commit evaluated when it can be, and the nixosConfigurations attribute a system comes from.
+export interface SwitchSource extends NixSettings {
+  flake: string;
+  // The switching host's own hostname when null.
+  attribute: string | null;
 }
 
 // The commands a host's agent module declares that a switch runs, by name, so the server never sends their text.

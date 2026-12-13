@@ -24,7 +24,7 @@ import { fail_unstarted, new_run_id, start_run, track_wake } from "../runs.ts";
 import { output_cut_line, type Job } from "../store.ts";
 import type { ActionId } from "../../shared/action_ids.ts";
 import type { ActionOutcome, SwitchWait } from "../../shared/api_types.ts";
-import { operation_of, quote_markers, unfetchable_exit_code, with_marker_token, type Operation } from "../../shared/operations.ts";
+import { operation_of, quote_markers, unfetchable_exit_code, with_marker_token, type Operation, type SwitchSource } from "../../shared/operations.ts";
 import { build_host_gate } from "./build_gate.ts";
 import type { DeploymentCore } from "./core.ts";
 import { sync_pending } from "./evaluation.ts";
@@ -164,7 +164,13 @@ export interface KnownTarget {
 
 // A switch that fetches and activates the known system, as a switch built on another host does, or builds its derivation first.
 export function known_target_operation(d: DeploymentCore, kind: SwitchMode, known: KnownTarget): Operation {
-  return switch_job_operation(d.effective_settings(), kind, randomBytes(8).toString("hex"), known.target, known.drv);
+  return switch_job_operation(d.effective_settings(), kind, randomBytes(8).toString("hex"), known.target, known.drv, switch_source(d));
+}
+
+// Where the system a switch takes was evaluated from: the flake fixed at the commit evaluated, and its attribute.
+export function switch_source(d: DeploymentCore): SwitchSource {
+  const settings = d.evaluated_settings();
+  return { flake: settings.flake, attribute: d.attribute(), nix: nix(settings) };
 }
 
 // What a switch's output says about the known system it takes.
@@ -181,7 +187,7 @@ async function start_switch(d: DeploymentCore, job: Job, target: string): Promis
   const token = watch_token(job.command) ?? randomBytes(8).toString("hex");
   let operation: Operation;
   try {
-    operation = with_marker_token(switch_job_operation(d.effective_settings(), job.kind as SwitchMode, token, target));
+    operation = with_marker_token(switch_job_operation(d.effective_settings(), job.kind as SwitchMode, token, target, null, switch_source(d)));
   } catch (error) {
     return end_wait(d, job, `Could not prepare the ${job_noun(job.kind)}: ${(error as Error).message}`);
   }
