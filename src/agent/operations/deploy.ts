@@ -213,26 +213,31 @@ export async function github_update(context: Context, operation: GithubUpdateOpe
     const branch = operation.branch === null ? [] : ["--branch", operation.branch];
     const cloned = await git(["clone", "--quiet", "--depth", "1", ...branch, operation.ssh_url, repository]);
     if (cloned.exit_code !== 0) return cloned.exit_code;
-    const updated = await context.program(context, [...operation.nix, "flake", "update", "--refresh", "--flake", repository], { echo: true, stdout: "both", stderr: "both" });
-    if (updated.exit_code !== 0) return 1;
-    const unchanged = await context.program(context, ["git", "-C", repository, "diff", "--quiet", "--", "flake.lock"]);
-    if (unchanged.exit_code === 0) {
-      context.out.write("Every input is already current\n");
-      return 0;
-    }
-    if (operation.check != null && !(await check_lock(context, operation.nix, repository, [], operation.check))) {
-      context.out.write("The new lock was not pushed\n");
-      return 1;
-    }
-    const message = [operation.message, "", ...updated_inputs(updated)].join("\n");
     const identity = ["-c", `user.name=${operation.author_name}`, "-c", `user.email=${operation.author_email}`];
     const signing = operation.signing_key == null ? [] : ["-c", "gpg.format=ssh", "-c", `user.signingkey=${operation.signing_key}`, "-c", "commit.gpgsign=true"];
+    let message = operation.message;
     const commit = () => git(["-C", repository, ...identity, ...signing, "commit", "--quiet", "-m", message, "--", "flake.lock"]);
+    // Updates the checkout's lock, checks it and commits it; "current" when no input moved.
+    const update = async (): Promise<number | "current"> => {
+      const updated = await context.program(context, [...operation.nix, "flake", "update", "--refresh", "--flake", repository], { echo: true, stdout: "both", stderr: "both" });
+      if (updated.exit_code !== 0) return 1;
+      const unchanged = await context.program(context, ["git", "-C", repository, "diff", "--quiet", "--", "flake.lock"]);
+      if (unchanged.exit_code === 0) {
+        context.out.write("Every input is already current\n");
+        return "current";
+      }
+      if (operation.check != null && !(await check_lock(context, operation.nix, repository, [], operation.check))) {
+        context.out.write("The new lock was not pushed\n");
+        return 1;
+      }
+      message = [operation.message, "", ...updated_inputs(updated)].join("\n");
+      return (await commit()).exit_code;
+    };
     const base = (await git(["-C", repository, "rev-parse", "HEAD"], { stdout: "keep" })).stdout.trim();
-    const committed = await commit();
-    if (committed.exit_code !== 0) return committed.exit_code;
+    const first = await update();
+    if (first !== 0) return first === "current" ? 0 : first;
     if (operation.pull_request != null) return await land_as_pull_request(context, operation.pull_request, repository, git, message, fetcher);
-    return await push_onto_tip(context, repository, git, base, commit);
+    return await push_onto_tip(context, repository, git, base, commit, update);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -241,11 +246,11 @@ export async function github_update(context: Context, operation: GithubUpdateOpe
 const push_attempts = 3;
 
 // Pushes the update's commit. A push refused because the branch moved during the check is put on the branch's new tip
-// and pushed again, as long as the branch's own lock is still the one the update started from: the checked lock then
-// replaces an unchanged lock, so the check still holds. A branch whose lock changed is left to the next update.
+// and pushed again. When the branch's own lock is still the one the update started from, the checked lock replaces an
+// unchanged lock, so the check still holds. When it changed, the update and its check run again on the new tip.
 async function push_onto_tip(
   context: Context, repository: string, git: (args: string[], options?: { stdout?: "show" | "keep" }) => Promise<{ exit_code: number; stdout: string }>,
-  base: string, commit: () => Promise<{ exit_code: number }>,
+  base: string, commit: () => Promise<{ exit_code: number }>, update: () => Promise<number | "current">,
 ): Promise<number> {
   const branch = (await git(["-C", repository, "rev-parse", "--abbrev-ref", "HEAD"], { stdout: "keep" })).stdout.trim();
   for (let attempt = 1; ; attempt++) {
@@ -256,9 +261,15 @@ async function push_onto_tip(
     if (fetched.exit_code !== 0) return fetched.exit_code;
     const locks = await git(["-C", repository, "rev-parse", `${base}:flake.lock`, "FETCH_HEAD:flake.lock"], { stdout: "keep" });
     const [started, now] = locks.stdout.trim().split("\n");
-    if (locks.exit_code !== 0 || started !== now) {
-      context.out.write(`${branch} moved and changed its lock during the update, so the next update redoes it\n`);
-      return 1;
+    if (locks.exit_code !== 0) return locks.exit_code;
+    if (started !== now) {
+      context.out.write(`${branch} moved and changed its lock during the update; updating its new tip again\n`);
+      const reset = await git(["-C", repository, "reset", "--quiet", "--hard", "FETCH_HEAD"]);
+      if (reset.exit_code !== 0) return reset.exit_code;
+      base = (await git(["-C", repository, "rev-parse", "HEAD"], { stdout: "keep" })).stdout.trim();
+      const redone = await update();
+      if (redone !== 0) return redone === "current" ? 0 : redone;
+      continue;
     }
     context.out.write(`${branch} moved during the update; putting the new lock on its new tip\n`);
     const checked = (await git(["-C", repository, "rev-parse", "HEAD"], { stdout: "keep" })).stdout.trim();
