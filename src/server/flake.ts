@@ -22,6 +22,7 @@ import { parse_metadata, resolve_ref, short_revision, type LockedInput } from ".
 import { follow_job, launch_job, record_failed_job, type LaunchRequest, type Launched } from "./runs.ts";
 import type { Job, Store } from "./store.ts";
 import type { FlakeReading, UpdateOutcome, Message } from "../shared/api_types.ts";
+import { array_of, is_number, is_string, record_of, shape } from "../shared/guards.ts";
 export type { FlakeReading, UpdateOutcome } from "../shared/api_types.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -344,9 +345,11 @@ export class Flake {
 function parse_heads(raw: string): RemoteHeads[] | null {
   try {
     const value: unknown = JSON.parse(raw);
-    return Array.isArray(value) ? (value as RemoteHeads[]) : null;
+    return array_of(is_remote_heads)(value) ? value : null;
   } catch {
     // Output that is not JSON reads as no heads.
     return null;
   }
 }
+
+const is_remote_heads = shape<RemoteHeads>({ exit_code: is_number, heads: record_of(is_string), error: is_string });

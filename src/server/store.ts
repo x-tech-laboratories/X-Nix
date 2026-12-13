@@ -20,12 +20,13 @@ export interface BuildFilter {
 // A reading taken over time, such as a host's store use, kept for charts.
 export { metric_names } from "../shared/action_ids.ts";
 import { metric_names } from "../shared/action_ids.ts";
-import type { BuildProduct } from "../shared/facts.ts";
+import { is_build_product } from "../shared/facts.ts";
+import { array_of } from "../shared/guards.ts";
 import {
   event_levels, job_kinds, job_states, type EventLevel, type JobKind, type JobState, type Job, type JobWithOutput, type JobWithOutputFrom, type BuildRecord, type Metric,
   type Sample, type EventRow, type ProvisionedAgent,
 } from "../shared/api_types.ts";
-import { flag, integer, is_record, json, nullable, one_of, parse_json, real, row_decoder, stored_document, text as words } from "./rows.ts";
+import { flag, integer, json, nullable, one_of, parse_json, real, row_decoder, stored_document, text as words } from "./rows.ts";
 export type { EventLevel, JobKind, JobState, Job, JobWithOutput, JobWithOutputFrom, BuildRecord, Metric, Sample, EventRow, ProvisionedAgent } from "../shared/api_types.ts";
 
 export interface SampleFilter {
@@ -219,16 +220,11 @@ const job_row = row_decoder<Job>("jobs", {
   output_cuts: integer, trigger: words, started_epoch: integer, finished_epoch: nullable(integer), frozen_by: nullable(integer),
 });
 
-function is_build_product(value: unknown): value is BuildProduct {
-  return is_record(value) && typeof value.type === "string" && typeof value.subtype === "string" && typeof value.path === "string"
-    && typeof value.name === "string" && (value.size_bytes === null || typeof value.size_bytes === "number");
-}
-
 const build_row = row_decoder<BuildRecord>("builds", {
   id: integer, job_id: integer, owner_id: words, target: words, agent: nullable(words), store_path: nullable(words), succeeded: flag,
   started_epoch: integer, finished_epoch: integer,
   // Products that cannot be read are shown as none rather than failing the build's row.
-  products: json((value): value is BuildProduct[] => Array.isArray(value) && value.every(is_build_product), []),
+  products: json(array_of(is_build_product), []),
 });
 
 const event_row = row_decoder<EventRow>("events", { id: integer, deployment_id: words, epoch: integer, level: one_of(event_levels), message: words });

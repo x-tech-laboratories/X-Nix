@@ -13,7 +13,7 @@ import { format_age, format_duration } from "@x-tech-laboratories/x-app/duration
 
 import { level_of_status, worse, type GcSettings, type Status } from "../config.ts";
 import { latest_slot } from "../schedule.ts";
-import { parsable_line, read_facts, type GcFields } from "../../shared/facts.ts";
+import { decode_gc, parsable_line, read_facts, type GcFields } from "../../shared/facts.ts";
 import { show_argv, type Argv, type Operation } from "../../shared/operations.ts";
 import type { StoreReading, Collection, Message } from "../../shared/api_types.ts";
 export type { StoreReading, Collection } from "../../shared/api_types.ts";
@@ -49,8 +49,7 @@ export function store_probe_operation(gc: GcSettings): Operation {
 
 // The store's facts, or null when the read printed none.
 export function parse_gc_probe(stdout: string): GcFields | null {
-  const fields = read_facts<GcFields>(stdout);
-  return fields !== null && Array.isArray(fields.profiles) ? fields : null;
+  return read_facts(stdout, decode_gc);
 }
 
 // ── Last collection ──────────────────────────────────────────────────────────

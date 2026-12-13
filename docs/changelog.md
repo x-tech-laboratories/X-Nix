@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-13
 
+- fix(agent): check every field of what an agent's reads answer, reading one that is missing or of another type as none, rather than trusting the JSON's shape
 - fix(store): read every SQLite row through one decoder per table that checks each column, and read a corrupt JSON document as none, with a warning, rather than failing
 
 ### 2026-12-12

@@ -3,6 +3,8 @@
 // rather than as a wrong value somewhere later. JSON kept in a column is parsed here too, and a document that does not
 // parse falls back to none, with a warning, so one corrupt document cannot stop the server.
 
+import { is_record } from "../shared/guards.ts";
+
 // ── Columns ──────────────────────────────────────────────────────────────────
 
 // Reads one column's value, throwing when it is not of the column's kind.
@@ -75,10 +77,6 @@ export function parse_json(source: string, warn: (message: string) => void = con
     warn(`A stored document is not JSON, so it is read as missing: ${error instanceof Error ? error.message : String(error)}`);
     return undefined;
   }
-}
-
-export function is_record(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 // A JSON document kept whole, such as a deployment's evaluation or a fleet run, or null when none is kept or the one
