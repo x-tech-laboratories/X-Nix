@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-13
 
+- feat(cache): push every store path to Attic as soon as it is built, with an attic watch-store service on building hosts
 - docs(roadmap): add what the review left open: builds kept for an unchanged system, more evaluated-derivation builds, a fuller freeze, roles scoped by tag, a clean stop mid-cycle, redrawn diagrams and CI on flake updates
 - docs: describe the deployment's job state machine and superseding in the flows, and put the agent-without-root stages 3 to 5 on the roadmap
 - docs(api): list the fleet run's approve route, soak and approve, the host's wake action, /api/me and single sign-on, and describe MCP and OpenAPI from the route table
