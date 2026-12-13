@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { deployment_view } from "../src/server/app.ts";
 import { AgentError, AgentPool } from "../src/server/agents/agent.ts";
 import { Cache } from "../src/server/cache.ts";
 import { cache_settings, deployment_settings, flake_settings, host_settings } from "../src/server/config.ts";
@@ -1996,5 +1997,24 @@ describe("the evaluated revision", () => {
     expect(harness.store.job(job.id)!.state).toBe("failed");
     expect(harness.agent.long_runs.some((run) => run.command.includes("switch-to-configuration"))).toBe(false);
     expect(harness.agent.operations.some((operation) => innermost(operation).kind === "switch")).toBe(false);
+  });
+});
+
+// ── Its view ─────────────────────────────────────────────────────────────────
+
+describe("the deployment's view", () => {
+  it("reads its evaluation and reading once, however many checks look at them", () => {
+    const harness = make_deployment({ gc: {} });
+    const reads = { evaluation: 0, reading: 0 };
+    const { evaluation, reading } = harness.store;
+    harness.store.evaluation = ((id: string) => (id === harness.deployment.id && reads.evaluation++, evaluation.call(harness.store, id))) as Store["evaluation"];
+    harness.store.reading = ((id: string) => (id === harness.deployment.id && reads.reading++, reading.call(harness.store, id))) as Store["reading"];
+
+    const view = deployment_view(harness.deployment);
+
+    expect(reads).toEqual({ evaluation: 1, reading: 1 });
+    // Outside the view, each read is fresh again.
+    expect(view.evaluation).toEqual(harness.deployment.evaluation());
+    expect(reads.evaluation).toBe(2);
   });
 });

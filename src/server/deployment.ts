@@ -237,6 +237,8 @@ export class Deployment {
   private readonly check_cache: (cache: Cache) => void;
   private readonly read_flake: (flake_id: string) => void;
   private readonly auto_switch_hold: (deployment: Deployment, revision: string | null) => Message | null;
+  // The evaluation and reading read once for the work viewed() runs, or null outside it.
+  private viewing: { evaluation: Evaluation; reading: Reading | null } | null = null;
   // The disagreement between the evaluation's revision and the flake's own reading last asked about, so each is asked about once.
   private revision_mismatch_asked: string | null = null;
   // Switch jobs this server has confirmed or told to roll back, which need nothing more from it.
@@ -265,11 +267,23 @@ export class Deployment {
   // ── Reading state ────────────────────────────────────────────────────────
 
   evaluation(): Evaluation {
-    return { ...empty_evaluation, ...this.store.evaluation<Evaluation>(this.id) };
+    return this.viewing?.evaluation ?? { ...empty_evaluation, ...this.store.evaluation<Evaluation>(this.id) };
   }
 
   reading(): Reading | null {
-    return this.store.reading<Reading>(this.id);
+    return this.viewing === null ? this.store.reading<Reading>(this.id) : this.viewing.reading;
+  }
+
+  // Runs work that only reads the deployment, such as building a page's view of it, with its evaluation and reading read
+  // once rather than by each of the many checks it makes. The work must not write them, nor wait on anything.
+  viewed<Answer>(work: () => Answer): Answer {
+    if (this.viewing !== null) return work();
+    this.viewing = { evaluation: this.evaluation(), reading: this.reading() };
+    try {
+      return work();
+    } finally {
+      this.viewing = null;
+    }
   }
 
   running_job(): Job | null {

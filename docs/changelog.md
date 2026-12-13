@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- perf(app): read a deployment's evaluation and reading once for its view, rather than in each of its checks
 - perf(store): write no reading, evaluation or fleet run that is unchanged, and tell no page of one whose only change is when it was checked
 - perf(store): prepare each statement once and keep it, rather than on every query
 - perf(store): index jobs by run id, with the schema brought up to date by X-App's counted migrations

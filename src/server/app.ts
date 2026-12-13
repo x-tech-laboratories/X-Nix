@@ -249,7 +249,12 @@ function clock(at: TimeOfDay | null): string | null {
   return at === null ? null : `${String(at.hour).padStart(2, "0")}:${String(at.minute).padStart(2, "0")}`;
 }
 
-function deployment_view(deployment: Deployment): DeploymentView {
+// Reads the deployment's evaluation and reading once for the whole view, which checks them many times.
+export function deployment_view(deployment: Deployment): DeploymentView {
+  return deployment.viewed(() => view_of_deployment(deployment));
+}
+
+function view_of_deployment(deployment: Deployment): DeploymentView {
   const settings: DeploymentSettings = deployment.settings;
   return {
     id: settings.id,
