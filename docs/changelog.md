@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- fix(agent): report the X-Nix version from the Nix package, given the root package.json's version, rather than "undefined"
 - fix(cache): fail only the target whose build throws in Build all, instead of crashing the run with an unhandled rejection
 - fix(agent): keep pull reports the server acknowledged while a pull tick waited for Git, and start no pull switch once the server is back
 - fix(agent): never run a rollback when the previous system was not known as the guarded switch began

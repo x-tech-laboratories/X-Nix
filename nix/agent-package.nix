@@ -35,7 +35,13 @@ buildNpmPackage {
     runHook preInstall
 
     mkdir -p $out/lib/x-nix-agent/src
-    cp -r agent/package.json agent/node_modules $out/lib/x-nix-agent/
+    cp -r agent/node_modules $out/lib/x-nix-agent/
+    # The agent reports its version from this package.json, which is the root package.json's, as the package's is.
+    ${lib.getExe nodejs_24} -e '
+      const [from, to, version] = process.argv.slice(1);
+      const fs = require("node:fs");
+      fs.writeFileSync(to, JSON.stringify({ ...JSON.parse(fs.readFileSync(from, "utf8")), version }, null, 2) + "\n");
+    ' agent/package.json $out/lib/x-nix-agent/package.json "$version"
     cp -r agent shared $out/lib/x-nix-agent/src/
     rm -rf $out/lib/x-nix-agent/src/agent/node_modules
 

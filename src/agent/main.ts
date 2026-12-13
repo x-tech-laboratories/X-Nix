@@ -26,9 +26,12 @@ function required(name: string): string {
   return value;
 }
 
+// The version in the package.json above src: the repository's own, or in the Nix package the agent's, given the same
+// version by nix/agent-package.nix.
 function agent_version(): string {
   try {
-    return String(JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version);
+    const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version?: unknown };
+    return typeof version === "string" && version !== "" ? version : "unknown";
   } catch {
     return "unknown";
   }
