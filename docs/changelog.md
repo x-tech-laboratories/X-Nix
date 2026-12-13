@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- refactor(deployment): split the 1,600-line deployment.ts into modules under src/server/deployment/ for its reading, evaluation, automatic switch, refusals, jobs, switch wait, held builds, build host gate, switch run, superseding, daily jobs and host reads, leaving the Deployment class a 290-line orchestrator whose header describes the job state machine
 - refactor: keep the daily schedule slots in schedule.ts, with one due_slot the host's collection, the flake's update and the cache's Build all share, rather than importing them from the deployment
 - test: raise the coverage floor to 79% of lines and 76% of statements
 - refactor(nix): give the server's and the agent's modules one runtime.nix for the path, system user, network wait and sudo rule file their services share

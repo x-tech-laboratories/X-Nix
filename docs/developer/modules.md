@@ -55,7 +55,21 @@ agent performs operations exactly as a remote agent does.
 | `config.ts`        | Parses and checks the config file into typed settings with defaults; `Status` and `worse()`. |
 | `store.ts`         | The SQLite tables and every query; see [Data model](/developer/data-model/).                |
 | `poller.ts`        | One timer per owner through X-Libs' `CyclePoller`; `refresh()` and `soon()`.               |
-| `deployment.ts`    | Drift, evaluation, auto-switch, schedules, actions, the switch wait, diffs, generations, rollbacks. |
+| `deployment.ts`    | The `Deployment` class: its cycle, actions and pin, and the job state machine its header describes. |
+| `deployment/core.ts` | The state and shared reads `Deployment` extends: evaluation, reading, pin, which host runs a job. |
+| `deployment/reading.ts` | The cycle's probe, turned with the evaluation into the reading, messages and status.     |
+| `deployment/evaluation.ts` | When an evaluation is due; starting, following or taking it from the cache, and folding it in. |
+| `deployment/auto_switch.ts` | Arming and starting the automatic switch on lasting drift.                           |
+| `deployment/refusals.ts` | Why an action, a pin, a revision or a built system is refused.                         |
+| `deployment/jobs.ts` | Launching, recording and following a deployment's jobs; what each runs.                     |
+| `deployment/switch_wait.ts` | A switch that builds elsewhere first, then waits for the cache, before its own run.  |
+| `deployment/held_build.ts` | A Build held as a job without a run while its host builds another system.             |
+| `deployment/build_gate.ts` | One system build at a time per host, across every deployment.                         |
+| `deployment/switch_run.ts` | Polling a running job; confirming or rolling back a guarded switch; judging how it ended. |
+| `deployment/superseding.ts` | Stopping what a newer revision made stale, and starting a stopped Build again.      |
+| `deployment/daily.ts` | The deployment's daily Build.                                                              |
+| `deployment/reads.ts` | Package diff, generations and their sizes, rollback, the closure browser.                  |
+| `schedule.ts`      | Daily time-of-day slots every owner's schedule shares.                                       |
 | `host.ts`          | The store and boot reads, Collect Garbage, Reboot, Set next boot.                           |
 | `flake.ts`         | Metadata reads, input checks, Update.                                                       |
 | `cache.ts`         | Checks, Build, Push, Build all, retry push, the cache server's status.                      |

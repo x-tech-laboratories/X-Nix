@@ -111,8 +111,8 @@ style already in the code:
 
 ### A deployment action
 
-1. Add its id to `ActionId` and `action_ids` in `deployment.ts`, with its refusal in `action_refusal()` and its job in
-   `operation_for()`.
+1. Add its id to `ActionId` and `action_ids` in `src/shared/action_ids.ts`, with its refusal in `action_refusal()`
+   (`deployment/refusals.ts`) and its job in `operation_for()` (`deployment/jobs.ts`).
 2. If it is a new job kind, add it to `JobKind` in `store.ts`.
 3. The route `POST /api/deployments/:id/actions/:action` and its MCP tool take any id in `action_ids`; the page shows
    every action the view lists.

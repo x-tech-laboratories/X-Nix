@@ -37,7 +37,8 @@ The runner never depends on the agent or the server: either can restart, and the
 
 ## A deployment's cycle
 
-`Deployment.cycle()` in `src/server/deployment.ts`. Cycles of one deployment run one at a time (`serial`).
+`Deployment.cycle()` in `src/server/deployment.ts`, whose header describes the job state machine; its parts are in
+`src/server/deployment/`. Cycles of one deployment run one at a time (`serial`).
 
 ![A deployment's cycle: jobs, probes and judging the reading](/assets/diagrams/deployment-cycle.png)
 
@@ -53,7 +54,8 @@ deployment of an earlier stage that switches automatically, follows the same rem
 
 ## Build and switch
 
-`Deployment.act()`, `wait_for_dependencies()`, `advance_build()`, `advance_push()`, `start_switch()`.
+`Deployment.act()`, then `wait_for_dependencies()`, `advance_build()`, `advance_push()` and `start_switch()` in
+`deployment/switch_wait.ts`.
 
 ### Where it builds
 
