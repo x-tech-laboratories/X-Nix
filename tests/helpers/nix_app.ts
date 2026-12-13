@@ -9,6 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { build_server } from "@x-tech-laboratories/x-app/app/server";
 import type { BackupMethods } from "@x-tech-laboratories/x-app/backups";
 import { AccountStore } from "@x-tech-laboratories/x-app/server/account_store";
+import { read_declared_tokens } from "@x-tech-laboratories/x-app/server/declared_tokens";
 import { EventStream } from "@x-tech-laboratories/x-app/server/events";
 
 import { app } from "../../src/app.ts";
@@ -42,6 +43,8 @@ export interface TestAppOptions {
   fleet?: Fleet;
   webhook?: Webhook;
   backups?: BackupMethods;
+  // The config's `tokens` list, read as the server reads it.
+  tokens?: unknown;
 }
 
 const no_backups: BackupMethods = {
@@ -71,6 +74,7 @@ export async function build_app(options: TestAppOptions): Promise<FastifyInstanc
   } as unknown as NixWorld;
   const accounts = new AccountStore({
     database: new DatabaseSync(":memory:"), app_name: "X-Nix", roles: ["viewer", "admin"], token_prefix: "xn", declared: options.accounts,
+    declared_tokens: read_declared_tokens(options.tokens, { scopes: app.declared_tokens!.scopes }).filter((token) => token.role !== null),
     ...(options.sign_in?.token_days !== undefined ? { longest_token_days: options.sign_in.token_days } : {}),
   });
   const database = new DatabaseSync(":memory:");
