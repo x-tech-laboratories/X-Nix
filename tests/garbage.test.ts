@@ -492,6 +492,25 @@ describe("a host beside its deployments", () => {
     expect(harness.host.collection_due()).not.toBeNull();
   });
 
+  it("never starts a collection and a switch together, whichever is asked for first", async () => {
+    for (const first of ["switch", "collect"] as const) {
+      const harness = make_deployment(settings);
+      const asked = first === "switch"
+        ? [harness.deployment.act("switch"), harness.host.act("collect")]
+        : [harness.host.act("collect"), harness.deployment.act("switch")];
+      const [started, refused] = await Promise.all(asked);
+      expect(started.ok).toBe(true);
+      expect(refused).toMatchObject({ ok: false, message: expect.stringContaining(first === "switch" ? "starting" : "garbage collection") });
+    }
+  });
+
+  it("never starts a reboot while a deployment's switch is starting", async () => {
+    const harness = make_deployment(settings);
+    const [switched, rebooted] = await Promise.all([harness.deployment.act("switch"), harness.host.act("reboot")]);
+    expect(switched.ok).toBe(true);
+    expect(rebooted).toMatchObject({ ok: false, message: expect.stringContaining("starting") });
+  });
+
   it("has a deployment refuse a switch and a rollback while a collection runs, but not a Build", async () => {
     const harness = make_deployment(settings);
     expect((await harness.host.act("collect")).ok).toBe(true);

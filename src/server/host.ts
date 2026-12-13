@@ -67,7 +67,7 @@ export interface HostOptions {
 const probe_timeout_in_seconds = 60;
 
 // The jobs of a deployment on the host that a reboot or a collection must not cut across.
-const busy_deployment_kinds: JobKind[] = ["build", "switch", "boot", "test", "dry-activate", "rollback"];
+export const busy_deployment_kinds: JobKind[] = ["build", "switch", "boot", "test", "dry-activate", "rollback"];
 
 // The jobs that may leave a guarded switch's watchdog running after them.
 const watched_kinds: JobKind[] = ["switch", "boot", "test"];
@@ -83,6 +83,10 @@ export class Host {
   private readonly now: () => number;
   // Cycles and actions run one at a time.
   private queue: Promise<unknown> = Promise.resolve();
+  // How many deployments on the host are starting a job, from the check that let it start until the job is stored.
+  private deployments_starting = 0;
+  // The collection or reboot starting on the host, from the check that let it start until its job is stored.
+  private starting: "collection" | "reboot" | null = null;
 
   constructor(settings: HostSettings, options: HostOptions) {
     this.settings = settings;
@@ -133,6 +137,7 @@ export class Host {
   // Why a deployment on the host holds off a reboot or a collection: a job of it running, or a guarded switch whose
   // watchdog may still be waiting for its outcome; null when none does.
   deployment_refusal(): string | null {
+    if (this.deployments_starting > 0) return "A deployment on this host is starting a job; try again once it has";
     for (const settings of this.deployments()) {
       const running = this.store.running_job(settings.id, busy_deployment_kinds);
       if (running !== null) return `${settings.name}'s ${running.kind} job #${running.id} is running on this host; try again once it ends`;
@@ -144,8 +149,30 @@ export class Host {
 
   // Why a deployment on the host may not switch now, which is while a collection runs, or null when it may.
   collection_refusal(): string | null {
+    if (this.starting !== null) return `A ${this.starting === "collection" ? "garbage collection" : "reboot"} is starting on ${this.name}; try again once it has`;
     const job = this.running_job();
     return job === null ? null : `A garbage collection, job #${job.id}, is running on ${this.name}; try again once it ends`;
+  }
+
+  // Holds the host's collection and reboot off while a deployment starts a job, until the release it answers is called.
+  hold_for_deployment(): () => void {
+    this.deployments_starting += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.deployments_starting -= 1;
+    };
+  }
+
+  // Runs a collection or reboot that the checks let start, holding the host's deployments' switches off until it is stored.
+  private async while_starting<Answer>(what: "collection" | "reboot", work: () => Promise<Answer>): Promise<Answer> {
+    this.starting = what;
+    try {
+      return await work();
+    } finally {
+      this.starting = null;
+    }
   }
 
   // The deployment's newest switch when it was guarded, activated and ended without an outcome within its watchdog's window.
@@ -265,7 +292,12 @@ export class Host {
     });
   }
 
-  private async collect(trigger: string): Promise<HostActionOutcome & { unreachable: boolean }> {
+  // Starts a collection, which the checks before it allowed in the same turn, so no switch can start in between.
+  private collect(trigger: string): Promise<HostActionOutcome & { unreachable: boolean }> {
+    return this.while_starting("collection", () => this.start_collection(trigger));
+  }
+
+  private async start_collection(trigger: string): Promise<HostActionOutcome & { unreachable: boolean }> {
     const operation = with_marker_token(collect_operation(this.settings.gc!, this.settings.require_sudo));
     const command = JSON.stringify(operation);
     const run_id = `${this.settings.id}-collect-${this.now()}-${randomBytes(3).toString("hex")}`;
@@ -308,7 +340,7 @@ export class Host {
 
   // A reboot runs as a command rather than a job that would die with the host.
   private async reboot(trigger: string): Promise<HostActionOutcome> {
-    return this.run_at_once("reboot", reboot_operation(this.settings), trigger, "Reboot requested", "Could not reboot");
+    return this.while_starting("reboot", () => this.run_at_once("reboot", reboot_operation(this.settings), trigger, "Reboot requested", "Could not reboot"));
   }
 
   // Sets the entry the host boots into once, then reboots when asked; a command rather than a job, as a reboot ends it.
@@ -320,7 +352,8 @@ export class Host {
       const boot = reading.boot!;
       const title = boot.entries.find((candidate) => candidate.id === entry)!.title;
       const operation = next_boot_operation(boot, entry, reboot, this.settings.require_sudo);
-      const outcome = await this.run_at_once("next-boot", operation, trigger, `Next boot set to ${title}${reboot ? "; rebooting" : ""}`, `Could not set the next boot to ${title}`);
+      const run = () => this.run_at_once("next-boot", operation, trigger, `Next boot set to ${title}${reboot ? "; rebooting" : ""}`, `Could not set the next boot to ${title}`);
+      const outcome = await (reboot ? this.while_starting("reboot", run) : run());
       if (outcome.ok) {
         // Shown at once, rather than after the next cycle reads it back.
         this.store.save_reading(this.id, { ...reading, boot: { ...boot, next: entry, entries: boot.entries.map((candidate) => ({ ...candidate, next: candidate.id === entry })) } });
