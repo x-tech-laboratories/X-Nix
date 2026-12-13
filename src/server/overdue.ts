@@ -19,6 +19,9 @@ const first_allowance_in_seconds = 3600;
 
 const look_interval_in_milliseconds = 60_000;
 
+// How much of the end of an overdue job's output is read for what it last said it waits for.
+const stall_tail_length = 256 * 1024;
+
 // ── Judging ──────────────────────────────────────────────────────────────────
 
 export function allowance(store: Store, job: Job): number {
@@ -31,7 +34,8 @@ export function overdue_text(store: Store, job: Job, now: number): string | null
   const ran = now - job.started_epoch;
   const allowed = allowance(store, job);
   if (ran <= allowed) return null;
-  const note = stall_note(store.job(job.id)?.output ?? "", command_marker_token(job.command));
+  // A stalled run prints what it waits for again and again, so its last lines say it without reading the whole output.
+  const note = stall_note(store.output_tail(job.id, stall_tail_length), command_marker_token(job.command));
   return `The ${job.kind} job ${job.id} has run for ${format_duration(ran)}, well past the ${format_duration(allowed)} it should take${note === null ? "" : `: ${note}`}`;
 }
 

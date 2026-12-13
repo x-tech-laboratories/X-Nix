@@ -1,3 +1,8 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
 import { describe, expect, it } from "vitest";
 
 import { switch_verdict } from "../src/server/nixos/switch.ts";
@@ -40,6 +45,27 @@ describe("a job's output", () => {
     expect(cut).toBe(`${"a".repeat(kept_output_head_length)}\n${output_cut_line}${"a".repeat(kept_output_tail_length)}`);
     expect(cut_output(`${cut}${"b".repeat(100)}`).split(output_cut_line)[0]).toBe(`${"a".repeat(kept_output_head_length)}\n`);
   });
+  it("is kept in the pieces it came in, read on from where a page left off until a cut moves it", () => {
+    const store = new Store(":memory:");
+    const id = finished_job(store, "web", "build", now, "running");
+    store.append_output(id, "one\n");
+    store.append_output(id, "", 5);
+    store.append_output(id, "two\nthr");
+    store.append_output(id, "ee\n");
+
+    expect(store.job(id)).toMatchObject({ output: "one\ntwo\nthree\n", output_length: 14, output_cuts: 0, output_offset: 5 });
+    expect(store.job_from(id, 6, 0)).toMatchObject({ output: "o\nthree\n", output_from: 6 });
+    expect(store.job_from(id, 14, 0)).toMatchObject({ output: "", output_from: 14 });
+    expect(store.job_from(id, 15, 0)).toMatchObject({ output: "one\ntwo\nthree\n", output_from: 0 });
+    expect(store.output_tail(id, 3)).toBe("ee\n");
+    expect(store.sql.prepare("SELECT COUNT(*) AS pieces FROM job_output WHERE job_id = ?").get(id)).toEqual({ pieces: 3 });
+
+    store.append_output(id, "x".repeat(max_job_output_length));
+    const cut = store.job(id)!;
+    expect(cut.output_cuts).toBe(1);
+    expect(cut.output_length).toBe(cut.output.length);
+    expect(store.job_from(id, 6, 0)).toMatchObject({ output_from: 0, output: cut.output });
+  });
 });
 
 // ── Pruning ──────────────────────────────────────────────────────────────────
@@ -55,6 +81,7 @@ describe("pruning the history", () => {
     const old_build = finished_job(store, "web", "build", old);
     const recent = finished_job(store, "web", "eval", now - day);
     const install = finished_job(store, "new-host", "install", old);
+    for (const id of [old_evaluations[0], recent]) store.append_output(id, "said something\n");
 
     const counts = prune_history(store, retention, now);
 
@@ -63,6 +90,8 @@ describe("pruning the history", () => {
     expect(store.job(old_evaluations[0])).toBeNull();
     expect(store.job(old_evaluations.at(-1)!)).not.toBeNull();
     for (const kept of [running, old_build, recent, install]) expect(store.job(kept)).not.toBeNull();
+    // A deleted job's output goes with it.
+    expect(store.sql.prepare("SELECT job_id FROM job_output").all()).toEqual([{ job_id: recent }]);
   });
 
   it("keeps every job a state, a reading, a fleet run, a build or an agent key names", () => {
@@ -105,5 +134,76 @@ describe("pruning the history", () => {
     const ids = new Set<number>();
     collect_job_ids({ a: { job_id: 1, step_job_id: 2, held_build: 3, epoch: 4 }, hosts: [{ job_id: 5 }], stopped_jobs: [6, 7], note: "job" }, ids);
     expect([...ids].sort()).toEqual([1, 2, 3, 5, 6, 7]);
+  });
+});
+
+// ── Changes ──────────────────────────────────────────────────────────────────
+
+describe("telling the pages of a change", () => {
+  it("is quiet for a reading, evaluation or fleet run saved again with nothing new but when it was checked", () => {
+    const store = new Store(":memory:");
+    let changes = 0;
+    store.on_change(() => changes++);
+    const reading = { status: "ok", checked_epoch: now, store: { used: 1, checked_epoch: now } };
+
+    store.save_reading("web", reading);
+    store.save_reading("web", { ...reading, checked_epoch: now + 60, store: { used: 1, checked_epoch: now + 60 } });
+    store.save_evaluation("web", { a: 1 });
+    store.save_evaluation("web", { a: 1 });
+    store.save_cache_reading("cache", reading);
+    store.save_cache_reading("cache", { ...reading, checked_epoch: now + 60 });
+    const run = store.create_fleet_run("running", { hosts: [] });
+    const before_runs = changes;
+    store.save_fleet_run(run, "running", { hosts: [], id: run });
+    expect(changes).toBe(before_runs);
+
+    expect(changes).toBe(5);
+    expect(store.reading<typeof reading>("web")?.checked_epoch).toBe(now + 60);
+    store.save_reading("web", { ...reading, status: "warning" });
+    expect(changes).toBe(6);
+  });
+});
+
+// ── Migrations ───────────────────────────────────────────────────────────────
+
+describe("an existing database", () => {
+  // A database as X-Nix made it before its schema steps were counted, without the live column, with one job.
+  function old_database(): string {
+    const path = join(mkdtempSync(join(tmpdir(), "x-nix-store-")), "x-nix.db");
+    const database = new DatabaseSync(path);
+    database.exec(`CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, deployment_id TEXT NOT NULL, kind TEXT NOT NULL, command TEXT NOT NULL,
+      agent TEXT, run_id TEXT, state TEXT NOT NULL, exit_code INTEGER, error TEXT, progress TEXT, output_offset INTEGER NOT NULL DEFAULT 0,
+      output TEXT NOT NULL DEFAULT '', trigger TEXT NOT NULL, started_epoch INTEGER NOT NULL, finished_epoch INTEGER)`);
+    database.exec("CREATE TABLE samples (owner_id TEXT NOT NULL, metric TEXT NOT NULL, epoch INTEGER NOT NULL, value REAL NOT NULL, PRIMARY KEY (owner_id, metric, epoch))");
+    const hour = now - (now % 3600);
+    database.exec(`INSERT INTO samples VALUES ('host:a', 'store_paths', ${hour}, 10), ('host:a', 'store_paths', ${hour + 300}, 20), ('host:a', 'collection_freed_bytes', ${hour + 60}, 5)`);
+    database.exec(`INSERT INTO jobs (deployment_id, kind, command, run_id, state, output, trigger, started_epoch) VALUES ('web', 'switch', '{}', 'run-1', 'succeeded', 'done\n', 'manual', ${now})`);
+    database.close();
+    return path;
+  }
+
+  it("is brought up to the current schema, keeping its jobs, and finds a run's job by index", () => {
+    const path = old_database();
+    const store = new Store(path);
+    try {
+      expect(store.job_by_run("run-1")).toMatchObject({ deployment_id: "web", live: null, output_length: 5 });
+      // Its output moved into pieces, and goes on from there.
+      const id = store.job_by_run("run-1")!.id;
+      store.append_output(id, "more\n");
+      expect(store.job(id)?.output).toBe("done\nmore\n");
+      const plan = store.sql.prepare("EXPLAIN QUERY PLAN SELECT id FROM jobs WHERE run_id = ? ORDER BY id DESC LIMIT 1").all("run-1") as { detail: string }[];
+      expect(plan.map((row) => row.detail).join(" ")).toContain("jobs_by_run");
+      // The hours of the readings kept before are filled in, and new readings add to them.
+      const hour = now - (now % 3600);
+      store.add_sample("host:a", "store_paths", hour + 600, 30);
+      expect(store.samples({ metrics: ["store_paths", "collection_freed_bytes"], since_epoch: hour, bucket_seconds: 3600 })).toEqual([
+        { owner_id: "host:a", metric: "store_paths", epoch: hour, value: 20 },
+        { owner_id: "host:a", metric: "collection_freed_bytes", epoch: hour + 60, value: 5 },
+      ]);
+    } finally {
+      store.close();
+    }
+    // Opening it again runs no step twice.
+    new Store(path).close();
   });
 });

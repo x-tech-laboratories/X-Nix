@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { AgentError } from "../src/server/agents/agent.ts";
 import { ConfigError, host_settings } from "../src/server/config.ts";
+import { reboot_settle_in_seconds } from "../src/server/host.ts";
 import { finished_collection, format_bytes, observed_collection } from "../src/server/nixos/garbage.ts";
 import { max_parsed_line_length, type GcFields } from "../src/shared/facts.ts";
 import { operation_of, switch_mark } from "../src/shared/operations.ts";
@@ -509,6 +510,26 @@ describe("a host beside its deployments", () => {
     const [switched, rebooted] = await Promise.all([harness.deployment.act("switch"), harness.host.act("reboot")]);
     expect(switched.ok).toBe(true);
     expect(rebooted).toMatchObject({ ok: false, message: expect.stringContaining("starting") });
+  });
+
+  it("has a deployment refuse a switch after a reboot was issued, until the host's agent dials in again", async () => {
+    const harness = make_deployment(settings);
+    expect((await harness.host.act("reboot")).ok).toBe(true);
+
+    expect(await harness.deployment.act("switch")).toMatchObject({ ok: false, message: expect.stringContaining("is rebooting") });
+    harness.agents.add("host", harness.agent);
+    expect((await harness.deployment.act("switch")).ok).toBe(true);
+  });
+
+  it("lets a switch start once the settle time after a reboot passed, though the agent never dialled in again", async () => {
+    const harness = make_deployment(settings);
+    await harness.host.act("reboot");
+    clock.now += reboot_settle_in_seconds;
+    try {
+      expect((await harness.deployment.act("switch")).ok).toBe(true);
+    } finally {
+      clock.now -= reboot_settle_in_seconds;
+    }
   });
 
   it("has a deployment refuse a switch and a rollback while a collection runs, but not a Build", async () => {

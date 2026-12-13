@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import { deployment_view } from "../src/server/app.ts";
 import { AgentError, AgentPool } from "../src/server/agents/agent.ts";
 import { Cache } from "../src/server/cache.ts";
 import { cache_settings, deployment_settings, flake_settings, host_settings } from "../src/server/config.ts";
-import { Deployment, latest_slot } from "../src/server/deployment.ts";
+import { Deployment, latest_slot, unchanged_eval_interval_in_seconds } from "../src/server/deployment.ts";
 import { report_mark } from "../src/server/nixos/attic.ts";
 import { output_cut_line, Store } from "../src/server/store.ts";
 import {
@@ -220,6 +221,32 @@ describe("evaluation timing", () => {
     await collect(healthy);
     rewind_evaluation(healthy, 20 * 60);
     expect(healthy.deployment.due_for_evaluation()).toBe(false);
+  });
+
+  it("skips a timed evaluation while the flake's own later reading finds the revision it evaluated, until a day has passed", async () => {
+    const flakes = new Map([["config", flake_settings({ id: "config", url: "github:owner/config" })]]);
+    const harness = make_deployment({ flake: "config", configuration: "host" }, { flakes });
+    await collect(harness);
+    const evaluated = harness.deployment.evaluation();
+    expect(evaluated.flake_revision).not.toBeNull();
+    const reading = { checked_epoch: clock.now, metadata_error: null, revision: evaluated.flake_revision, last_modified_epoch: evaluated.flake_last_modified_epoch };
+    harness.store.save_reading("config", reading);
+
+    rewind_evaluation(harness, 7200);
+    expect(harness.deployment.due_for_evaluation()).toBe(false);
+
+    // A new revision, a reading older than the evaluation, a failed read or a change of what is evaluated each evaluate again.
+    for (const changed of [{ revision: "c".repeat(40) }, { checked_epoch: clock.now - 9000 }, { metadata_error: "unreachable" }]) {
+      harness.store.save_reading("config", { ...reading, ...changed });
+      expect(harness.deployment.due_for_evaluation()).toBe(true);
+    }
+    harness.store.save_reading("config", reading);
+    harness.store.save_evaluation(harness.deployment.id, { ...harness.deployment.evaluation(), evaluated_operation: "{}" });
+    expect(harness.deployment.due_for_evaluation()).toBe(true);
+    harness.store.save_evaluation(harness.deployment.id, { ...harness.deployment.evaluation(), evaluated_operation: evaluated.evaluated_operation });
+    expect(harness.deployment.due_for_evaluation()).toBe(false);
+    rewind_evaluation(harness, unchanged_eval_interval_in_seconds);
+    expect(harness.deployment.due_for_evaluation()).toBe(true);
   });
 
   it("never waits longer to retry than to evaluate", () => {
@@ -1996,5 +2023,24 @@ describe("the evaluated revision", () => {
     expect(harness.store.job(job.id)!.state).toBe("failed");
     expect(harness.agent.long_runs.some((run) => run.command.includes("switch-to-configuration"))).toBe(false);
     expect(harness.agent.operations.some((operation) => innermost(operation).kind === "switch")).toBe(false);
+  });
+});
+
+// ── Its view ─────────────────────────────────────────────────────────────────
+
+describe("the deployment's view", () => {
+  it("reads its evaluation and reading once, however many checks look at them", () => {
+    const harness = make_deployment({ gc: {} });
+    const reads = { evaluation: 0, reading: 0 };
+    const { evaluation, reading } = harness.store;
+    harness.store.evaluation = ((id: string) => (id === harness.deployment.id && reads.evaluation++, evaluation.call(harness.store, id))) as Store["evaluation"];
+    harness.store.reading = ((id: string) => (id === harness.deployment.id && reads.reading++, reading.call(harness.store, id))) as Store["reading"];
+
+    const view = deployment_view(harness.deployment);
+
+    expect(reads).toEqual({ evaluation: 1, reading: 1 });
+    // Outside the view, each read is fresh again.
+    expect(view.evaluation).toEqual(harness.deployment.evaluation());
+    expect(reads.evaluation).toBe(2);
   });
 });

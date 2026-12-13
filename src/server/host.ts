@@ -73,6 +73,9 @@ export const busy_deployment_kinds: JobKind[] = ["build", "switch", "boot", "tes
 const watched_kinds: JobKind[] = ["switch", "boot", "test"];
 const command_timeout_in_seconds = 60;
 
+// How long after a reboot was issued a switch stays held off while the host's agent has not dialled in again.
+export const reboot_settle_in_seconds = 600;
+
 // ── Host ─────────────────────────────────────────────────────────────────────
 
 export class Host {
@@ -87,6 +90,8 @@ export class Host {
   private deployments_starting = 0;
   // The collection or reboot starting on the host, from the check that let it start until its job is stored.
   private starting: "collection" | "reboot" | null = null;
+  // The reboot last issued, with how many times the agent had dialled in then; cleared once it dials in again.
+  private rebooting: { epoch: number; arrivals: number } | null = null;
 
   constructor(settings: HostSettings, options: HostOptions) {
     this.settings = settings;
@@ -150,6 +155,12 @@ export class Host {
   // Why a deployment on the host may not switch now, which is while a collection runs, or null when it may.
   collection_refusal(): string | null {
     if (this.starting !== null) return `A ${this.starting === "collection" ? "garbage collection" : "reboot"} is starting on ${this.name}; try again once it has`;
+    if (this.rebooting !== null) {
+      if (this.agents.arrivals(this.name) === this.rebooting.arrivals && this.now() - this.rebooting.epoch < reboot_settle_in_seconds) {
+        return `${this.name} is rebooting; try again once its agent is back`;
+      }
+      this.rebooting = null;
+    }
     const job = this.running_job();
     return job === null ? null : `A garbage collection, job #${job.id}, is running on ${this.name}; try again once it ends`;
   }
@@ -166,10 +177,14 @@ export class Host {
   }
 
   // Runs a collection or reboot that the checks let start, holding the host's deployments' switches off until it is stored.
-  private async while_starting<Answer>(what: "collection" | "reboot", work: () => Promise<Answer>): Promise<Answer> {
+  // A reboot issued holds the switches off until the host's agent dials in again, or the settle time passes.
+  private async while_starting<Answer extends { ok: boolean }>(what: "collection" | "reboot", work: () => Promise<Answer>): Promise<Answer> {
     this.starting = what;
+    const arrivals = this.agents.arrivals(this.name);
     try {
-      return await work();
+      const answer = await work();
+      if (what === "reboot" && answer.ok) this.rebooting = { epoch: this.now(), arrivals };
+      return answer;
     } finally {
       this.starting = null;
     }

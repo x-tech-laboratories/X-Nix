@@ -196,6 +196,10 @@ export interface Job {
 
 export interface JobWithOutput extends Job {
   output: string;
+  // How long the whole output is, how many times its middle was cut, and where the output given starts in it.
+  output_length: number;
+  output_cuts: number;
+  output_from: number;
 }
 
 export interface ActionView {

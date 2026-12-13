@@ -81,6 +81,8 @@ export class AgentPool {
   private readonly stopped = new Map<string, string>();
   // When each host's last wake failed, until its agent next dials in: the packet could not be sent, or no agent came after it.
   private readonly wake_failures = new Map<string, number>();
+  // How many times each host's agent has dialled in, so a host can tell when it came back from a reboot.
+  private readonly arrival_counts = new Map<string, number>();
 
   constructor(own_host: string, own_agent: Agent | null, send_wake: SendWake = send_magic_packet) {
     this.own_host = own_host;
@@ -98,7 +100,13 @@ export class AgentPool {
   add(host: string, agent: Agent): void {
     this.agents.set(host, agent);
     this.wake_failures.delete(host);
+    this.arrival_counts.set(host, this.arrivals(host) + 1);
     for (const arrived of this.waiting.get(host) ?? []) arrived();
+  }
+
+  // How many times a host's agent has dialled in since the server started.
+  arrivals(host: string): number {
+    return this.arrival_counts.get(host) ?? 0;
   }
 
   remove(host: string): void {

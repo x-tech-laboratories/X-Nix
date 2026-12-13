@@ -243,13 +243,35 @@ const confirmations: Partial<Record<ActionId, (name: string) => string>> = {
 const package_file = fileURLToPath(new URL("../../package.json", import.meta.url));
 
 
+// ── Samples ──────────────────────────────────────────────────────────────────
+
+// The spans samples are averaged over, each a whole share of a day so a chart's daily buckets take whole spans.
+const sample_buckets_in_seconds = [300, 900, 1800, 3600, 7200, 10_800, 21_600, 43_200, 86_400];
+
+// How many points each owner's metric gets at most, about one per pixel of a wide chart.
+const points_per_series = 500;
+
+// The most samples one answer holds, the newest kept, whatever the period and the number of hosts.
+export const max_samples_answered = 100_000;
+
+// The shortest span that keeps a period to the points a chart shows, so a month of five-minute readings of every host
+// is not sent whole.
+export function sample_bucket_seconds(period_in_seconds: number): number {
+  return sample_buckets_in_seconds.find((bucket) => period_in_seconds / bucket <= points_per_series) ?? sample_buckets_in_seconds.at(-1)!;
+}
+
 // ── Views ────────────────────────────────────────────────────────────────────
 
 function clock(at: TimeOfDay | null): string | null {
   return at === null ? null : `${String(at.hour).padStart(2, "0")}:${String(at.minute).padStart(2, "0")}`;
 }
 
-function deployment_view(deployment: Deployment): DeploymentView {
+// Reads the deployment's evaluation and reading once for the whole view, which checks them many times.
+export function deployment_view(deployment: Deployment): DeploymentView {
+  return deployment.viewed(() => view_of_deployment(deployment));
+}
+
+function view_of_deployment(deployment: Deployment): DeploymentView {
   const settings: DeploymentSettings = deployment.settings;
   return {
     id: settings.id,
@@ -813,8 +835,11 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     });
   });
 
-  app.get<{ Params: { id: string } }>("/api/jobs/:id", async (request, reply) => {
-    const job = store.job(Number(request.params.id));
+  // A job with its whole output, or with ?from=<characters>&cuts=<count> only what follows the output a page already has,
+  // or the whole again when the middle was cut since; output_from says where the output given starts.
+  app.get<{ Params: { id: string }; Querystring: { from?: string; cuts?: string } }>("/api/jobs/:id", async (request, reply) => {
+    const id = Number(request.params.id);
+    const job = request.query.from === undefined ? store.job_from(id, 0, 0) : store.job_from(id, Number(request.query.from) || 0, Number(request.query.cuts) || 0);
     return job ?? reply.code(404).send({ error: "No such job" });
   });
 
@@ -837,8 +862,12 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   app.get<{ Querystring: { owner?: string; metrics?: string; since?: string } }>("/api/samples", async (request, reply): Promise<Sample[] | FastifyReply> => {
     const metrics = (request.query.metrics ?? "").split(",").filter((metric): metric is Metric => (metric_names as readonly string[]).includes(metric));
     if (metrics.length === 0) return reply.code(400).send({ error: `Name the metrics, any of ${metric_names.join(", ")}` });
-    const oldest = Math.floor(Date.now() / 1000) - sample_retention_in_seconds;
-    return store.samples({ owner_id: request.query.owner || undefined, metrics, since_epoch: Math.max(oldest, Number(request.query.since) || oldest) });
+    const now = Math.floor(Date.now() / 1000);
+    const oldest = now - sample_retention_in_seconds;
+    const since_epoch = Math.max(oldest, Number(request.query.since) || oldest);
+    return store.samples({
+      owner_id: request.query.owner || undefined, metrics, since_epoch, bucket_seconds: sample_bucket_seconds(now - since_epoch), limit: max_samples_answered,
+    });
   });
 
   // ── Builds ───────────────────────────────────────────────────────────────

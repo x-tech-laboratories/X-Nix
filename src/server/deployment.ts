@@ -98,6 +98,9 @@ export interface Evaluation {
   held_build?: number;
   // A Build a newer revision stopped, started again once that revision is evaluated; absent when none waits.
   superseded_build?: { trigger: string; revision: string; since_epoch: number };
+  // The evaluation's operation as JSON when it was launched, so a change of what is evaluated is evaluated afresh; absent
+  // from evaluations made before it was kept.
+  evaluated_operation?: string;
   // A switch set for the next boot, and the system running when it was, until the host runs another; absent when none waits.
   deferred_switch?: { reason: string; running: string | null };
   // The units that failed to start in the system a switch kept, until the host runs another; running is that system once read.
@@ -191,6 +194,8 @@ const empty_evaluation: Evaluation = {
 // The jobs that hold the deployment's buttons, and any update still running under its id; an evaluation runs beside them.
 const main_job_kinds: JobKind[] = ["update", "build", "switch", "boot", "test", "dry-activate", "rollback", "collect"];
 
+// How long a deployment whose flake is read unchanged goes without evaluating again, in case something outside the flake changed.
+export const unchanged_eval_interval_in_seconds = 86_400;
 const probe_timeout_in_seconds = 60;
 const diff_timeout_in_seconds = 300;
 const closure_timeout_in_seconds = 120;
@@ -237,6 +242,8 @@ export class Deployment {
   private readonly check_cache: (cache: Cache) => void;
   private readonly read_flake: (flake_id: string) => void;
   private readonly auto_switch_hold: (deployment: Deployment, revision: string | null) => Message | null;
+  // The evaluation and reading read once for the work viewed() runs, or null outside it.
+  private viewing: { evaluation: Evaluation; reading: Reading | null } | null = null;
   // The disagreement between the evaluation's revision and the flake's own reading last asked about, so each is asked about once.
   private revision_mismatch_asked: string | null = null;
   // Switch jobs this server has confirmed or told to roll back, which need nothing more from it.
@@ -265,11 +272,23 @@ export class Deployment {
   // ── Reading state ────────────────────────────────────────────────────────
 
   evaluation(): Evaluation {
-    return { ...empty_evaluation, ...this.store.evaluation<Evaluation>(this.id) };
+    return this.viewing?.evaluation ?? { ...empty_evaluation, ...this.store.evaluation<Evaluation>(this.id) };
   }
 
   reading(): Reading | null {
-    return this.store.reading<Reading>(this.id);
+    return this.viewing === null ? this.store.reading<Reading>(this.id) : this.viewing.reading;
+  }
+
+  // Runs work that only reads the deployment, such as building a page's view of it, with its evaluation and reading read
+  // once rather than by each of the many checks it makes. The work must not write them, nor wait on anything.
+  viewed<Answer>(work: () => Answer): Answer {
+    if (this.viewing !== null) return work();
+    this.viewing = { evaluation: this.evaluation(), reading: this.reading() };
+    try {
+      return work();
+    } finally {
+      this.viewing = null;
+    }
   }
 
   running_job(): Job | null {
@@ -603,7 +622,20 @@ export class Deployment {
     if (evaluation.evaluated_epoch === null) return true;
     // A failed evaluation waits only retry_interval, so a fix is seen soon.
     const failed = evaluation.eval_error !== null || evaluation.metadata_error !== null;
-    return this.now() - evaluation.evaluated_epoch >= (failed ? this.settings.retry_interval : this.settings.eval_interval);
+    const age = this.now() - evaluation.evaluated_epoch;
+    if (age < (failed ? this.settings.retry_interval : this.settings.eval_interval)) return false;
+    return failed || age >= unchanged_eval_interval_in_seconds || !this.flake_unchanged_since(evaluation);
+  }
+
+  // Whether the flake's own reading, taken after the evaluation, still finds the revision it evaluated, and the same
+  // thing would be evaluated, so evaluating again would only find the same target. An update or a push that changes the
+  // flake asks for an evaluation of its own.
+  private flake_unchanged_since(evaluation: Evaluation): boolean {
+    if (this.settings.flake_id === null || local_path(this.settings.flake) !== null || evaluation.flake_revision === null) return false;
+    if (evaluation.evaluated_operation !== JSON.stringify(eval_operation(this.effective_settings(), this.attribute()))) return false;
+    const reading = this.store.reading<FlakeReading>(this.settings.flake_id);
+    if (reading === null || reading.metadata_error !== null || reading.checked_epoch < (evaluation.evaluated_epoch ?? Infinity)) return false;
+    return reading.revision === evaluation.flake_revision && reading.last_modified_epoch === evaluation.flake_last_modified_epoch;
   }
 
   // Whether the cache that evaluates this deployment finished a check newer than the evaluation last taken from it.
@@ -646,8 +678,12 @@ export class Deployment {
   // Starts the evaluation, answering with a failed evaluation if it could not start.
   private async launch_evaluation(): Promise<Evaluation | null> {
     this.force_eval = false;
-    const launched = await this.launch("eval", eval_operation(this.effective_settings(), this.attribute()), "schedule", false);
-    if (launched.job_id !== null) return null;
+    const operation = eval_operation(this.effective_settings(), this.attribute());
+    const launched = await this.launch("eval", operation, "schedule", false);
+    if (launched.job_id !== null) {
+      this.store.save_evaluation(this.id, { ...this.evaluation(), evaluated_operation: JSON.stringify(operation) });
+      return null;
+    }
     const failure: RunResult = { exit_code: launched.unreachable ? -1 : 1, stdout: "", stderr: `Could not start the evaluation: ${launched.error}` };
     return this.fold_evaluation(failure, failure, this.agent_for("eval"));
   }

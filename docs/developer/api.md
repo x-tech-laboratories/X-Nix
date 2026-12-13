@@ -121,9 +121,9 @@ Registered only when the server has a provisioner.
 | Method & path                            | Does                                                                     |
 | ---------------------------------------- | ------------------------------------------------------------------------ |
 | `GET /api/jobs`                          | `?deployment=&kind=&evaluations=1&since=&limit=`: jobs without output.   |
-| `GET /api/jobs/:id`                      | One job with its output.                                                 |
+| `GET /api/jobs/:id`                      | One job with its output; `?from=&cuts=` only what follows (see below).   |
 | `POST /api/jobs/:id/stop`                | Ends a running job's run on its agent; the job fails as stopped.         |
-| `GET /api/samples`                       | `?owner=&metrics=a,b&since=`: chart readings.                            |
+| `GET /api/samples`                       | `?owner=&metrics=a,b&since=`: chart readings, averaged (see below).      |
 | `GET /api/builds`                        | `?owner=&target=&limit=`: build history and the targets that have one.   |
 | `GET /api/builds/:id/products/:index`    | Downloads a product file in pieces through the agent that built it.      |
 
@@ -140,9 +140,25 @@ Registered only when the server has a provisioner.
 | `/api/mcp`       | MCP over streamable HTTP.                                                                     |
 | `/api/openapi.json` | An OpenAPI 3.1 document of the routes the MCP tools run, from the same `routes` table.     |
 
+### A job's output, read on
+
+`GET /api/jobs/:id` answers the job with `output_length` (its whole output's length in JavaScript characters),
+`output_cuts` (how many times its middle was cut) and `output_from` (where the `output` given starts). Without a query
+it gives the whole output from 0. With `?from=<length>&cuts=<count>`, the length and count a client last had, it gives
+only what follows; when the middle was cut since, or `from` is past the end, it gives the whole again from 0. The job
+page (`job_loader` in `src/web/views/jobs.tsx`) appends what follows to what it has.
+
+### Samples, averaged
+
+`GET /api/samples` averages each owner's metric over spans of 5 minutes to a day, the shortest that keeps the period
+to about 500 points (`sample_bucket_seconds`), each at its span's start; spans of an hour or more come from the hourly
+totals in `sample_hours`. `collection_freed_bytes`, read once per collection, is always given as taken. One answer
+holds at most `max_samples_answered` (100,000) samples, the newest kept.
+
 ## The change feed
 
-The page opens `/api/events` once signed in. The server announces a change after any `Store` write, and when an agent
+The page opens `/api/events` once signed in. The server announces a change after any `Store` write that changed
+something besides when a reading was taken (`checked_epoch`), and when an agent
 connects or drops, at most once a second, since a running build writes many times a second. The page then reloads what
 the current view shows. There is no payload to apply: views always read from the routes above.
 

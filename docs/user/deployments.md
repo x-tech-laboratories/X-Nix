@@ -28,6 +28,12 @@ the two store paths:
 - **Drift**: they differ, which raises `drift_status` (a warning by default) and notes how long it has lasted.
 - **Reboot required**: the booted kernel, initrd or systemd is not the running system's, which raises `reboot_status`.
 
+A deployment whose flake is one of the config's `flakes` skips its timed evaluation while the flake's own read, taken
+since the last evaluation, still finds the revision that evaluation saw, and nothing about what it evaluates changed: the
+same revision gives the same system. It still evaluates at least once a day, after a failed evaluation every
+`retry_interval`, and at once when the flake is updated, pushed to, read at a new revision or re-pinned. A local path
+flake, whose working tree can change under the same revision, is evaluated every `eval_interval` as before.
+
 A failed evaluation is tried again after `retry_interval`. When the running system changes between evaluations, X-Nix
 evaluates again before judging drift, so a switch made by hand does not read as drift.
 
@@ -267,7 +273,7 @@ named `configuration`; a switch to a `target_host` always switches.
 | `flake`             | `/etc/nixos`                      | The id of a flake under `flakes`, or a flake reference of its own.   |
 | `configuration`     | the host's hostname               | The `nixosConfigurations` attribute.                                 |
 | `interval`          | `5m`                              | How often the host is read.                                          |
-| `eval_interval`     | `1h`                              | How often the flake is evaluated.                                    |
+| `eval_interval`     | `1h`                              | How often the flake is evaluated; Drift says when it is skipped.     |
 | `retry_interval`    | `15m`                             | How soon a failed evaluation is tried again.                         |
 | `eval_timeout`      | `10m`                             | How long an evaluation may run.                                      |
 | `job_poll`          | `30s`                             | How often a running job is read.                                     |

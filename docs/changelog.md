@@ -12,6 +12,19 @@ version.
 
 ### 2026-12-12
 
+- test: raise the coverage floor to 75% of statements
+- test: give the server start test 30 s, as loading a server process under the whole suite's load can pass the 5 s default
+- docs: describe the counted store migrations, job output pieces, averaged samples and quiet unchanged saves
+- perf(fleet): start the hosts a stage has room for together, rather than each once the last has started
+- perf(deployment): skip a timed evaluation while the flake's own later read finds the revision it evaluated, evaluating at least daily
+- perf(jobs): keep a job's output in the pieces it came in rather than rewriting it whole on each, and have the job page fetch only what follows what it has
+- perf(samples): answer a period's samples averaged over spans that keep each series to about 500 points, from hourly totals for long periods, at most 100,000 of them
+- perf(app): read a deployment's evaluation and reading once for its view, rather than in each of its checks
+- perf(store): write no reading, evaluation or fleet run that is unchanged, and tell no page of one whose only change is when it was checked
+- perf(store): prepare each statement once and keep it, rather than on every query
+- perf(store): index jobs by run id, with the schema brought up to date by X-App's counted migrations
+- fix(host): hold a deployment's switch off after a reboot was issued, until the host's agent dials in again or ten minutes pass
+- fix(provisioning): keep install jobs and events under an install: owner, apart from a deployment, flake or cache of the host's name
 - fix(cache): Build all fetches the flake and its inputs once and evaluates the revision it locked, so nix-eval-jobs workers stop waiting on each other's fetches
 - test: raise the coverage floor to 63% of functions and 69% of branches
 - fix(overdue): forget jobs that ended, and log a look for overdue jobs that fails rather than ending the server

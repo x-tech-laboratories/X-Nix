@@ -176,6 +176,29 @@ describe("a fleet run", () => {
     expect(run.hosts.find((host) => host.deployment_id === "web-2")!.message).toBe("Exited with status 1");
   });
 
+  it("starts the hosts that fit at once together, rather than each after the last has started", async () => {
+    const ids = ["web-1", "web-2", "web-3"];
+    const { fleet, harnesses } = make_fleet(ids.map((id) => ({ id })));
+    const steps: string[] = [];
+    let open_gate = () => {};
+    const gate = new Promise<void>((resolve) => (open_gate = resolve));
+    for (const [id, harness] of harnesses) {
+      const act = harness.deployment.act.bind(harness.deployment);
+      harness.deployment.act = async (...args) => {
+        steps.push(`asked ${id}`);
+        await gate;
+        return act(...args);
+      };
+    }
+
+    const starting = fleet.start({ action: "build", ids, parallel: 2 });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(steps).toEqual(["asked web-1", "asked web-2"]);
+    open_gate();
+
+    expect(states((await starting).run)).toEqual({ "web-1": "running", "web-2": "running", "web-3": "queued" });
+  });
+
   it("refuses an unknown action, an empty selection or an unknown id", async () => {
     const { fleet } = make_fleet([{ id: "web-1" }]);
     expect((await fleet.start({ action: "explode", selector: "*" })).ok).toBe(false);

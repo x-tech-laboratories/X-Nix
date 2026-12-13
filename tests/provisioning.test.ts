@@ -342,7 +342,9 @@ describe("an install", () => {
     expect((await harness.provisioner.install({ ...request, host: "other" })).message).toContain("already running");
     expect(harness.provisioner.busy()).toBe(true);
 
-    expect(harness.store.events("freya")[0]).toMatchObject({ level: "warning", message: expect.stringContaining("trusting whatever host key answers") });
+    expect(harness.store.events("install:freya")[0]).toMatchObject({ level: "warning", message: expect.stringContaining("trusting whatever host key answers") });
+    // Kept apart from a deployment named like the host, as media are.
+    expect(harness.store.job(outcome.job_id!)?.deployment_id).toBe("install:freya");
 
     harness.agent.end(run, install_output, 0);
     await harness.provisioner.cycle();

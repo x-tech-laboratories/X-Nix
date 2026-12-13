@@ -150,7 +150,7 @@ export class Provisioner {
   forget_agent(host: string): boolean {
     const forgotten = this.store.forget_provisioned_agent(host);
     if (forgotten) {
-      this.store.add_event(host, this.now(), "info", `Stopped accepting the agent key X-Nix made for ${host}`);
+      this.store.add_event(install_owner(host), this.now(), "info", `Stopped accepting the agent key X-Nix made for ${host}`);
       this.options.on_agent_keys?.(this.agent_keys());
     }
     return forgotten;
@@ -179,7 +179,7 @@ export class Provisioner {
     }
     for (const job of this.store.running_jobs(["install"])) {
       const record = parse_install_record(job.command);
-      if (job.deployment_id === request.host || record?.address === request.address) return `An install to ${request.host} or ${request.address} is already running`;
+      if (job.deployment_id === install_owner(request.host) || record?.host === request.host || record?.address === request.address) return `An install to ${request.host} or ${request.address} is already running`;
     }
     return null;
   }
@@ -194,11 +194,11 @@ export class Provisioner {
       const key = request.stop_after_partitioning ? null : generate_agent_key(`x-nix-agent-${request.host}`);
       const operation = install_operation(this.settings, request, key?.public_line ?? null);
       const agent = request.agent === this.agents.own_host ? null : request.agent ?? this.settings.install_agent;
-      const launched = await this.launch(request.host, "install", agent, operation, key?.private_text ?? null, trigger);
+      const launched = await this.launch(install_owner(request.host), "install", agent, operation, key?.private_text ?? null, trigger);
       if (launched.job_id === null) return { ok: false, message: `Could not start the install: ${launched.error}`, job_id: null };
       const what = request.stop_after_partitioning ? "Partitioning" : "Install";
       const trust = request.host_key === null ? ", trusting whatever host key answers" : "";
-      this.store.add_event(request.host, this.now(), request.host_key === null ? "warning" : "info", `${what} of ${request.flake}#${request.configuration} on ${request.address} started${trust}`);
+      this.store.add_event(install_owner(request.host), this.now(), request.host_key === null ? "warning" : "info", `${what} of ${request.flake}#${request.configuration} on ${request.address} started${trust}`);
       return { ok: true, message: `${what} of ${request.host} started`, job_id: launched.job_id };
     });
   }
@@ -280,7 +280,7 @@ export class Provisioner {
       return;
     }
     this.store.save_provisioned_agent({ host: record.host, public_line: record.public_line, job_id: job.id, added_epoch: this.now() });
-    this.store.add_event(record.host, this.now(), "info", `Installed NixOS on ${record.address}; its agent key is accepted`);
+    this.store.add_event(install_owner(record.host), this.now(), "info", `Installed NixOS on ${record.address}; its agent key is accepted`);
     this.options.on_agent_keys?.(this.agent_keys());
   }
 
@@ -375,4 +375,9 @@ export class Provisioner {
   private in_store(path: string): boolean {
     return path.startsWith(`${this.store_dir}/`) && !path.split("/").includes("..");
   }
+}
+
+// The owner an install's jobs and events are kept under, apart from a deployment, flake or cache of the host's name.
+export function install_owner(host: string): string {
+  return `install:${host}`;
 }
