@@ -38,6 +38,14 @@ Each target is:
 With `retry_push`, after each check X-Nix pushes again the first target built here whose closure the cache still lacks
 paths of, so a failed upload is retried every `interval`.
 
+With `build_pending`, off by default, a check that finds one or more targets not built from the flake's revision starts
+Build all at once, rather than leaving them pending until `build_at` or someone builds them. The job's **Started by**
+is `pending`. Targets whose evaluation failed, or that are built here but not fully pushed (which `retry_push`
+handles), do not start it, and neither does a check while another job of the cache runs or while the fleet is frozen.
+Each revision is built this way at most once: when its Build all fails, later checks of the same revision leave it
+pending, and the next revision, or the daily `build_at`, builds it again. A flake moving while it builds is handled as
+any Build all is, by `cancel_superseded` and `max_supersede_delay`.
+
 With `cancel_superseded`, on by default, a cache whose declared flake moves to a newer revision stops the check,
 Build all or build still running at the older one, then starts Build all or that build again from the new revision; a
 push always runs to its end. When jobs keep being superseded for `max_supersede_delay`, the next one runs to its end so
@@ -126,6 +134,7 @@ read with one, so it shows the status it answered with.
 | `build_at`       | none                              | Run Build all daily at this local time, such as `04:00`.                |
 | `push_command`   | none                              | Run with a store path appended to push it; Build also pushes with it.   |
 | `retry_push`     | `true`                            | Push again a target whose closure the cache still lacks paths of.       |
+| `build_pending`  | `false`                           | Start Build all when a check finds targets not built, once per revision. |
 | `cancel_superseded` | `true`                         | Stop a check, Build all or build a newer revision of the flake made stale. |
 | `max_supersede_delay` | `30m`                        | How long jobs may keep being superseded before one runs to its end.     |
 | `drop_pushed`    | none                              | Targets kept only in the cache once fully pushed.                       |

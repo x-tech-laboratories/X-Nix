@@ -7,7 +7,8 @@
 // that target updates its row once it ends; a push of a target not built here builds it, and the build pushes it. Build all builds every target in one job, keeping how each one's build ended,
 // and with `build_at` runs daily in place of that cycle's check. With `retry_push`, a check that finds a target built here
 // whose closure the cache still lacks paths of pushes it again, one target per check, so a failed upload is retried
-// every `interval` until the cache holds it.
+// every `interval` until the cache holds it. With `build_pending`, a check that finds targets not built from the flake's
+// revision starts Build all, at most once per revision, so a revision whose build failed waits for the next one.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -18,10 +19,10 @@ import { record_builds } from "./builds.ts";
 import { probe_cache_server, type CacheServerReading, type Fetcher } from "./cache_server.ts";
 import { level_of_status, type CacheSettings } from "./config.ts";
 import {
-  build_all_operation, build_operation, check_operation, parse_report, push_operation, report_mark, rows_status, target_row, targets, type Report, type TargetRow,
+  build_all_operation, build_operation, check_operation, not_built, parse_report, push_operation, report_mark, rows_status, target_row, targets, type Report, type TargetRow,
 } from "./nixos/attic.ts";
 import { command_marker_token, innermost, operation_of, type Operation } from "../shared/operations.ts";
-import { parse_metadata } from "./nixos/flake.ts";
+import { parse_metadata, short_revision } from "./nixos/flake.ts";
 import { fleet_frozen } from "./fleet_freeze.ts";
 import { due_slot } from "./schedule.ts";
 import { build_translation, tend_build } from "./live_builds.ts";
@@ -57,6 +58,12 @@ const cache_job_kinds: JobKind[] = ["check", "build-target", "build-all", "push"
 const action_kinds: Record<CacheActionId, JobKind> = { build: "build-target", push: "push" };
 
 const action_words: Record<CacheActionId, string> = { build: "Build", push: "Push" };
+
+// What a cache remembers between cycles: the daily Build all slot last handled, and the revision `build_pending` last built.
+interface CacheMemory {
+  scheduled_build?: number;
+  pending_build?: string;
+}
 
 // ── Cache ────────────────────────────────────────────────────────────────────
 
@@ -137,14 +144,22 @@ export class Cache {
   // The latest daily Build all slot when it is newer than the one last handled; a schedule seen for the first time starts at its next slot.
   build_due(): number | null {
     if (this.settings.build_at === null) return null;
-    const handled = this.store.evaluation<{ scheduled_build?: number }>(this.id)?.scheduled_build;
-    return due_slot(this.settings.build_at, this.now(), handled, (slot) => this.store.save_evaluation(this.id, { scheduled_build: slot }));
+    const handled = this.remembered().scheduled_build;
+    return due_slot(this.settings.build_at, this.now(), handled, (slot) => this.remember({ scheduled_build: slot }));
+  }
+
+  private remembered(): CacheMemory {
+    return this.store.evaluation<CacheMemory>(this.id) ?? {};
+  }
+
+  private remember(memory: CacheMemory): void {
+    this.store.save_evaluation(this.id, { ...this.remembered(), ...memory });
   }
 
   private async launch_scheduled(slot: number): Promise<void> {
     const frozen = fleet_frozen(this.store);
     if (frozen !== null) {
-      this.store.save_evaluation(this.id, { scheduled_build: slot });
+      this.remember({ scheduled_build: slot });
       this.store.add_event(this.id, this.now(), "info", `Scheduled Build all skipped: ${frozen}`);
       return;
     }
@@ -154,7 +169,7 @@ export class Cache {
       this.store.add_event(this.id, this.now(), "warning", `Could not start the scheduled Build all: ${launched.error}`);
       return;
     }
-    this.store.save_evaluation(this.id, { scheduled_build: slot });
+    this.remember({ scheduled_build: slot });
     if (launched.job_id === null) this.store.add_event(this.id, this.now(), "error", `Could not start the scheduled Build all: ${launched.error}`);
     else this.store.add_event(this.id, this.now(), "info", "Scheduled Build all started");
   }
@@ -208,7 +223,8 @@ export class Cache {
         last_modified_epoch: metadata.last_modified_epoch, oldest_input: metadata.oldest_input, inputs_last_modified_epoch: metadata.inputs_last_modified_epoch,
       };
       this.save_rows(rows, metadata?.revision ?? this.reading()?.revision ?? null, extra, this.reading()?.build_all ?? null, flake);
-      return this.retry_push(rows);
+      await this.retry_push(rows);
+      return this.build_pending(rows, metadata?.revision ?? null);
     }
 
     if (job.kind === "build-all") return this.finish_build_all(finished, report);
@@ -237,6 +253,23 @@ export class Cache {
     const launched = await this.launch("push", push_operation(this.settings, row.name, row.target!), "retry", row.host);
     if (launched.job_id === null) this.store.add_event(this.id, this.now(), "warning", `Could not retry the push of ${row.name}: ${launched.error}`);
     else this.store.add_event(this.id, this.now(), "info", `Push of ${row.name} started again; the cache lacks ${row.missing_count} of its paths`);
+  }
+
+  // Starts Build all when the check found targets not built from the flake's revision, unless a job is running or this
+  // revision was already built so; a failed build of it waits for a newer revision, or the daily Build all.
+  private async build_pending(rows: TargetRow[], revision: string | null): Promise<void> {
+    if (!this.settings.build_pending || revision === null || this.running_job() !== null) return;
+    const pending = rows.filter(not_built).map((row) => row.name);
+    if (pending.length === 0 || this.remembered().pending_build === revision || fleet_frozen(this.store) !== null) return;
+    const launched = await this.launch("build-all", build_all_operation(this.settings), "pending");
+    // A host that never answered started nothing, so a later check may try again.
+    if (launched.unreachable) {
+      this.store.add_event(this.id, this.now(), "warning", `Could not start Build all for the targets not built: ${launched.error}`);
+      return;
+    }
+    this.remember({ pending_build: revision });
+    if (launched.job_id === null) this.store.add_event(this.id, this.now(), "error", `Could not start Build all for the targets not built: ${launched.error}`);
+    else this.store.add_event(this.id, this.now(), "info", `Build all started: ${pending.join(", ")} not built from revision ${short_revision(revision)}`);
   }
 
   // Updates every row Build all reported on, keeps how each target's build ended, and records each in the build history.
@@ -356,6 +389,8 @@ export class Cache {
       const launched = await this.launch(job.kind, again, job.trigger, job.agent);
       if (launched.job_id === null) this.store.add_event(this.id, this.now(), "error", `Could not start the ${what.toLowerCase()} again: ${launched.error}`);
       else this.store.add_event(this.id, this.now(), "info", `${what} started again from the new revision`);
+      // A build_pending Build all started again builds the new revision, which later checks then leave to it.
+      if (launched.job_id !== null && job.trigger === "pending") this.remember({ pending_build: revision });
     });
   }
 

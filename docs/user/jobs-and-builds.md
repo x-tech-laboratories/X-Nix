@@ -15,7 +15,8 @@ hour, are hidden unless you ask for them.
 A job's page shows:
 
 - its **output** as it prints, followed live;
-- what **started** it: a person, a schedule, an automatic switch, a push, a fleet run, or `agent pull`;
+- what **started** it: a person, a schedule, an automatic switch, a push, a fleet run, a cache check that found
+  targets not built (`pending`), or `agent pull`;
 - what it **asked the agent to do**, and on which host;
 - for a Build or a switch with `build_progress`, **what is building and downloading**: counts of what is done and to
   go, and every derivation nix plans to build as a tree, each under a derivation that needs it, with the paths it

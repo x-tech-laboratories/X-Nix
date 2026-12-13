@@ -512,6 +512,67 @@ describe("a push retry", () => {
   });
 });
 
+// ── Building pending targets ─────────────────────────────────────────────────
+
+describe("building pending targets", () => {
+  const unbuilt = (name: string, path: string) => line(name, "target", path) + line(name, "built", 0) + line(name, "own", 1) + line(name, "missing", path);
+  const revision = (rev: string) => line("@flake", "metadata", JSON.stringify({ lastModified: 1, locked: { rev, lastModified: 1 } }));
+  const alpha_unbuilt = metadata + unbuilt("Alpha", alpha) + built("Beta", beta, 3) + built("kernel", kernel, 1);
+
+  it("starts Build all, started by pending, when a check finds a target not built", async () => {
+    const harness = make_cache({ build_pending: true });
+    await check(harness, alpha_unbuilt);
+    expect(harness.cache.running_job()).toMatchObject({ kind: "build-all", trigger: "pending" });
+    expect(harness.store.events(harness.cache.id).map((event) => event.message)).toContain("Build all started: Alpha not built from revision 0123456789ab");
+  });
+
+  it("leaves alone failed evaluations, targets only not fully pushed, a frozen fleet, a check without a revision, and build_pending off", async () => {
+    const eval_failed = metadata + line("Alpha", "error", "error: boom") + built("Beta", beta, 3) + built("kernel", kernel, 1);
+    const push_pending = metadata + built("Alpha", alpha, 12) + built("Beta", beta, 3, ["/nix/store/dddd-dep"]) + built("kernel", kernel, 1);
+    for (const [values, output, frozen] of [
+      [{ build_pending: true }, eval_failed, false],
+      [{ build_pending: true }, push_pending, false],
+      [{ build_pending: true }, alpha_unbuilt, true],
+      [{ build_pending: true }, unbuilt("Alpha", alpha), false],
+      [{}, alpha_unbuilt, false],
+    ] as const) {
+      const harness = make_cache(values);
+      if (frozen) harness.store.set_fleet_freeze({ reason: "audit", by: "ada", since_epoch: 1_799_000_000 });
+      await check(harness, output);
+      expect(harness.cache.running_job()).toBeNull();
+    }
+  });
+
+  it("waits while another job runs, such as a push retry", async () => {
+    const harness = make_cache({ build_pending: true, push_command: "attic push fleet" });
+    await check(harness, metadata + unbuilt("Alpha", alpha) + built("Beta", beta, 3, ["/nix/store/dddd-dep"]) + built("kernel", kernel, 1));
+    expect(harness.cache.running_job()).toMatchObject({ kind: "push", trigger: "retry" });
+    expect(harness.cache.build_all_refusal()).not.toBeNull();
+  });
+
+  it("builds a revision once, so one whose build failed waits for a newer revision", async () => {
+    const harness = make_cache({ build_pending: true });
+    await check(harness, alpha_unbuilt);
+    harness.agent.end(harness.agent.last_run('"kind":"cache_build_all"')!, "", 1);
+    await harness.cache.cycle();
+    expect(harness.cache.running_job()).toBeNull();
+
+    await check(harness, alpha_unbuilt);
+    expect(harness.cache.running_job()).toBeNull();
+
+    await check(harness, revision("89abcdef0123456789abcdef0123456789abcdef") + unbuilt("Alpha", alpha) + built("Beta", beta, 3) + built("kernel", kernel, 1));
+    expect(harness.cache.running_job()).toMatchObject({ kind: "build-all", trigger: "pending" });
+  });
+
+  it("keeps the daily Build all's slot beside the revision it built", async () => {
+    const harness = make_cache({ build_pending: true, build_at: "04:00" });
+    await check(harness, alpha_unbuilt);
+    expect(harness.store.evaluation<Record<string, unknown>>(harness.cache.id)).toMatchObject({
+      pending_build: "0123456789abcdef0123456789abcdef01234567", scheduled_build: expect.any(Number),
+    });
+  });
+});
+
 // ── Daily Build all ──────────────────────────────────────────────────────────
 
 describe("the daily Build all", () => {

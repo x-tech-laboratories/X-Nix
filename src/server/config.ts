@@ -248,6 +248,8 @@ export interface CacheSettings {
   push_command: string | null;
   // Whether a check that finds a target built here but not fully pushed pushes it again.
   retry_push: boolean;
+  // Whether a check that finds targets not built from the flake's revision starts Build all, once per revision.
+  build_pending: boolean;
   // Whether a newer revision of the flake stops a running check, Build all or build, never a push.
   cancel_superseded: boolean;
   // How long jobs may keep being superseded before the next one runs to its end.
@@ -582,6 +584,7 @@ export function cache_settings(entry: unknown, index = 0, flakes = new Map<strin
     build_at: read.time_of_day("build_at"),
     push_command: read.text("push_command"),
     retry_push: read.flag("retry_push", true),
+    build_pending: read.flag("build_pending", false),
     cancel_superseded: read.flag("cancel_superseded", true),
     max_supersede_delay: read.duration("max_supersede_delay", "30m"),
     drop_pushed: read.list("drop_pushed", []),
