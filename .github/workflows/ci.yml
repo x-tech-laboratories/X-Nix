@@ -15,17 +15,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # The tests parse each install medium's Nix expression with nix-instantiate.
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Lint first: it takes seconds and needs no build, so a lint error fails the run before the tests start.
+      - run: npm run lint
       - run: npm audit signatures
       - run: npm run build
       - run: npm run coverage
       - run: git diff --exit-code config/vitest.config.ts
-      - run: npm run lint
 
   # Builds the deployed package, so a dependency bump that breaks it fails here.
   nix:
@@ -33,4 +35,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # Keeps the Nix store between runs, so a run fetches and builds only what the Nix files or locks changed.
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('nix/**', 'package-lock.json', 'src/agent/package-lock.json') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+          gc-max-store-size-linux: 3G
       - run: nix build ./nix#default ./nix#agent

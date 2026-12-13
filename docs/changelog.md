@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- ci: lint before the build and tests so a lint error fails fast, and keep the nix job's Nix store between runs
 - perf(agent): read the store's systemd units and journal at once, count its paths without blocking the agent, and look for a collection's summary and error only around its last run
 - perf(web): load each page's view the first time it opens and keep React in a chunk of its own, so no chunk passes 500 kB and the first page skips 70 kB of other views
 - test: raise the coverage floor to 75% of statements
