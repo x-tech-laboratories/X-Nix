@@ -751,6 +751,20 @@ describe("/api/caches", () => {
   });
 });
 
+describe("tokens the config declares", () => {
+  it("let a read-only token read drift and coverage, but act on nothing", async () => {
+    const harness = make_deployment();
+    const secret = "xn_" + "a".repeat(64);
+    app = await build_app({ serve_web: false, logger: false, accounts, store: harness.store, poller: new Poller([harness.deployment], null), tokens: [{ name: "x-monitor", scope: "read", token: secret }] });
+    const headers = { authorization: `Bearer ${secret}` };
+
+    expect((await app.inject({ method: "GET", url: "/api/drift", headers })).statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: "/api/coverage", headers })).statusCode).toBe(200);
+    expect((await app.inject({ method: "POST", url: "/api/deployments/host-deploy/refresh", headers })).statusCode).toBe(403);
+    expect((await app.inject({ method: "GET", url: "/api/drift", headers: { authorization: `Bearer xn_${"b".repeat(64)}` } })).statusCode).toBe(401);
+  });
+});
+
 describe("/api/drift", () => {
   it("answers unknown before a reading, then drifted with both systems and since when", async () => {
     const harness = make_deployment();
