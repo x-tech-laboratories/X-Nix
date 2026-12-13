@@ -19,8 +19,13 @@ export interface BuildFilter {
 
 // A reading taken over time, such as a host's store use, kept for charts.
 export { metric_names } from "../shared/action_ids.ts";
+import { metric_names } from "../shared/action_ids.ts";
 import type { BuildProduct } from "../shared/facts.ts";
-import type { EventLevel, JobKind, JobState, Job, JobWithOutput, JobWithOutputFrom, BuildRecord, Metric, Sample, EventRow, ProvisionedAgent } from "../shared/api_types.ts";
+import {
+  event_levels, job_kinds, job_states, type EventLevel, type JobKind, type JobState, type Job, type JobWithOutput, type JobWithOutputFrom, type BuildRecord, type Metric,
+  type Sample, type EventRow, type ProvisionedAgent,
+} from "../shared/api_types.ts";
+import { flag, integer, is_record, json, nullable, one_of, parse_json, real, row_decoder, stored_document, text as words } from "./rows.ts";
 export type { EventLevel, JobKind, JobState, Job, JobWithOutput, JobWithOutputFrom, BuildRecord, Metric, Sample, EventRow, ProvisionedAgent } from "../shared/api_types.ts";
 
 export interface SampleFilter {
@@ -206,6 +211,41 @@ export const rollback_failed_error = "The rollback failed:";
 
 const job_columns = "id, deployment_id, kind, command, agent, run_id, state, exit_code, error, progress, live, output_offset, output_length, output_cuts, trigger, started_epoch, finished_epoch, frozen_by";
 
+// ── Rows ─────────────────────────────────────────────────────────────────────
+
+const job_row = row_decoder<Job>("jobs", {
+  id: integer, deployment_id: words, kind: one_of(job_kinds), command: words, agent: nullable(words), run_id: nullable(words), state: one_of(job_states),
+  exit_code: nullable(integer), error: nullable(words), progress: nullable(words), live: nullable(words), output_offset: integer, output_length: integer,
+  output_cuts: integer, trigger: words, started_epoch: integer, finished_epoch: nullable(integer), frozen_by: nullable(integer),
+});
+
+function is_build_product(value: unknown): value is BuildProduct {
+  return is_record(value) && typeof value.type === "string" && typeof value.subtype === "string" && typeof value.path === "string"
+    && typeof value.name === "string" && (value.size_bytes === null || typeof value.size_bytes === "number");
+}
+
+const build_row = row_decoder<BuildRecord>("builds", {
+  id: integer, job_id: integer, owner_id: words, target: words, agent: nullable(words), store_path: nullable(words), succeeded: flag,
+  started_epoch: integer, finished_epoch: integer,
+  // Products that cannot be read are shown as none rather than failing the build's row.
+  products: json((value): value is BuildProduct[] => Array.isArray(value) && value.every(is_build_product), []),
+});
+
+const event_row = row_decoder<EventRow>("events", { id: integer, deployment_id: words, epoch: integer, level: one_of(event_levels), message: words });
+const provisioned_agent_row = row_decoder<ProvisionedAgent>("provisioned_agents", { host: words, public_line: words, job_id: integer, added_epoch: integer });
+const sample_row = row_decoder<Sample>("samples", { owner_id: words, metric: one_of(metric_names), epoch: integer, value: real });
+const value_row = row_decoder<{ value: string | null }>("a document", { value: nullable(words) });
+const output_piece_row = row_decoder<{ start: number; text: string }>("job_output", { start: integer, text: words });
+const output_length_row = row_decoder<{ output_length: number }>("jobs", { output_length: integer });
+const owner_target_row = row_decoder<{ owner_id: string; target: string }>("builds", { owner_id: words, target: words });
+const state_count_row = row_decoder<{ state: string; count: number }>("fleet_runs", { state: words, count: integer });
+const rollback_total_row = row_decoder<{ owner_id: string; how: "manual" | "automatic"; state: "succeeded" | "failed"; count: number }>("jobs", {
+  owner_id: words, how: one_of(["manual", "automatic"]), state: one_of(["succeeded", "failed"]), count: integer,
+});
+const job_total_row = row_decoder<{ kind: JobKind; state: JobState; count: number; seconds: number }>("jobs", {
+  kind: one_of(job_kinds), state: one_of(job_states), count: integer, seconds: real,
+});
+
 export interface JobFilter {
   deployment_id?: string;
   kind?: JobKind;
@@ -292,15 +332,13 @@ export class Store {
   }
 
   private state_column<Shape>(deployment_id: string, column: "evaluation" | "reading"): Shape | null {
-    const row = this.statement(`SELECT ${column} AS value FROM deployment_state WHERE deployment_id = ?`).get(deployment_id) as { value: string | null } | undefined;
-    return row?.value ? (JSON.parse(row.value) as Shape) : null;
+    return stored_document<Shape>(value_row.one(this.statement(`SELECT ${column} AS value FROM deployment_state WHERE deployment_id = ?`).get(deployment_id))?.value);
   }
 
   // ── Cache state ──────────────────────────────────────────────────────────
 
   cache_reading<Shape>(cache_id: string): Shape | null {
-    const row = this.statement("SELECT reading FROM cache_state WHERE cache_id = ?").get(cache_id) as { reading: string | null } | undefined;
-    return row?.reading ? (JSON.parse(row.reading) as Shape) : null;
+    return stored_document<Shape>(value_row.one(this.statement("SELECT reading AS value FROM cache_state WHERE cache_id = ?").get(cache_id))?.value);
   }
 
   save_cache_reading(cache_id: string, reading: unknown): void {
@@ -309,8 +347,7 @@ export class Store {
 
   // What the cache server's own endpoints last answered.
   cache_server_reading<Shape>(cache_id: string): Shape | null {
-    const row = this.statement("SELECT reading FROM cache_server_state WHERE cache_id = ?").get(cache_id) as { reading: string | null } | undefined;
-    return row?.reading ? (JSON.parse(row.reading) as Shape) : null;
+    return stored_document<Shape>(value_row.one(this.statement("SELECT reading AS value FROM cache_server_state WHERE cache_id = ?").get(cache_id))?.value);
   }
 
   save_cache_server_reading(cache_id: string, reading: unknown): void {
@@ -321,12 +358,11 @@ export class Store {
   // was last checked: a probe that finds what the last one found writes the new time, but no page needs to load again.
   private save_document(table: string, key_column: string, key: string, column: string, value: unknown): void {
     const text = JSON.stringify(value);
-    const row = this.statement(`SELECT ${column} AS value FROM ${table} WHERE ${key_column} = ?`).get(key) as { value: string | null } | undefined;
-    const stored = row?.value ?? null;
+    const stored = value_row.one(this.statement(`SELECT ${column} AS value FROM ${table} WHERE ${key_column} = ?`).get(key))?.value ?? null;
     if (stored === text) return;
     this.statement(`INSERT INTO ${table} (${key_column}, ${column}) VALUES (?, ?)
       ON CONFLICT (${key_column}) DO UPDATE SET ${column} = excluded.${column}`).run(key, text);
-    if (stored === null || JSON.stringify(JSON.parse(stored), without_check_times) !== JSON.stringify(value, without_check_times)) this.notify();
+    if (stored === null || JSON.stringify(parse_json(stored), without_check_times) !== JSON.stringify(value, without_check_times)) this.notify();
   }
 
   // ── Jobs ─────────────────────────────────────────────────────────────────
@@ -343,8 +379,8 @@ export class Store {
   append_output(job_id: number, text: string, output_offset: number | null = null): void {
     if (text === "" && output_offset === null) return;
     const progress = text.split("\n").map((line) => line.trim()).filter(Boolean).pop()?.slice(0, 200) ?? null;
-    const stored = this.statement("SELECT output_length FROM jobs WHERE id = ?").get(job_id) as { output_length: number } | undefined;
-    if (stored === undefined) return;
+    const stored = output_length_row.one(this.statement("SELECT output_length FROM jobs WHERE id = ?").get(job_id));
+    if (stored === null) return;
     if (stored.output_length + text.length > this.output_limits.max_length) {
       const output = cut_output(this.output_from(job_id, 0) + text, this.output_limits);
       this.statement("DELETE FROM job_output WHERE job_id = ?").run(job_id);
@@ -360,16 +396,16 @@ export class Store {
 
   // The job's output from a point on, in characters as JavaScript counts them.
   private output_from(job_id: number, from: number): string {
-    const pieces = this.statement(`SELECT start, text FROM job_output WHERE job_id = ?
-      AND start >= COALESCE((SELECT MAX(start) FROM job_output WHERE job_id = ? AND start <= ?), 0) ORDER BY start`).all(job_id, job_id, from) as { start: number; text: string }[];
+    const pieces = output_piece_row.all(this.statement(`SELECT start, text FROM job_output WHERE job_id = ?
+      AND start >= COALESCE((SELECT MAX(start) FROM job_output WHERE job_id = ? AND start <= ?), 0) ORDER BY start`).all(job_id, job_id, from));
     const whole = pieces.map((piece) => piece.text).join("");
     return pieces[0] === undefined ? "" : whole.slice(Math.max(0, from - pieces[0].start));
   }
 
   // The last characters of the job's output, for a look at what it said last without reading it all.
   output_tail(job_id: number, length: number): string {
-    const row = this.statement("SELECT output_length FROM jobs WHERE id = ?").get(job_id) as { output_length: number } | undefined;
-    return row === undefined ? "" : this.output_from(job_id, Math.max(0, row.output_length - length));
+    const row = output_length_row.one(this.statement("SELECT output_length FROM jobs WHERE id = ?").get(job_id));
+    return row === null ? "" : this.output_from(job_id, Math.max(0, row.output_length - length));
   }
 
   // For a job whose run has not started yet, such as a switch waiting on the build of the system it activates.
@@ -388,7 +424,7 @@ export class Store {
 
   // Every job frozen for a force started one, oldest first.
   frozen_jobs(): Job[] {
-    return this.statement(`SELECT ${job_columns} FROM jobs WHERE frozen_by IS NOT NULL ORDER BY id`).all() as unknown as Job[];
+    return job_row.all(this.statement(`SELECT ${job_columns} FROM jobs WHERE frozen_by IS NOT NULL ORDER BY id`).all());
   }
 
   set_progress(job_id: number, progress: string): void {
@@ -404,15 +440,15 @@ export class Store {
   }
 
   job(job_id: number): JobWithOutput | null {
-    const row = this.statement(`SELECT ${job_columns} FROM jobs WHERE id = ?`).get(job_id) as unknown as Job | undefined;
-    return row === undefined ? null : { ...row, output: this.output_from(job_id, 0) };
+    const row = job_row.one(this.statement(`SELECT ${job_columns} FROM jobs WHERE id = ?`).get(job_id));
+    return row === null ? null : { ...row, output: this.output_from(job_id, 0) };
   }
 
   // The job with its output from a point on, or whole when the point is past its end or its middle was cut since the
   // count of cuts given, so a page that read the output up to there adds only what is new.
   job_from(job_id: number, from: number, cuts: number): JobWithOutputFrom | null {
-    const row = this.statement(`SELECT ${job_columns} FROM jobs WHERE id = ?`).get(job_id) as unknown as Job | undefined;
-    if (row === undefined) return null;
+    const row = job_row.one(this.statement(`SELECT ${job_columns} FROM jobs WHERE id = ?`).get(job_id));
+    if (row === null) return null;
     const output_from = cuts === row.output_cuts && from >= 0 && from <= row.output_length ? Math.trunc(from) : 0;
     return { ...row, output: this.output_from(job_id, output_from), output_from };
   }
@@ -420,27 +456,27 @@ export class Store {
   // The newest job for a long run, whoever owns it.
   job_by_run(run_id: string): Job | null {
     const row = this.statement(`SELECT ${job_columns} FROM jobs WHERE run_id = ? ORDER BY id DESC LIMIT 1`).get(run_id);
-    return (row as unknown as Job | undefined) ?? null;
+    return job_row.one(row);
   }
 
   // The deployment's job for a long run, such as a switch an agent ran on its own and reported later.
   job_for_run(deployment_id: string, run_id: string): Job | null {
     const row = this.statement(`SELECT ${job_columns} FROM jobs WHERE deployment_id = ? AND run_id = ? ORDER BY id DESC LIMIT 1`).get(deployment_id, run_id);
-    return (row as unknown as Job | undefined) ?? null;
+    return job_row.one(row);
   }
 
   // The deployment's running job of these kinds, newest first.
   running_job(deployment_id: string, kinds: JobKind[]): Job | null {
     const row = this.statement(`SELECT ${job_columns} FROM jobs WHERE state = 'running' AND deployment_id = ?
       AND kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY id DESC LIMIT 1`).get(deployment_id, ...kinds);
-    return (row as unknown as Job | undefined) ?? null;
+    return job_row.one(row);
   }
 
   // Every running job of these kinds, oldest first, whoever it belongs to.
   running_jobs(kinds: JobKind[]): Job[] {
     const rows = this.statement(`SELECT ${job_columns} FROM jobs WHERE state = 'running'
       AND kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY id`).all(...kinds);
-    return rows as unknown as Job[];
+    return job_row.all(rows);
   }
 
   // Every running job, oldest first, or only the owner's.
@@ -448,7 +484,7 @@ export class Store {
     const rows = owner === null
       ? this.statement(`SELECT ${job_columns} FROM jobs WHERE state = 'running' ORDER BY id`).all()
       : this.statement(`SELECT ${job_columns} FROM jobs WHERE state = 'running' AND deployment_id = ? ORDER BY id`).all(owner);
-    return rows as unknown as Job[];
+    return job_row.all(rows);
   }
 
   // The longest any of the owner's last ten successful jobs of the kind took, in seconds, or null before the first.
@@ -460,20 +496,18 @@ export class Store {
 
   // How many jobs the kept history holds of each kind and state, and how many seconds the finished ones took together.
   job_totals(): { kind: JobKind; state: JobState; count: number; seconds: number }[] {
-    return this.statement(`SELECT kind, state, COUNT(*) AS count, COALESCE(SUM(finished_epoch - started_epoch), 0) AS seconds
-      FROM jobs GROUP BY kind, state ORDER BY kind, state`).all() as unknown as { kind: JobKind; state: JobState; count: number; seconds: number }[];
+    return job_total_row.all(this.statement(`SELECT kind, state, COUNT(*) AS count, COALESCE(SUM(finished_epoch - started_epoch), 0) AS seconds
+      FROM jobs GROUP BY kind, state ORDER BY kind, state`).all());
   }
 
   // The rollbacks in the kept history by owner: rollback jobs someone started (manual), and guarded switches that rolled
   // themselves back (automatic), each by whether it got the previous system back.
   rollback_totals(): { owner_id: string; how: "manual" | "automatic"; state: "succeeded" | "failed"; count: number }[] {
-    return this.statement(`SELECT deployment_id AS owner_id, how, outcome AS state, COUNT(*) AS count FROM (
+    return rollback_total_row.all(this.statement(`SELECT deployment_id AS owner_id, how, outcome AS state, COUNT(*) AS count FROM (
         SELECT deployment_id, 'manual' AS how, state AS outcome FROM jobs WHERE kind = 'rollback' AND state != 'running'
         UNION ALL SELECT deployment_id, 'automatic', 'succeeded' FROM jobs WHERE kind != 'rollback' AND error LIKE ?
         UNION ALL SELECT deployment_id, 'automatic', 'failed' FROM jobs WHERE kind != 'rollback' AND error LIKE ?
-      ) GROUP BY deployment_id, how, outcome ORDER BY deployment_id, how, outcome`).all(`${rolled_back_error}%`, `${rollback_failed_error}%`) as unknown as {
-      owner_id: string; how: "manual" | "automatic"; state: "succeeded" | "failed"; count: number;
-    }[];
+      ) GROUP BY deployment_id, how, outcome ORDER BY deployment_id, how, outcome`).all(`${rolled_back_error}%`, `${rollback_failed_error}%`));
   }
 
   // Throws when the database cannot be read, for the readiness check.
@@ -498,13 +532,13 @@ export class Store {
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const rows = this.statement(`SELECT ${job_columns} FROM jobs ${where} ORDER BY id DESC LIMIT ${Math.trunc(filter.limit ?? 100)}`).all(...values);
-    return rows as unknown as Job[];
+    return job_row.all(rows);
   }
 
   // ── Provisioned agents ───────────────────────────────────────────────────
 
   provisioned_agents(): ProvisionedAgent[] {
-    return this.statement("SELECT host, public_line, job_id, added_epoch FROM provisioned_agents ORDER BY host").all() as unknown as ProvisionedAgent[];
+    return provisioned_agent_row.all(this.statement("SELECT host, public_line, job_id, added_epoch FROM provisioned_agents ORDER BY host").all());
   }
 
   // Keeps a host's new agent key, replacing the key of an earlier install of the same host.
@@ -528,7 +562,7 @@ export class Store {
 
   build(build_id: number): BuildRecord | null {
     const row = this.statement("SELECT * FROM builds WHERE id = ?").get(build_id);
-    return row === undefined ? null : build_of(row as Record<string, unknown>);
+    return build_row.one(row);
   }
 
   // The builds newest first, of one deployment or cache and one target when named.
@@ -545,12 +579,12 @@ export class Store {
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const rows = this.statement(`SELECT * FROM builds ${where} ORDER BY id DESC LIMIT ${Math.trunc(filter.limit ?? 100)}`).all(...values);
-    return rows.map((row) => build_of(row as Record<string, unknown>));
+    return build_row.all(rows);
   }
 
   // Every deployment or cache with a build, and the targets each built.
   build_targets(): { owner_id: string; target: string }[] {
-    return this.statement("SELECT DISTINCT owner_id, target FROM builds ORDER BY owner_id, target").all() as unknown as { owner_id: string; target: string }[];
+    return owner_target_row.all(this.statement("SELECT DISTINCT owner_id, target FROM builds ORDER BY owner_id, target").all());
   }
 
   // ── Fleet runs ───────────────────────────────────────────────────────────
@@ -569,21 +603,21 @@ export class Store {
   }
 
   fleet_run<Shape>(id: number): Shape | null {
-    const row = this.statement("SELECT run FROM fleet_runs WHERE id = ?").get(id) as { run: string } | undefined;
-    return row === undefined ? null : (JSON.parse(row.run) as Shape);
+    return stored_document<Shape>(value_row.one(this.statement("SELECT run AS value FROM fleet_runs WHERE id = ?").get(id))?.value);
   }
 
   // How many kept fleet runs are in each state.
   fleet_run_totals(): { state: string; count: number }[] {
-    return this.statement("SELECT state, COUNT(*) AS count FROM fleet_runs GROUP BY state ORDER BY state").all() as unknown as { state: string; count: number }[];
+    return state_count_row.all(this.statement("SELECT state, COUNT(*) AS count FROM fleet_runs GROUP BY state ORDER BY state").all());
   }
 
   // The newest fleet runs first, or only those in one state.
   fleet_runs<Shape>(options: { state?: string; limit?: number } = {}): Shape[] {
     const where = options.state === undefined ? "" : "WHERE state = ?";
     const values = options.state === undefined ? [] : [options.state];
-    const rows = this.statement(`SELECT run FROM fleet_runs ${where} ORDER BY id DESC LIMIT ${Math.trunc(options.limit ?? 50)}`).all(...values) as { run: string }[];
-    return rows.map((row) => JSON.parse(row.run) as Shape);
+    const rows = value_row.all(this.statement(`SELECT run AS value FROM fleet_runs ${where} ORDER BY id DESC LIMIT ${Math.trunc(options.limit ?? 50)}`).all(...values));
+    // A run whose document cannot be read is left out of the list.
+    return rows.flatMap((row) => stored_document<Shape>(row.value) ?? []);
   }
 
   // ── Samples ──────────────────────────────────────────────────────────────
@@ -627,7 +661,7 @@ export class Store {
     }
     if (parts.length === 0) return [];
     const limit = filter.limit === undefined ? -1 : Math.trunc(filter.limit);
-    const rows = this.statement(`${parts.join(" UNION ALL ")} ORDER BY epoch DESC LIMIT ${limit}`).all(...values) as unknown as Sample[];
+    const rows = sample_row.all(this.statement(`${parts.join(" UNION ALL ")} ORDER BY epoch DESC LIMIT ${limit}`).all(...values));
     return rows.reverse();
   }
 
@@ -640,9 +674,10 @@ export class Store {
       ...this.statement("SELECT evaluation AS value FROM deployment_state UNION ALL SELECT reading FROM deployment_state").all(),
       ...this.statement("SELECT reading AS value FROM cache_state UNION ALL SELECT reading FROM cache_server_state").all(),
       ...this.statement("SELECT run AS value FROM fleet_runs").all(),
-    ].map((row) => (row as { value: string | null }).value);
+    ].map((row) => value_row.one(row)?.value ?? null);
     const provisioned = this.provisioned_agents().map((agent) => ({ job_id: agent.job_id }));
-    return [...texts.filter((text): text is string => text !== null).map((text) => JSON.parse(text) as unknown), ...provisioned];
+    // A document that cannot be read names no job, so the jobs it named may be pruned.
+    return [...texts.flatMap((source) => (source === null ? [] : [parse_json(source)].filter((parsed) => parsed !== undefined))), ...provisioned];
   }
 
   // Deletes finished fleet runs older than the limit beyond the newest kept, answering how many went.
@@ -699,8 +734,8 @@ export class Store {
   }
 
   events(deployment_id: string, limit = 100): EventRow[] {
-    return this.statement("SELECT id, deployment_id, epoch, level, message FROM events WHERE deployment_id = ? ORDER BY id DESC LIMIT ?")
-      .all(deployment_id, Math.trunc(limit)) as unknown as EventRow[];
+    return event_row.all(this.statement("SELECT id, deployment_id, epoch, level, message FROM events WHERE deployment_id = ? ORDER BY id DESC LIMIT ?")
+      .all(deployment_id, Math.trunc(limit)));
   }
 }
 
@@ -723,9 +758,4 @@ export function cut_output(output: string, { head_length, tail_length }: OutputL
   if (tail.length < rest.length && tail.includes("\n")) tail = tail.slice(tail.indexOf("\n") + 1);
   const ended_head = head === "" || head.endsWith("\n") ? head : `${head}\n`;
   return `${ended_head}${output_cut_line}${tail}`;
-}
-
-// A build as stored, with its flag and products decoded.
-function build_of(row: Record<string, unknown>): BuildRecord {
-  return { ...(row as unknown as BuildRecord), succeeded: row.succeeded === 1, products: JSON.parse(String(row.products)) as BuildProduct[] };
 }

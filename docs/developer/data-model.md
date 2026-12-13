@@ -104,6 +104,16 @@ the same host.
 `account_users`, `account_sessions` and `account_tokens` belong to X-App' `AccountStore`. Admins declared in the
 password file are not rows; they are merged in at start. Sessions and tokens store only hashes.
 
+## Reading rows
+
+Every row `store.ts` reads goes through a decoder from `src/server/rows.ts` (`row_decoder`), which names each
+column's kind (`integer`, `real`, `text`, `flag`, `nullable(...)`, `one_of(job_kinds)`), so a row that holds something
+else fails where it is read, naming the table, the row and the column, rather than as a wrong value later. The JSON
+documents the owners keep whole (`evaluation`, `reading`, a fleet run's `run`) are parsed by `stored_document`: one that
+does not parse, or is not a JSON object, reads as none with a warning in the server's log, as if it had never been
+written, and the owner writes it again on its next cycle; a fleet run that cannot be read is left out of the list. A
+build's `products` that do not read as a list of products read as none.
+
 ## Retention
 
 `keep_pruning` in `src/server/retention.ts`, started by `main.ts`, runs `prune_history` a minute after the start and every

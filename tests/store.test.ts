@@ -212,3 +212,52 @@ describe("an existing database", () => {
     new Store(path).close();
   });
 });
+
+describe("stored rows", () => {
+  it("read a corrupt JSON document as none, with a warning, rather than failing, and a build's unreadable products as none", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "x-nix-rows-")), "x-nix.sqlite");
+    const store = new Store(path);
+    store.save_evaluation("web", { revision: "abc" });
+    store.save_cache_reading("cache", { rows: [] });
+    const run = store.create_fleet_run("finished", { action: "build" });
+    const kept = store.create_fleet_run("finished", { action: "switch" });
+    const build = store.add_build({ job_id: 1, owner_id: "web", target: "web", agent: null, store_path: null, succeeded: true, started_epoch: 1, finished_epoch: 2, products: [] });
+    const raw = new DatabaseSync(path);
+    raw.prepare("UPDATE deployment_state SET evaluation = '{\"revision\":' WHERE deployment_id = 'web'").run();
+    raw.prepare("UPDATE cache_state SET reading = '[1, 2]' WHERE cache_id = 'cache'").run();
+    raw.prepare("UPDATE fleet_runs SET run = 'not json' WHERE id = ?").run(run);
+    raw.prepare("UPDATE builds SET products = '[{\"name\": 3}]' WHERE id = ?").run(build);
+    raw.close();
+    const warnings: string[] = [];
+    const warn = (message: string) => void warnings.push(message);
+    const original = console.warn;
+    console.warn = warn;
+    try {
+      expect(store.evaluation("web")).toBeNull();
+      expect(store.cache_reading("cache")).toBeNull();
+      expect(store.fleet_run(run)).toBeNull();
+      expect(store.fleet_runs<{ action: string }>().map((entry) => entry.action)).toEqual(["switch"]);
+      expect(store.fleet_run<{ action: string }>(kept)?.action).toBe("switch");
+      expect(store.build(build)?.products).toEqual([]);
+      expect(store.referencing_documents()).toEqual([[1, 2], { action: "switch", id: kept }]);
+    } finally {
+      console.warn = original;
+    }
+    expect(warnings.some((warning) => warning.startsWith("A stored document is not JSON"))).toBe(true);
+    expect(warnings).toContain("A stored document is not a JSON object, so it is read as missing");
+    expect(warnings).toContain("A stored document is not of the shape expected, so it is read as []");
+    store.close();
+  });
+
+  it("refuse a job row whose column holds what its kind cannot, naming the table, row and column", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "x-nix-rows-")), "x-nix.sqlite");
+    const store = new Store(path);
+    const id = store.create_job({ deployment_id: "web", kind: "build", command: "{}", agent: null, run_id: null, trigger: "manual", started_epoch: 1 });
+    const raw = new DatabaseSync(path);
+    raw.prepare("UPDATE jobs SET kind = 'teleport' WHERE id = ?").run(id);
+    raw.close();
+
+    expect(() => store.job(id)).toThrow(`The kind of jobs row ${id} is the text "teleport", not one of eval,`);
+    store.close();
+  });
+});

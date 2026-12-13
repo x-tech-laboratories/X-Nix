@@ -10,6 +10,10 @@ version.
 
 ## Unreleased
 
+### 2026-12-13
+
+- fix(store): read every SQLite row through one decoder per table that checks each column, and read a corrupt JSON document as none, with a warning, rather than failing
+
 ### 2026-12-12
 
 - feat(server): check each route's path, query and body against JSON Schemas built from the route table before it runs, answering 400 with what is wrong, and type its handler's request from them

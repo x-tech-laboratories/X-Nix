@@ -17,13 +17,17 @@ export type DirectOn = "host" | "server" | "ranked";
 
 // ── Jobs, events, builds and samples ───────────────────────────────────────────
 
-export type EventLevel = "info" | "warning" | "error";
+export const event_levels = ["info", "warning", "error"] as const;
+export type EventLevel = (typeof event_levels)[number];
 
-export type JobKind =
-  | "eval" | "update" | "build" | "switch" | "boot" | "test" | "dry-activate" | "rollback" | "diff" | "reboot" | "collect" | "check" | "build-target"
-  | "build-all" | "push" | "next-boot" | "install" | "media";
+export const job_kinds = [
+  "eval", "update", "build", "switch", "boot", "test", "dry-activate", "rollback", "diff", "reboot", "collect", "check", "build-target",
+  "build-all", "push", "next-boot", "install", "media",
+] as const;
+export type JobKind = (typeof job_kinds)[number];
 
-export type JobState = "running" | "succeeded" | "failed";
+export const job_states = ["running", "succeeded", "failed"] as const;
+export type JobState = (typeof job_states)[number];
 
 export interface Job {
   id: number;
