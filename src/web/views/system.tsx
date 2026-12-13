@@ -12,6 +12,7 @@ import { age, bytes } from "@x-tech-laboratories/x-app/web/format";
 import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { api, type Deployment, type DiffOutcome, type EventRow, type Generation, type GenerationSize, type Job } from "../api.ts";
+import { ChartTable } from "./chart_text.tsx";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { DiffView, drift_state, error_toast, FlakeLink, JobsTable, MessagesList, TagChips, run_action, good_toast } from "./shared.tsx";
 
@@ -75,9 +76,13 @@ function GenerationSizes({ deployment, generations }: { deployment: Deployment; 
   return (
     <Loaded resource={sizes} lines={3}>
       {(found) => (
-        <BarChart title="Closure size by generation" format={bytes} bars={[...found].reverse().map((size) => ({
-          label: `Generation ${size.generation}`, value: size.closure_size_bytes, color: size.generation === current ? "var(--accent)" : "var(--series-3)",
-        }))} />
+        <>
+          <BarChart title="Closure size by generation" format={bytes} bars={[...found].reverse().map((size) => ({
+            label: `Generation ${size.generation}`, value: size.closure_size_bytes, color: size.generation === current ? "var(--accent)" : "var(--series-3)",
+          }))} />
+          <ChartTable caption="Closure size by generation" head={["Generation", "Closure size"]}
+            rows={found.map((size) => [`${size.generation}${size.generation === current ? " (running)" : ""}`, bytes(size.closure_size_bytes)])} />
+        </>
       )}
     </Loaded>
   );
@@ -257,7 +262,7 @@ function GenerationsTable({ deployment, generations, done }: { deployment: Deplo
       { label: "Actions", class: "actions-cell", cell: (generation) => (
         <span className="row-actions">
           <a className="button" href={closure_link(deployment, { generation: generation.generation })}>Closure</a>
-          {!(generation.current && generation.profile) && <button className="danger" onClick={() => roll_back(generation)}>Roll back</button>}
+          {!(generation.current && generation.profile) && <button className="danger" aria-label={`Roll back to generation ${generation.generation}`} onClick={() => roll_back(generation)}>Roll back</button>}
         </span>
       ) },
     ]} />

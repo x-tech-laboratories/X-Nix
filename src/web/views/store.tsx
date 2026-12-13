@@ -6,6 +6,7 @@ import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/reac
 import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
 import { age, bytes, until } from "@x-tech-laboratories/x-app/web/format";
 import { api, type Host, type Job, type Profile, type Sample } from "../api.ts";
+import { ChartSummary, ChartTable, series_summary } from "./chart_text.tsx";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { load_samples, points_of } from "./charts.tsx";
 import { JobsTable, MessagesList } from "./shared.tsx";
@@ -80,6 +81,9 @@ function HistoryCharts({ host, samples }: { host: Host; samples: Sample[] }) {
         { label: "paths", color: "var(--series-3)", points: points_of(samples, "store_paths") },
       ]} />
       <BarChart title="Freed by each collection" format={bytes} bars={freed} />
+      <ChartSummary text={series_summary("Store used", points_of(samples, "store_used_percent"), (value) => `${Math.round(value)}%`)} />
+      <ChartSummary text={series_summary("Store paths", points_of(samples, "store_paths"), (value) => Math.round(value).toLocaleString())} />
+      <ChartTable caption="Freed by each collection" head={["Collection", "Freed"]} rows={freed.map((bar) => [bar.label, bytes(bar.value)])} />
     </div>
   );
 }

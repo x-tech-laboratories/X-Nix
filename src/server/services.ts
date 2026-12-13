@@ -20,16 +20,17 @@ import { create_hub, read_server_key, ServerKeyError, server_key_view, type Hub 
 
 type ServerKey = ReturnType<typeof read_server_key>;
 import { Cache } from "./cache.ts";
-import { load_config, parse_config, type Config } from "./config.ts";
+import { host_lookups, parse_config, read_config_file, type Config } from "./config.ts";
 import { Deployment } from "./deployment.ts";
 import { Fleet } from "./fleet.ts";
 import { Flake } from "./flake.ts";
 import { Host } from "./host.ts";
 import { target_attributes } from "./nixos/attic.ts";
 import { OverdueJobs } from "./overdue.ts";
-import { cycle_log, Poller } from "./poller.ts";
+import { cycle_log, Poller, type Watched } from "./poller.ts";
 import { Provisioner } from "./provisioning.ts";
 import { deploys_to, record_pulls } from "./pull_reports.ts";
+import { apply_config, reload_notes, type ReloadOutcome } from "./reload.ts";
 import { keep_pruning } from "./retention.ts";
 import { stop_job } from "./runs.ts";
 import { Store } from "./store.ts";
@@ -48,6 +49,9 @@ export interface NixWorld {
   webhook?: Webhook;
   // What the page calls this machine.
   server_name: string;
+  // Reads the config file again and applies what may change without a restart, as SIGHUP does; null without a file or
+  // when the file cannot be read, which leaves the running config as it was.
+  reload_config: () => ReloadOutcome | null;
 }
 
 // ── Log ──────────────────────────────────────────────────────────────────────
@@ -134,7 +138,10 @@ export async function nix_services(
   const { server_name } = settings;
   const state_directory = context.profile;
   const config_path = context.config_file;
-  const config: Config = config_path ? load_config(config_path, server_name) : parse_config({}, server_name);
+  // The file as the server started on it, against which a reload finds the base app's keys that changed.
+  const raw_config = config_path ? read_config_file(config_path) : {};
+  // Replaced when the config is read again, which every closure below reads through.
+  let config: Config = parse_config(raw_config, server_name);
   // The base app opened the same file first, restoring a backup picked in Settings before either did.
   const store = new Store(String(context.config.database ?? join(state_directory, "x-nix.sqlite")));
 
@@ -216,7 +223,7 @@ export async function nix_services(
   const webhook = settings.webhook_secret_file ? new Webhook({
     secret: load_webhook_secret(settings.webhook_secret_file), debounce_in_seconds: settings.webhook_debounce_seconds, deployments: poller.deployments, store,
     evaluate: (deployment) => void poller.refresh(deployment), flakes: poller.flakes, read: (flake) => void poller.refresh(flake),
-    update: (flake, inputs) => void flake.update(`push to ${inputs}`).then((outcome) => outcome.ok && poller.soon(flake)),
+    update: (flake, inputs) => void flake.update(`push to ${inputs}`, true).then((outcome) => outcome.ok && poller.soon(flake)),
   }) : undefined;
 
   // Every page hears of what changed, at most once a second.
@@ -240,14 +247,42 @@ export async function nix_services(
   });
   for (const { level, message } of notes) log[level](message);
 
+  const reload_config = (): ReloadOutcome | null => {
+    if (!config_path) return null;
+    let next_raw: Record<string, unknown>;
+    let next: Config;
+    try {
+      next_raw = read_config_file(config_path);
+      next = parse_config(next_raw, server_name);
+    } catch (error) {
+      log.error(`Kept the running config, as the config could not be read again: ${(error as Error).message}`);
+      return null;
+    }
+    const { outcome, changed } = apply_config(config, next, { hosts: hosts.values(), flakes, deployments, caches, fleet }, raw_config, next_raw);
+    // The config is what the running parts hold now, so what waits for a restart stays as it runs.
+    const host_settings = [...hosts.values()].map((host) => host.settings);
+    config = {
+      ...config, hosts: host_settings, ...host_lookups(host_settings), fleet: fleet.settings,
+      flakes: flakes.map((flake) => flake.settings), deployments: deployments.map((deployment) => deployment.settings), caches: caches.map((cache) => cache.settings),
+    };
+    agents.set_wake(config.wake_on_lan, config.keep_awake);
+    accept_agent_keys(provisioner.agent_keys());
+    for (const part of changed) poller.soon(part as unknown as Watched);
+    for (const { level, message } of reload_notes(outcome)) log[level](message);
+    return outcome;
+  };
+  const on_hangup = () => void reload_config();
+  process.on("SIGHUP", on_hangup);
+
   poller.start();
   fleet.start_timer();
   overdue_jobs.start();
 
-  const world: NixWorld = { store, poller, hub, agents, fleet, provisioner, ...(webhook ? { webhook } : {}), server_name };
+  const world: NixWorld = { store, poller, hub, agents, fleet, provisioner, ...(webhook ? { webhook } : {}), server_name, reload_config };
   return {
     own: world,
     stop: () => {
+      process.off("SIGHUP", on_hangup);
       stop_listening();
       hub.off("connect", announce);
       hub.off("disconnect", announce);

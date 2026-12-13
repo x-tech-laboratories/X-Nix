@@ -486,6 +486,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   // ── Fleet ────────────────────────────────────────────────────────────────
 
   serve(app, "get_fleet", async (): Promise<FleetView> => ({
+    freeze: store.fleet_freeze(),
     parallel: fleet.settings.parallel, stages: fleet.settings.stages, sync_timeout: fleet.settings.sync_timeout, soak: fleet.settings.soak,
     approve_stages: fleet.settings.approve_stages, tags: fleet.tags(), runs: fleet.runs(),
   }));
@@ -500,6 +501,21 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   serve(app, "start_fleet_run", async (request, reply) => {
     const outcome = await fleet.start(request.body, started_by(request.viewer));
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
+  });
+
+  // Freezes every automatic switch, scheduled Build, Build all and flake update across the fleet, or thaws them.
+  serve(app, "set_fleet_freeze", async (request) => {
+    const { frozen, reason = "" } = request.body;
+    const by = started_by(request.viewer);
+    const was = store.fleet_freeze();
+    store.set_fleet_freeze(frozen ? { reason: reason.trim(), by, since_epoch: was?.since_epoch ?? Math.floor(Date.now() / 1000) } : null);
+    if (frozen !== (was !== null)) {
+      const text = frozen ? `Fleet frozen by ${by}${reason.trim() ? `: ${reason.trim()}` : ""}` : `Fleet thawed by ${by}`;
+      for (const deployment of poller.deployments.values()) store.add_event(deployment.id, Math.floor(Date.now() / 1000), frozen ? "warning" : "info", text);
+    }
+    // Every deployment judges its automatic switch again, so its page says why it holds or that it goes on.
+    for (const deployment of poller.deployments.values()) poller.soon(deployment);
+    return { ok: true, freeze: store.fleet_freeze() };
   });
 
   serve(app, "get_fleet_run", async (request, reply) => {

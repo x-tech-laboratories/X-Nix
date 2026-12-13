@@ -47,12 +47,13 @@ agent performs operations exactly as a remote agent does.
 | ------------------ | ------------------------------------------------------------------------------------------ |
 | `main.ts`          | Reads settings and the config, builds every object, starts the app and the timers.          |
 | `app.ts`           | Every HTTP route, the view shapes the page reads, and the change feed.                      |
-| `auth.ts`          | X-Libs accounts: declared admins from the password file, the `viewer` and `admin` roles, and which routes need which. |
+| `auth.ts`          | X-Libs accounts: declared admins from the password file, the `viewer`, `operator` and `admin` roles, and which routes need which. |
 | `canonical_paths.ts` | Refuses with 400 any request whose path is not spelled canonically, before sign-in or any route sees it. |
 | `hash_password.ts` | The `npm run hash-password` command.                                                        |
 | `mcp.ts`           | Exposes the routes as MCP tools through X-Libs' `api_spec` and MCP server.                  |
 | `webhook.ts`       | The push webhook: checks the signature, debounces, evaluates, reads and updates.            |
 | `config.ts`        | Parses and checks the config file into typed settings with defaults; `Status` and `worse()`. |
+| `reload.ts`        | Applies a config read again on SIGHUP to the running parts, naming what waits for a restart. |
 | `store.ts`         | The SQLite tables and every query; see [Data model](/developer/data-model/).                |
 | `poller.ts`        | One timer per owner through X-App's `CyclePoller`; `refresh()` and `soon()`; when each owner's cycle last ended well and the poller last ticked. |
 | `metrics.ts`       | `/api/metrics` in Prometheus' format (X-App's `server/prometheus`) and the `/api/ready` check. |
@@ -80,6 +81,8 @@ agent performs operations exactly as a remote agent does.
 | `live_builds.ts`   | Turns a running build's structured log into live counts and the build tree.                 |
 | `runs.ts`          | Starts a long run (waking and keeping awake when needed) and follows its output into a job. |
 | `fleet.ts`         | Fleet runs: selection, parallelism, stages, sync verification.                              |
+| `fleet_freeze.ts`  | The fleet's freeze: why automatic switches, scheduled builds and flake updates hold while an admin has frozen the fleet. |
+| `windows.ts`       | Maintenance windows: whether an automatic switch may start now, and when the next window opens. |
 | `overdue.ts`       | Spots jobs running far past their usual time; warns and notifies once.                      |
 | `provisioning.ts`  | nixos-anywhere installs, agent keys it made, install media.                                 |
 | `pull_reports.ts`  | Takes an agent's pull-mode switches into the job history.                                   |
@@ -137,6 +140,7 @@ agent performs operations exactly as a remote agent does.
 | `boot.tsx`       | `#/hosts/<name>/boot`               | Loader, entries, Set next boot.                          |
 | `closure.tsx`    | `#/hosts/<name>/closure`            | The closure browser.                                     |
 | `fleet.tsx`      | `#/fleet/<id>`                      | One fleet run.                                           |
+| `freeze.tsx`     | every page                          | The frozen fleet's banner, and Freeze the fleet or Thaw the fleet on the Hosts page. |
 | `flakes.tsx`     | `#/flakes`, `#/flakes/<id>`         | Flakes and one flake.                                    |
 | `cache.tsx`      | `#/cache`, `#/cache/<id>`           | Caches and one cache.                                    |
 | `jobs.tsx`       | `#/jobs`, `#/jobs/<id>`             | The job list, one job with live output and build tree.   |

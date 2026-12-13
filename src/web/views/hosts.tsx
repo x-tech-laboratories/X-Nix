@@ -24,6 +24,7 @@ import { StatusBadge } from "../ui.tsx";
 import { BootTab, load_boot } from "./boot.tsx";
 import { load_samples, points_of } from "./charts.tsx";
 import { action_labels, RunsTable } from "./fleet.tsx";
+import { FreezeButton } from "./freeze.tsx";
 import { ActionButton, error_toast, live, short_revision, TagChips, WaitingOn, run_action, good_toast, plain_toast } from "./shared.tsx";
 import { last_collection_tone, load_store, store_used_color, StoreTab } from "./store.tsx";
 import { GenerationsSection, load_system, SystemTab, type SystemData } from "./system.tsx";
@@ -122,7 +123,7 @@ export function HostsView() {
           ))}
         </SelectionBar>
       )}
-      <Section title="Fleet runs">
+      <Section title="Fleet runs" tools={fleet && <FreezeButton freeze={fleet.freeze} />}>
         <Stack>
           <Loaded resource={loaded}>
             {({ fleet: found }) => (found.runs.length === 0 ? <Empty title="No fleet runs yet." /> : <RunsTable runs={found.runs} />)}
@@ -312,14 +313,14 @@ function AgentRunsTable({ host, runs, refresh }: { host: Host; runs: AgentRun[];
       { label: "Job", cell: (run) => (run.job === null ? <span className="muted">none: left behind</span> : <a href={link(["jobs", String(run.job.id)])}>#{run.job.id} {run.job.kind}, {run.job.state}</a>) },
       { label: "Actions", cell: (run) => (
         <div className="row-actions">
-          {run.state === "running" && <button className="danger" onClick={() => confirm_dialog({
+          {run.state === "running" && <button className="danger" aria-label={`Stop the run ${run.run_id}`} onClick={() => confirm_dialog({
             title: `Stop the run ${run.run_id}`,
             message: followed(run) ? `Stop job #${run.job!.id} by ending this run on ${host.display_name}?` : `End this run's processes on ${host.display_name}?`,
             confirm_label: "Stop",
             danger: true,
             run: () => act(run, "stop"),
           })}>Stop</button>}
-          {run.state !== "running" && <button disabled={followed(run)} title={followed(run) ? "A running job still follows it" : undefined} onClick={() => void act(run, "forget")}>Remove</button>}
+          {run.state !== "running" && <button disabled={followed(run)} title={followed(run) ? "A running job still follows it" : undefined} aria-label={`Remove the run ${run.run_id}`} onClick={() => void act(run, "forget")}>Remove</button>}
         </div>
       ) },
     ]} />

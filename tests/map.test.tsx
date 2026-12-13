@@ -1,7 +1,8 @@
+import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 
 import type { Cache, Deployment, Flake, Host } from "../src/web/api.ts";
-import { fleet_map } from "../src/web/views/map.tsx";
+import { fleet_map, MapList } from "../src/web/views/map.tsx";
 import { defined } from "./helpers/defined.ts";
 
 const flake = { id: "infra", name: "Infra", url: "github:me/infra", reading: { status: "online", last_modified_epoch: null }, running_job: null } as unknown as Flake;
@@ -36,4 +37,17 @@ test("a deployment with no configuration of its own finds its cache target by it
   const { links } = fleet_map({ flakes: [flake], caches: [cache], hosts: [host("tide")], deployments: [unnamed] });
 
   expect(links.map((link) => `${link.from}>${link.to}:${link.tone}`)).toContain("cache:main>host:tide:warning");
+});
+
+test("the map as a list names each box's state and details, linking to its page, and what each line joins", () => {
+  const map = fleet_map({ flakes: [flake], caches: [cache], hosts: [host("tide"), host("loki")], deployments: [deployment("tide", "main")] });
+
+  const text = renderToStaticMarkup(<MapList {...map} />).replaceAll(/<[^>]+>/g, " ").replaceAll(/\s+/g, " ");
+
+  expect(text).toContain("The map as a list");
+  expect(text).toContain("Infra : OK; github:me/infra; not read yet");
+  expect(text).toContain("TIDE : OK; In sync; NixOS 26.11");
+  expect(text).toContain("LOKI : not read yet; no deployment");
+  expect(text).toContain("Main → Tide: Built, not pushed: warning");
+  expect(renderToStaticMarkup(<MapList {...map} />)).toContain('href="#/hosts/tide"');
 });

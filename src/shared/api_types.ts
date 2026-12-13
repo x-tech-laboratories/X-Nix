@@ -764,7 +764,17 @@ export interface DeploymentView {
   };
 }
 
+// An admin's freeze of every automatic switch, scheduled Build, Build all and flake update across the fleet.
+export interface FleetFreeze {
+  reason: string;
+  // Who froze it, as a job's history names who started it.
+  by: string;
+  since_epoch: number;
+}
+
 export interface FleetView {
+  // The fleet's freeze, or null while automatic work runs.
+  freeze: FleetFreeze | null;
   parallel: number;
   stages: string[];
   sync_timeout: number;

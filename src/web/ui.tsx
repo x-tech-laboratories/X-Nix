@@ -9,6 +9,11 @@ const status_labels: Record<Status, [text: string, tone: Tone]> = {
   online: ["OK", "good"], info: ["OK", "good"], warning: ["Warning", "warn"], unavailable: ["Unreachable", "warn"], failed: ["Failed", "bad"],
 };
 
+// A status in words, as its badge says it, for where only a colour shows it.
+export function status_text(status: Status): string {
+  return status_labels[status][0];
+}
+
 export function StatusBadge({ status }: { status: Status | null }) {
   if (status === null) return <Badge>Not read yet</Badge>;
   const [text, tone] = status_labels[status];

@@ -2,6 +2,7 @@
 // evaluation's scheduled; a schedule seen for the first time starts at its next slot (see reading.ts).
 
 import type { DeploymentSettings, TimeOfDay } from "../config.ts";
+import { fleet_frozen } from "../fleet_freeze.ts";
 import { latest_slot } from "../schedule.ts";
 import type { ScheduledKind } from "../../shared/api_types.ts";
 import type { DeploymentCore } from "./core.ts";
@@ -26,6 +27,14 @@ export function scheduled_due(d: DeploymentCore): { kind: ScheduledKind; slot: n
 }
 
 export async function launch_scheduled(d: DeploymentCore, kind: ScheduledKind, slot: number): Promise<void> {
+  const frozen = fleet_frozen(d.store);
+  if (frozen !== null) {
+    const evaluation = d.evaluation();
+    evaluation.scheduled = { ...evaluation.scheduled, [kind]: slot };
+    d.store.save_evaluation(d.id, evaluation);
+    d.store.add_event(d.id, d.now(), "info", `Scheduled ${kind} skipped: ${frozen}`);
+    return;
+  }
   const held = hold_build(d, "schedule");
   if (held !== null) {
     const evaluation = d.evaluation();

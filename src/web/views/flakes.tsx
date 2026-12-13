@@ -176,7 +176,9 @@ function InputsTable({ flake }: { flake: Flake }) {
       { label: "Source", cell: (input) => (input.follows !== null ? <span className="muted">follows {input.follows}</span> : input.source ? <code>{input.source}</code> : "—") },
       { label: "Revision", cell: (input) => (input.revision ? <code>{short_revision(input.revision)}</code> : "—") },
       { label: "Last changed", cell: (input) => (input.last_modified_epoch === null ? "—" : (
-        <span className={is_stale(flake, input.last_modified_epoch) ? "tone-warn" : undefined} title={stamp(input.last_modified_epoch)}>{age(input.last_modified_epoch)}</span>
+        <span className={is_stale(flake, input.last_modified_epoch) ? "tone-warn" : undefined} title={stamp(input.last_modified_epoch)}>
+          {age(input.last_modified_epoch)}{is_stale(flake, input.last_modified_epoch) && <span className="visually-hidden"> (older than max_input_age)</span>}
+        </span>
       )) },
     ]} />
   );
