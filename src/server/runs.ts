@@ -33,9 +33,54 @@ export async function follow(
       else store.finish_job(job.id, "failed", exit_code, `Stopped by ${by}`, now());
     },
   };
-  return follow_run(agents.get(job.agent), job.run_id!, job.output_offset, sink, {
+  const followed = await follow_run(agents.get(job.agent), job.run_id!, job.output_offset, sink, {
     describe, translate: translate === null ? undefined : (chunk, ended) => translate(job, chunk, ended),
   });
+  if (followed.outcome !== "unreachable") {
+    unreadable_follows.delete(job.run_id!);
+    return followed;
+  }
+  return (await finish_unreadable(agents, job, sink, describe, followed.error)) ?? followed;
+}
+
+// How many follows in a row may fail to read a run the agent lists as ended before its job is finished without it.
+export const unreadable_follows_limit = 5;
+
+// The follows in a row that could not read an ended run, by run id.
+const unreadable_follows = new Map<string, number>();
+
+// Finishes a job whose run has ended but whose poll keeps failing, such as one whose output file is gone or shorter
+// than what the job already holds, as the agent's list of runs tells; null while the run still runs, the agent cannot
+// be reached, or the failures have not yet come unreadable_follows_limit times in a row, so the job is followed again.
+async function finish_unreadable(agents: AgentPool, job: Job, sink: RunSink, describe: (exit_code: number) => string | null, poll_error: string): Promise<Followed | null> {
+  let run: LongRun | undefined;
+  try {
+    run = (await agents.get(job.agent).runs()).find((candidate) => candidate.run_id === job.run_id);
+  } catch {
+    return null;
+  }
+  if (run === undefined || run.state === "running") {
+    unreadable_follows.delete(job.run_id!);
+    return null;
+  }
+  const failures = (unreadable_follows.get(run.run_id) ?? 0) + 1;
+  unreadable_follows.set(run.run_id, failures);
+  if (failures < unreadable_follows_limit) return null;
+  unreadable_follows.delete(run.run_id);
+  const ending = run.exit_code === null ? "The run ended without writing an exit code" : run.exit_code === 0 ? null : (describe(run.exit_code) ?? `Exited with status ${run.exit_code}`);
+  const error = `${ending ?? "The run ended"}, but its output could not be read: ${poll_error}`;
+  try {
+    sink.append_output(`${error}\n`);
+    sink.finish("failed", run.exit_code, error);
+  } catch {
+    return null;
+  }
+  try {
+    await agents.get(job.agent).forget(job.run_id!);
+  } catch {
+    // The job is finished, and a run folder left on the agent does no harm.
+  }
+  return { outcome: "ended", error };
 }
 
 // ── Stopping ─────────────────────────────────────────────────────────────────
@@ -147,10 +192,10 @@ async function hard_stop(store: Store, agents: AgentPool, job: Job, by: string, 
   } catch (error) {
     return refuse(`Could not stop job #${job_id}: ${error instanceof Error ? error.message : String(error)}`);
   }
-  // A run that ended on its own before the stop reached it keeps its own outcome.
+  // A run that ended on its own before the stop reached it keeps its own outcome, which its owner records on its next poll.
   if (run.state !== "stopped") {
     agents.stopped_by(job.run_id!, true);
-    return refuse(`Job #${job_id} had already ended before it could be stopped`);
+    return refuse(`Job #${job_id} had already ended before it could be stopped; it shows its outcome once its next poll reads it`);
   }
   store.add_event(job.deployment_id, now(), "warning", `${by} stopped job #${job_id} (${job.kind})${note}`);
   return { ok: true, message: `Stopped job #${job_id}${note}`, job_id };

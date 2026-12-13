@@ -10,6 +10,10 @@ version.
 
 ## Unreleased
 
+### 2026-12-12
+
+- fix(jobs): finish a job whose run has ended once its output stays unreadable, instead of leaving it running
+
 ### 2026-12-01
 
 - test: raise the coverage floor to 76% lines and 68% branches

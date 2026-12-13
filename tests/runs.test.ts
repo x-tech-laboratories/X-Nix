@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { most_polls_per_follow } from "@x-tech-laboratories/x-app/server/runs";
 
 import { AgentPool, type LongRunPoll } from "../src/server/agents/agent.ts";
-import { follow } from "../src/server/runs.ts";
+import { follow, unreadable_follows_limit } from "../src/server/runs.ts";
 import { Store } from "../src/server/store.ts";
 import { clock, FakeAgent } from "./fake_agent.ts";
 
@@ -66,5 +66,21 @@ describe("following a run", () => {
     expect(state_after_malformed).toBe("running");
     expect(sound.outcome).toBe("ended");
     expect(job()).toMatchObject({ state: "succeeded", output: "a" });
+  });
+
+  it("finishes the job once an ended run's output stays unreadable, saying why", async () => {
+    const agent = new SlowAgent();
+    const { store, agents, run, job } = await running_job(agent);
+    agent.end(run, "a", 0);
+    agent.reply_in_place = { state: "exited", exit_code: 0, alive: false, size: 0, new_output: "", next_offset: 0 };
+    store.append_output(job().id, "earlier\n", 100);
+    const now = () => clock.now;
+
+    for (let i = 1; i < unreadable_follows_limit; i++) expect((await follow(store, agents, job(), now)).outcome).toBe("unreachable");
+    expect(job().state).toBe("running");
+    const last = await follow(store, agents, job(), now);
+
+    expect(last.outcome).toBe("ended");
+    expect(job()).toMatchObject({ state: "failed", error: expect.stringMatching(/^The run ended, but its output could not be read: .*goes back/) });
   });
 });
