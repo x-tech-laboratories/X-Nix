@@ -25,6 +25,7 @@ version.
 - perf(store): index jobs by run id, with the schema brought up to date by X-App's counted migrations
 - fix(host): hold a deployment's switch off after a reboot was issued, until the host's agent dials in again or ten minutes pass
 - fix(provisioning): keep install jobs and events under an install: owner, apart from a deployment, flake or cache of the host's name
+- fix(cache): Build all fetches the flake and its inputs once and evaluates the revision it locked, so nix-eval-jobs workers stop waiting on each other's fetches
 - test: raise the coverage floor to 63% of functions and 69% of branches
 - fix(overdue): forget jobs that ended, and log a look for overdue jobs that fails rather than ending the server
 - fix(provisioning): keep media built for no deployment under a media: owner, apart from a deployment, flake or cache of the configuration's name
