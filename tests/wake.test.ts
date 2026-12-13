@@ -1,9 +1,13 @@
 import { createSocket } from "node:dgram";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { perform } from "../src/agent/operations/index.ts";
 import { spawn_program, type Context } from "../src/agent/programs.ts";
+import { sudo_groups_variable } from "../src/agent/sudo_groups.ts";
 import { AgentPool, type Agent } from "../src/server/agents/agent.ts";
 import { job_inhibitor, kept_awake_job, magic_packet, send_magic_packet, wake_operation, type WakeSettings } from "../src/server/agents/wake.ts";
 import { start_run, stop_job, track_wake } from "../src/server/runs.ts";
@@ -246,6 +250,29 @@ describe("a job on a host that sleeps", () => {
     expect(await run("echo built")).toEqual({ output: expect.stringContaining("built\n"), status: 0 });
     expect((await run("exit 3")).status).toBe(3);
     expect((await run("echo built")).output).toContain("Could not keep the host awake");
+  });
+
+  it("names the sudoAllow option when this host's sudo rules leave out the inhibitor, and still runs the job", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-nix-sudo-groups-"));
+    const file = join(folder, "sudo.json");
+    writeFileSync(file, JSON.stringify({ off: ["sleepInhibitors"] }));
+    const previous = process.env[sudo_groups_variable];
+    process.env[sudo_groups_variable] = file;
+    try {
+      let output = "";
+      const sink = { write: (chunk: Buffer | string) => void (output += chunk.toString()) };
+      const context: Context = { out: sink, err: sink, signal: new AbortController().signal, own_groups: false, log: false, stdin: null, program: spawn_program };
+      const job = { ...kept_awake_job({ kind: "programs", steps: [{ argv: ["/bin/sh", "-c", "echo built"] }] }), inhibitor: { argv: ["sudo", "-n", "systemd-inhibit", "--what=sleep", "cat"] } };
+
+      expect(await perform(context, job)).toBe(0);
+      expect(output).toContain("Could not keep the host awake");
+      expect(output).toContain("set sudoAllow.sleepInhibitors = true");
+      expect(output).toContain("built\n");
+    } finally {
+      if (previous === undefined) delete process.env[sudo_groups_variable];
+      else process.env[sudo_groups_variable] = previous;
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });
 

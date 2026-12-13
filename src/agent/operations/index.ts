@@ -8,6 +8,7 @@ import { timed_out_exit_code, type KeptAwakeOperation, type NixConfigOperation, 
 import { send_magic_packet } from "@x-tech-laboratories/x-app-agent/wake";
 import { declares_unit, start_host_unit } from "../host_commands.ts";
 import { run_steps, step_argv, type Context } from "../programs.ts";
+import { sudo_refusal } from "../sudo_groups.ts";
 import { boot_probe } from "./boot.ts";
 import { cache_build, cache_build_all, cache_check, cache_push } from "./cache.ts";
 import { build, cache_holds, closure_diff, evaluate, github_update, local_update } from "./deploy.ts";
@@ -68,10 +69,16 @@ async function kept_awake(context: Context, operation: KeptAwakeOperation): Prom
     if (!ended) context.out.write(`${operation.warning}\n`);
     ended = true;
   };
-  const inhibitor = spawn(argv[0], argv.slice(1), { detached: context.own_groups, stdio: ["pipe", "ignore", "ignore"] });
-  inhibitor.stdin.on("error", () => {});
-  inhibitor.on("error", warn);
-  inhibitor.on("exit", (code) => (code === 0 ? (ended = true) : warn()));
+  // An inhibitor this host's sudo rules leave out is not tried, and the warning names the option that allows it.
+  const refusal = sudo_refusal(argv);
+  if (refusal !== null) {
+    warn();
+    context.out.write(`${refusal}\n`);
+  }
+  const inhibitor = refusal === null ? spawn(argv[0], argv.slice(1), { detached: context.own_groups, stdio: ["pipe", "ignore", "ignore"] }) : null;
+  inhibitor?.stdin.on("error", () => {});
+  inhibitor?.on("error", warn);
+  inhibitor?.on("exit", (code) => (code === 0 ? (ended = true) : warn()));
   try {
     if (operation.after_wake !== undefined) {
       const result = await context.program(context, step_argv(operation.after_wake), { echo: true, stdout: "show" });
@@ -80,7 +87,7 @@ async function kept_awake(context: Context, operation: KeptAwakeOperation): Prom
     return await perform(context, operation.operation);
   } finally {
     ended = true;
-    inhibitor.stdin.end();
+    inhibitor?.stdin.end();
   }
 }
 
