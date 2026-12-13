@@ -1,6 +1,6 @@
 // The Cache pages: every Attic cache as a card, and one cache with each target's build and push state and its buttons.
 
-import { Badge } from "@x-tech-laboratories/x-app/web/react/badges";
+import { Badge, sentence_case } from "@x-tech-laboratories/x-app/web/react/badges";
 import { Donut, LineChart } from "@x-tech-laboratories/x-app/web/react/charts";
 import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
 import { Card, Cards, Crumbs, Facts, PageHeading, Section, Stack, Tile, Tiles, type Fact } from "@x-tech-laboratories/x-app/web/react/layout";
@@ -284,7 +284,7 @@ function BuildAllSection({ outcome }: { outcome: BuildAllOutcome }) {
       <DataTable<BuildAllResult> caption="Last build all" rows={outcome.results} row_key={(result) => result.name} columns={[
         { label: "Target", cell: (result) => <strong>{result.name}</strong> },
         { label: "Result", cell: (result) => {
-          const [text, tone] = build_all_words[result.result] ?? [result.result, "none"];
+          const [text, tone] = build_all_words[result.result] ?? [sentence_case(result.result), "none"];
           return <Badge tone={tone}>{text}</Badge>;
         } },
         { label: "Took", cell: (result) => (result.seconds === null ? "—" : duration(result.seconds)) },

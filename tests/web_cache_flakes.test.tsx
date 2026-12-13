@@ -45,7 +45,7 @@ describe("the Cache list", () => {
     expect(text).toContain("Pushed 1 / 2");
     expect(text).toContain("Server Healthy");
     expect(text).toContain("Running push: copying 3 paths");
-    expect(text).toContain("Spare Not read yet this server");
+    expect(text).toContain("Spare Not checked this server");
     expect(html).toContain("href=\"#/cache/main\"");
     expect(html).toContain("tone-edge-warn");
   });
@@ -98,7 +98,7 @@ describe("one cache", () => {
     expect(text).toContain("Last build all job #50");
     expect(text).toContain("orbit Built 90s");
     expect(text).toContain("tide Evaluation failed —");
-    expect(text).toContain("x odd");
+    expect(text).toContain("x Odd");
     expect(text).toContain("Paths not in the cache");
     expect(text).toContain("/nix/store/m2");
     expect(text).toContain("Checked 3 targets");
@@ -147,12 +147,12 @@ describe("the Flakes list", () => {
       flake("spare", { reading: null }),
     ] });
     const text = text_of(await render_loaded(<FlakesView />));
-    expect(text).toContain("Infra OK github:me/infra");
+    expect(text).toContain("Infra Online github:me/infra");
     expect(text).toContain("Revision fedcba98");
     expect(text).toMatch(/Updated Failed 60m ago/);
     expect(text).toContain("Used by 2");
     expect(text).toContain("Running update");
-    expect(text).toContain("Spare Not read yet");
+    expect(text).toContain("Spare Not checked");
   });
 
   it("says when there are no flakes", async () => {

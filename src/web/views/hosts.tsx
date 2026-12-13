@@ -355,7 +355,7 @@ function Details({ host, made }: { host: Host; made: ProvisionedAgent | null }) 
 // Whether the agent checks the server's signature on every message, or tells the server by its TLS certificate alone.
 function SigningBadge({ signed }: { signed: boolean }) {
   return signed
-    ? <Badge tone="good" title="The agent lists the server's key and refuses anything it did not sign.">verifies the server's key</Badge>
+    ? <Badge tone="good" title="The agent lists the server's key and refuses anything it did not sign.">Verifies the server's key</Badge>
     : <Badge tone="warn" title="Give the agent the server's public key in serverPublicKeys so it refuses anything the server did not sign.">TLS only</Badge>;
 }
 

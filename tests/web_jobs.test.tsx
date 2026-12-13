@@ -105,8 +105,8 @@ describe("one job", () => {
     expect(text).toContain("\"installable\": \".#orbit\"");
     expect(text).toContain("2 of 5 built");
     expect(text).toContain("Downloaded 7 of 9");
-    expect(text).toContain("building firefox-134.0 buildPhase");
-    expect(text).toContain("downloading glibc-2.40");
+    expect(text).toContain("Building firefox-134.0 buildPhase");
+    expect(text).toContain("Downloading glibc-2.40");
     expect(text).toContain("Derivations");
     expect(text).toContain("nixos-system-orbit");
     expect(text).toContain("installPhase");
@@ -125,7 +125,7 @@ describe("one job", () => {
     serve({ "/api/jobs/14": with_output(14, "done\n", { kind: "build", state: "failed", live: JSON.stringify({ ...progress, activities: {} }), command: "nixos-rebuild build" }) });
     const html = await render_loaded(<JobView id={14} />);
     const text = text_of(html);
-    expect(text).toContain("not built");
+    expect(text).toContain("Not built");
     expect(text).toContain("Runs on this server");
     expect(text).not.toContain("Operation");
     expect(text).not.toContain("Stop");
