@@ -55,6 +55,7 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | `GET /api/health`          | `{ name, version, server_name, started_epoch }`.           |
 | `GET /api/ready`           | `{ ready, problems, last_tick_epoch }`, 503 unless the services started, the store answers and the poller began a cycle within 3 × its shortest interval + 5 min (`metrics.ts`). |
 | `GET /api/metrics`         | Prometheus text format (`metrics.ts`, rendered by X-App's `server/prometheus`): drift, cache coverage, agents, jobs, rollbacks, fleet runs, last polls. Any signed-in user or token, read-only included. |
+| `GET /api/me`              | Who the caller is signed in as, and their role (the base app's route, also in the table as `get_me`). |
 | `GET /api/agents`          | Each host with a key and its agent's status when connected, `signed_messages` included. |
 | `GET /api/events`          | Server-sent events: one `change` whenever the store is written or an agent connects or drops, at most once a second. |
 
@@ -65,7 +66,7 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | `GET /api/hosts`                          | Every host's view: status, store, boot, agent, deployment. |
 | `GET /api/hosts/:name`                    | One host.                                                |
 | `POST /api/hosts/:name/refresh`           | Runs the host's cycle now.                               |
-| `POST /api/hosts/:name/actions/:action`   | `collect` or `reboot`.                                   |
+| `POST /api/hosts/:name/actions/:action`   | `collect`, `reboot` or `wake` (a magic packet to a host with `wake_on_lan`). |
 | `POST /api/hosts/:name/next-boot`         | `{ entry, reboot? }`: sets the one-shot next boot.       |
 | `GET /api/hosts/:name/events`             | The host's events.                                       |
 | `GET /api/hosts/:name/runs`               | The agent's long runs, each with the job following it.  |
@@ -104,9 +105,10 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | --------------------------------- | ------------------------------------------------------------ |
 | `GET /api/fleet`                  | Settings, tags and recent runs.                              |
 | `GET /api/fleet/select`           | `?selector=`: the deployment ids a selector picks.           |
-| `POST /api/fleet/runs`            | `{ action, selector or ids, staged?, stages?, parallel? }`: starts a run. |
+| `POST /api/fleet/runs`            | `{ action, selector or ids, staged?, stages?, parallel?, soak?, approve? }`: starts a run; a staged run soaks each finished stage for `soak` (a duration or seconds) and, with `approve`, waits for approval before the next. |
 | `GET /api/fleet/runs/:id`         | One run.                                                     |
 | `POST /api/fleet/runs/:id/stop`   | Stops a run after its running hosts; `{jobs: true}` stops their jobs too. |
+| `POST /api/fleet/runs/:id/approve` | Lets a staged run waiting for approval start its next stage. |
 
 ### Caches
 
@@ -145,18 +147,20 @@ Registered only when the server has a provisioner.
 | `GET /api/builds`                        | `?owner=&target=&limit=`: build history and the targets that have one.   |
 | `GET /api/builds/:id/products/:index`    | Downloads a product file in pieces through the agent that built it.      |
 
-### From X-Libs
+### From X-App's base app
 
 | Prefix           | Routes                                                                                       |
 | ---------------- | -------------------------------------------------------------------------------------------- |
-| `/api/login`, `/api/logout`, `/api/me` | Signing in and out, and who is signed in.                              |
+| `/api/login`, `/api/logout`, `/api/me`, `/api/auth/info` | Signing in and out, who is signed in, and whether single sign-on is offered. |
+| `/api/auth/oidc/start`, `/api/auth/oidc/callback` | Single sign-on through an OpenID Connect provider, when `X_NIX_OIDC_ISSUER` is set. |
 | `/api/account/…` | Password, second factor, sessions and tokens of the signed-in user.                           |
 | `/api/account/prefs/dashboards` | `GET` and `PUT { value }`: the signed-in user's dashboards of every page, kept by the base app. |
 | `/api/users/…`   | Adding, changing and removing users (admins).                                                 |
 | `/api/backups/…` | Listing, making, restoring and deleting backups, and the schedule.                            |
 | `/api/agent`     | The agents' WebSocket.                                                                        |
 | `/api/mcp`       | MCP over streamable HTTP.                                                                     |
-| `/api/openapi.json` | An OpenAPI 3.1 document of the routes the MCP tools run, from the same `routes` table.     |
+| `/api/nix/…`     | Each call of the route table `nix`, such as `POST /api/nix/get_deployment`, run as the caller. |
+| `/api/openapi.json` | An OpenAPI 3.1 document of the route table's calls.                                        |
 
 ### A job's output, read on
 
@@ -180,19 +184,18 @@ something besides when a reading was taken (`checked_epoch`), and when an agent
 connects or drops, at most once a second, since a running build writes many times a second. The page then reloads what
 the current view shows. There is no payload to apply: views always read from the routes above.
 
-## MCP
+## MCP and OpenAPI
 
-`src/server/mcp.ts` lists each tool as a route with a description and parameter schemas (`routes`), and X-Libs'
-`register_mcp` turns them into MCP tools. A tool call is injected into the app as a request carrying the caller's own
-`Authorization`, so authorisation is exactly the route's. There are 50 tools, named by what they do: `list_hosts`,
-`get_deployment`, `run_deployment_action`, `start_fleet_run`, `roll_back_deployment`, `build_media`, `back_up_now`, and
-so on.
+The route table `nix` in `src/shared/nix_api.ts` names each route as a call with a description and parameter schemas.
+X-App's base app turns it into MCP tools at `/api/mcp` (every call its own tool, `mcp_listing: "all"` in `src/app.ts`),
+the calls at `/api/nix/<call>` and the OpenAPI document at `/api/openapi.json`. A call runs its route as the caller, with
+their own sign-in, so authorisation is exactly the route's. Tools are named by what they do: `list_hosts`,
+`get_deployment`, `run_deployment_action`, `start_fleet_run`, `approve_fleet_run`, `roll_back_deployment`,
+`build_media`, and so on; `tests/mcp.test.ts` checks the list.
 
 Left out on purpose: `POST /api/provisioning/install` (it wipes disks), file downloads, and the account and user
-routes.
+routes, which X-App keeps from tokens; the backups are the base app's own tools.
 
-To add a route: add it in `app.ts`, then add a tool entry in `mcp.ts`'s `routes` with its parameters, unless it is one
-of the kinds left out above, and cover it in `tests/mcp.test.ts`.
-
-The Application Standard asks every app to serve `/api/openapi.json`. X-Nix does not yet; the `routes` table in
-`mcp.ts` is its machine-readable list of calls.
+To add a route: add its call to `nix_api` with its route, description and parameters, unless it is one of the kinds
+left out above, serve it with `serve(app, "<call>", handler)` in `app.ts`, decide in `auth.ts` who may call it if the
+default does not fit, and cover it in `tests/mcp.test.ts` and `tests/routes.test.ts`.
