@@ -22,3 +22,8 @@ export function store_path_name(path: string): string {
 export function finite_number(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
+
+// The output's last line that is not blank and that `keep` keeps, trimmed, or null when there is none.
+export function last_output_line(output: string, keep: (line: string) => boolean = () => true): string | null {
+  return output.split("\n").map((line) => line.trim()).filter((line) => line !== "" && keep(line)).pop() ?? null;
+}

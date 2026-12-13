@@ -8,21 +8,20 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { generate_agent_key, key_fingerprint } from "@x-tech-laboratories/x-app/agent/keys";
 
-import { AgentError, type AgentPool } from "./agents/agent.ts";
-import { command_marker_token, with_marker_token, type Operation } from "../shared/operations.ts";
+import type { AgentPool } from "./agents/agent.ts";
+import { command_marker_token, type Operation } from "../shared/operations.ts";
 import type { ProvisioningSettings } from "./config.ts";
 import {
   install_operation, install_snippets, media_operation, missing_host_key, missing_tool_exit_code, parse_hardware_config, parse_install_record, parse_media_path,
   parse_media_record, source_refusal,
   type InstallRecord, type InstallRequest, type MediaFormat,
 } from "./nixos/provision.ts";
-import { follow, start_run, track_wake } from "./runs.ts";
+import { follow_job, launch_job, new_run_id, type Launched } from "./runs.ts";
 import type { Job, JobKind, ProvisionedAgent, Store } from "./store.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -207,7 +206,7 @@ export class Provisioner {
     return this.serial(async () => {
       const refusal = this.source_refusal(request.flake, request.configuration);
       if (refusal !== null) return { ok: false, message: refusal, job_id: null };
-      const link_name = `${request.owner.slice(0, 60)}-${request.format}-${this.now()}-${randomBytes(3).toString("hex")}`.replace(/[^A-Za-z0-9._-]/g, "_");
+      const link_name = new_run_id(request.owner.slice(0, 60), request.format, this.now()).replace(/[^A-Za-z0-9._-]/g, "_");
       const operation = media_operation(this.settings, this.media_root_dir, request.flake, request.configuration, request.format, link_name);
       const launched = await this.launch(request.owner, "media", null, operation, null, trigger, link_name);
       if (launched.job_id === null) return { ok: false, message: `Could not start the media build: ${launched.error}`, job_id: null };
@@ -217,22 +216,8 @@ export class Provisioner {
 
   private async launch(
     owner: string, kind: JobKind, agent: string | null, operation: Operation, stdin: string | null, trigger: string, run_id?: string,
-  ): Promise<{ job_id: number | null; error: string }> {
-    const id = run_id ?? `${owner}-${kind}-${this.now()}-${randomBytes(3).toString("hex")}`;
-    operation = with_marker_token(operation);
-    let waking: Promise<void> | null;
-    try {
-      ({ waking } = await start_run(this.agents, agent, id, operation, stdin));
-    } catch (error) {
-      return { job_id: null, error: error instanceof AgentError ? error.message : String(error) };
-    }
-    const job_id = this.store.create_job({ deployment_id: owner, kind, command: JSON.stringify(operation), agent, run_id: id, trigger, started_epoch: this.now() });
-    if (waking !== null) {
-      track_wake(this.store, job_id, agent ?? this.agents.own_host, waking, this.now, (error) => {
-        this.store.add_event(owner, this.now(), "error", `Could not start the ${kind}: ${error}`);
-      });
-    }
-    return { job_id, error: "" };
+  ): Promise<Launched> {
+    return launch_job(this.store, this.agents, this.now, { owner, kind, noun: kind, agent, operation, stdin, trigger, run_id });
   }
 
   private serial<Answer>(work: () => Promise<Answer>): Promise<Answer> {
@@ -258,12 +243,8 @@ export class Provisioner {
   private async poll_job(job: Job): Promise<void> {
     const tool = job.kind === "install" ? this.settings.nixos_anywhere_bin : this.settings.nix_bin;
     const describe = (exit_code: number) => (exit_code === missing_tool_exit_code ? `${tool} is not installed on ${job.agent ?? "the server's host"}` : null);
-    const followed = await follow(this.store, this.agents, job, this.now, describe);
-    if (followed.outcome === "unreachable") {
-      this.store.add_event(job.deployment_id, this.now(), "warning", `Could not poll the running ${job.kind}: ${followed.error}`);
-      return;
-    }
-    if (followed.outcome === "running") return;
+    const followed = await follow_job(this.store, this.agents, job, this.now, { noun: job.kind, describe });
+    if (followed.outcome !== "ended") return;
     const finished = this.store.job(job.id)!;
     if (job.kind === "media") {
       const level = finished.state === "succeeded" ? "info" : "error";

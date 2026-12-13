@@ -31,7 +31,7 @@ import { randomBytes } from "node:crypto";
 
 import { format_age, format_duration } from "@x-tech-laboratories/x-app/durations";
 
-import { AgentError, type AgentPool, type RunResult } from "./agents/agent.ts";
+import type { AgentPool, RunResult } from "./agents/agent.ts";
 import { built_store_path, record_builds } from "./builds.ts";
 import type { Cache } from "./cache.ts";
 import type { FlakeReading } from "./flake.ts";
@@ -42,7 +42,7 @@ import {
   closure_operation, closure_size_operation, closure_sizes, diff_operation, is_store_path, parse_closure, parse_diff, type ClosureDiff, type ClosureTree,
 } from "./nixos/closure.ts";
 import {
-  build_operation, cache_holds_operation, eval_operation, split_eval_output, switch_modes, timed_out_exit_code, type SwitchMode,
+  build_operation, cache_holds_operation, eval_operation, split_eval_output, switch_modes, type SwitchMode,
 } from "./nixos/commands.ts";
 import {
   confirm_operation, generations_operation, has_health_checks, parse_generations, rollback_operation, rollback_signal_operation, switch_job_operation, switch_verdict, watch_token,
@@ -52,7 +52,7 @@ import { is_pin, local_path, parse_metadata, pinned_flake, short_revision } from
 import { parse_probe, probe_operation, reboot_required, type ProbeFields } from "./nixos/probe.ts";
 import { overdue_text } from "./overdue.ts";
 import { build_translation, tend_build } from "./live_builds.ts";
-import { follow, start_run, stop_job, track_wake, type Followed } from "./runs.ts";
+import { fail_unstarted, follow_job, launch_job, new_run_id, record_failed_job, start_run, stop_job, track_wake, type Followed, type Launched } from "./runs.ts";
 import { note_kept, stop_superseded, superseded_reason, Supersessions } from "./supersede.ts";
 import { output_cut_line, type EventLevel, type Job, type JobKind, type JobWithOutput, type Store } from "./store.ts";
 import {
@@ -691,7 +691,7 @@ export class Deployment {
 
   // Advances the running evaluation, answering with its result once it has ended.
   private async poll_evaluation(job: Job): Promise<Evaluation | null> {
-    const followed = await this.follow(job);
+    const followed = await this.follow(job, null);
     if (followed.outcome === "unreachable") {
       const unreachable: RunResult = { exit_code: -1, stdout: "", stderr: `Could not poll the running evaluation: ${followed.error}` };
       return this.fold_evaluation(unreachable, unreachable, job.agent);
@@ -1046,7 +1046,7 @@ export class Deployment {
   private async wait_for_dependencies(kind: SwitchMode, operation: Operation, trigger: string, building: number | null = null): Promise<ActionOutcome | null> {
     const step = this.build_step();
     if (step === null) return null;
-    const run_id = `${this.id}-${kind}-${this.now()}-${randomBytes(3).toString("hex")}`;
+    const run_id = new_run_id(this.id, kind, this.now());
     const job_id = this.store.create_job({
       deployment_id: this.id, kind, command: JSON.stringify(operation), agent: this.agent_for(kind), run_id, trigger, started_epoch: this.now(),
     });
@@ -1150,9 +1150,7 @@ export class Deployment {
     try {
       ({ waking } = await start_run(this.agents, job.agent, job.run_id!, operation_of(command)!));
     } catch (error) {
-      this.store.append_output(job.id, `${(error as Error).message}\n`);
-      this.store.finish_job(job.id, "failed", null, "The job could not be started", this.now());
-      this.store.add_event(this.id, this.now(), "error", `Could not start the ${job_noun(job.kind)}: ${(error as Error).message}`);
+      fail_unstarted(this.store, this.now, this.id, job.id, job_noun(job.kind), (error as Error).message);
       // A fleet's later stages wait on the outcome, so the switch is failed at this revision.
       this.note_switch_end(job.kind, `Could not start the ${job_noun(job.kind)}: ${(error as Error).message}`);
       return;
@@ -1196,16 +1194,14 @@ export class Deployment {
     const blocker = this.build_blocker(host);
     if (blocker !== null) return this.store.set_progress(job.id, `Waiting to build on ${host}: ${blocker}`);
     const operation = with_marker_token(this.build_operation());
-    const run_id = `${this.id}-build-${this.now()}-${randomBytes(3).toString("hex")}`;
+    const run_id = new_run_id(this.id, "build", this.now());
     starting_builds.add(host);
     let waking: Promise<void> | null;
     try {
       ({ waking } = await start_run(this.agents, job.agent, run_id, operation));
     } catch (error) {
       this.release_held_build();
-      this.store.append_output(job.id, `${(error as Error).message}\n`);
-      this.store.finish_job(job.id, "failed", null, "The job could not be started", this.now());
-      this.store.add_event(this.id, this.now(), "error", `Could not start the build: ${(error as Error).message}`);
+      fail_unstarted(this.store, this.now, this.id, job.id, "build", (error as Error).message);
       return;
     } finally {
       starting_builds.delete(host);
@@ -1353,31 +1349,18 @@ export class Deployment {
 
   private async launch(
     kind: JobKind, operation: Operation, trigger: string, announce: boolean, wake = kind !== "eval",
-  ): Promise<{ job_id: number | null; error: string; unreachable: boolean }> {
-    const agent = this.agent_for(kind);
-    const run_id = `${this.id}-${kind}-${this.now()}-${randomBytes(3).toString("hex")}`;
-    // Each run gets a marker token of its own, which the job keeps in its command.
-    operation = with_marker_token(operation);
-    let waking: Promise<void> | null;
-    // A job the host's collection and reboot wait for holds them off from before its run starts.
+  ): Promise<Launched> {
+    // A job the host's collection and reboot wait for holds them off from before its run starts until its job is kept.
     const release = busy_deployment_kinds.includes(kind) ? this.host?.hold_for_deployment() ?? null : null;
+    let launched: Launched;
     try {
       // A sleeping host is woken for any job but the periodic evaluation, which would keep it from ever sleeping.
-      ({ waking } = await start_run(this.agents, agent, run_id, operation, null, wake));
-    } catch (error) {
+      launched = await launch_job(this.store, this.agents, this.now, { owner: this.id, kind, noun: job_noun(kind), agent: this.agent_for(kind), operation, trigger, wake });
+    } finally {
       release?.();
-      const unreachable = error instanceof AgentError && error.unreachable;
-      return { job_id: null, error: (error as Error).message, unreachable };
     }
-    const job_id = this.store.create_job({ deployment_id: this.id, kind, command: JSON.stringify(operation), agent, run_id, trigger, started_epoch: this.now() });
-    release?.();
-    if (waking !== null) {
-      track_wake(this.store, job_id, agent ?? this.agents.own_host, waking, this.now, (error) => {
-        this.store.add_event(this.id, this.now(), "error", `Could not start the ${job_noun(kind)}: ${error}`);
-      });
-    }
-    if (announce) this.store.add_event(this.id, this.now(), "info", `${capitalise(job_noun(kind))} started`);
-    return { job_id, error: "", unreachable: false };
+    if (announce && launched.job_id !== null) this.store.add_event(this.id, this.now(), "info", `${capitalise(job_noun(kind))} started`);
+    return launched;
   }
 
   // Launches a job, holding a build's host from other builds until its job names the run.
@@ -1392,17 +1375,15 @@ export class Deployment {
 
   // Keeps a job that could not start in the history, with why.
   private record_failed_launch(kind: JobKind, operation: Operation, trigger: string, error: string): number {
-    const job_id = this.store.create_job({ deployment_id: this.id, kind, command: JSON.stringify(operation), agent: this.agent_for(kind), run_id: null, trigger, started_epoch: this.now() });
-    this.store.append_output(job_id, `${error}\n`);
-    this.store.finish_job(job_id, "failed", null, "The job could not be started", this.now());
-    this.store.add_event(this.id, this.now(), "error", `Could not start the ${job_noun(kind)}: ${error}`);
+    const job_id = record_failed_job(this.store, this.now, { owner: this.id, kind, noun: job_noun(kind), agent: this.agent_for(kind), operation, trigger }, error);
     this.note_switch_end(kind, `Could not start the ${job_noun(kind)}: ${error}`);
     return job_id;
   }
 
-  private follow(job: Job): Promise<Followed> {
-    const timed_out = (exit_code: number) => (exit_code === timed_out_exit_code && job.kind === "eval" ? `Timed out after ${format_duration(this.settings.eval_timeout)}` : null);
-    return follow(this.store, this.agents, job, this.now, timed_out, build_translation(this.store, job, this.now));
+  // Follows the job's run; one whose noun is given notes in the history when it could not be read.
+  private follow(job: Job, noun: string | null): Promise<Followed> {
+    const timeout_in_seconds = job.kind === "eval" ? this.settings.eval_timeout : null;
+    return follow_job(this.store, this.agents, job, this.now, { noun, timeout_in_seconds, translate: build_translation(this.store, job, this.now) });
   }
 
   private async poll_job(job: Job): Promise<void> {
@@ -1410,11 +1391,8 @@ export class Deployment {
     const waiting = this.evaluation().switch_wait;
     if (waiting?.job_id === job.id) return this.advance_wait(job, waiting);
     if (this.evaluation().held_build === job.id) return this.advance_held_build(job);
-    const followed = await this.follow(job);
-    if (followed.outcome === "unreachable") {
-      this.store.add_event(this.id, this.now(), "warning", `Could not poll the running ${job.kind}: ${followed.error}`);
-      return;
-    }
+    const followed = await this.follow(job, job.kind);
+    if (followed.outcome === "unreachable") return;
     // The job's progress names what is building rather than the last line printed.
     await tend_build(this.store, this.agents, job);
     // A switch waiting on this job shows its output as it comes.

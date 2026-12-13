@@ -2,13 +2,17 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import { randomBytes } from "node:crypto";
+
+import { format_duration } from "@x-tech-laboratories/x-app/durations";
 import { follow_run, type Followed, type RunSink } from "@x-tech-laboratories/x-app/server/runs";
 
-import { StoppedBeforeStart, type AgentPool, type LongRun } from "./agents/agent.ts";
+import { AgentError, StoppedBeforeStart, type AgentPool, type LongRun } from "./agents/agent.ts";
 import { kept_awake_job } from "./agents/wake.ts";
+import { timed_out_exit_code } from "./nixos/commands.ts";
 import { rollback_signal_operation, switch_verdict, watch_token } from "./nixos/switch.ts";
-import { command_marker_token, innermost, operation_of, type Operation } from "../shared/operations.ts";
-import type { Job, Store } from "./store.ts";
+import { command_marker_token, innermost, operation_of, with_marker_token, type Operation } from "../shared/operations.ts";
+import type { Job, JobKind, Store } from "./store.ts";
 
 // ── Following ────────────────────────────────────────────────────────────────
 
@@ -41,6 +45,25 @@ export async function follow(
     return followed;
   }
   return (await finish_unreadable(agents, job, sink, describe, followed.error)) ?? followed;
+}
+
+// What a job's owner names when following its run: the noun its history uses, how long the run may take before its
+// timeout ends it, and how to describe other exit codes and translate output, as follow takes them.
+export interface FollowJob {
+  // Null when the owner notes an unreadable run itself.
+  noun: string | null;
+  timeout_in_seconds?: number | null;
+  describe?: (exit_code: number) => string | null;
+  translate?: Translate | null;
+}
+
+// Follows the job's run as follow does, noting in its owner's history when the run could not be read.
+export async function follow_job(store: Store, agents: AgentPool, job: Job, now: () => number, options: FollowJob): Promise<Followed> {
+  const timeout = options.timeout_in_seconds ?? null;
+  const describe = (exit_code: number) => (timeout !== null && exit_code === timed_out_exit_code ? `Timed out after ${format_duration(timeout)}` : (options.describe?.(exit_code) ?? null));
+  const followed = await follow(store, agents, job, now, describe, options.translate ?? null);
+  if (followed.outcome === "unreachable" && options.noun !== null) store.add_event(job.deployment_id, now(), "warning", `Could not poll the running ${options.noun}: ${followed.error}`);
+  return followed;
 }
 
 // How many follows in a row may fail to read a run the agent lists as ended before its job is finished without it.
@@ -246,6 +269,72 @@ export async function forget_agent_run(store: Store, agents: AgentPool, host: st
 }
 
 // ── Starting ─────────────────────────────────────────────────────────────────
+
+// What a launch answers: the new job, or why its run could not start and whether that was for its agent being away.
+export interface Launched {
+  job_id: number | null;
+  error: string;
+  unreachable: boolean;
+}
+
+// A job to launch: its owner, kind and the noun its history names it by, the agent to run it on, and its operation,
+// which gets a marker token of its own that the job keeps in its command.
+export interface LaunchRequest {
+  owner: string;
+  kind: JobKind;
+  noun: string;
+  agent: string | null;
+  operation: Operation;
+  trigger: string;
+  stdin?: string | null;
+  // Whether a sleeping host is woken for the run.
+  wake?: boolean;
+  run_id?: string;
+}
+
+// A run id of its own for a job of this kind, unique across the agent's runs.
+export function new_run_id(owner: string, kind: string, now: number): string {
+  return `${owner}-${kind}-${now}-${randomBytes(3).toString("hex")}`;
+}
+
+// Starts a job's run and keeps the job, which shows its host waking until the run starts; a run that cannot start
+// leaves no job, and the caller decides whether to keep one with record_failed_job.
+export async function launch_job(store: Store, agents: AgentPool, now: () => number, request: LaunchRequest): Promise<Launched> {
+  const { owner, kind, agent, trigger } = request;
+  const run_id = request.run_id ?? new_run_id(owner, kind, now());
+  const operation = with_marker_token(request.operation);
+  let waking: Promise<void> | null;
+  try {
+    ({ waking } = await start_run(agents, agent, run_id, operation, request.stdin ?? null, request.wake ?? true));
+  } catch (error) {
+    return { job_id: null, error: error_text(error), unreachable: error instanceof AgentError && error.unreachable };
+  }
+  const job_id = store.create_job({ deployment_id: owner, kind, command: JSON.stringify(operation), agent, run_id, trigger, started_epoch: now() });
+  if (waking !== null) {
+    track_wake(store, job_id, agent ?? agents.own_host, waking, now, (error) => store.add_event(owner, now(), "error", `Could not start the ${request.noun}: ${error}`));
+  }
+  return { job_id, error: "", unreachable: false };
+}
+
+// Keeps a job whose run could not start in the history, failed with why, answering its id.
+export function record_failed_job(store: Store, now: () => number, request: Omit<LaunchRequest, "stdin" | "wake" | "run_id">, error: string): number {
+  const job_id = store.create_job({
+    deployment_id: request.owner, kind: request.kind, command: JSON.stringify(request.operation), agent: request.agent, run_id: null, trigger: request.trigger, started_epoch: now(),
+  });
+  fail_unstarted(store, now, request.owner, job_id, request.noun, error);
+  return job_id;
+}
+
+// Fails a job whose run could not start, with why, in its output and its owner's history.
+export function fail_unstarted(store: Store, now: () => number, owner: string, job_id: number, noun: string, error: string): void {
+  store.append_output(job_id, `${error}\n`);
+  store.finish_job(job_id, "failed", null, "The job could not be started", now());
+  store.add_event(owner, now(), "error", `Could not start the ${noun}: ${error}`);
+}
+
+function error_text(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 // Starts a job's long run, kept awake on a host that sleeps, at once or after a wake it answers with.
 export async function start_run(

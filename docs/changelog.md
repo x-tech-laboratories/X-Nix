@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- refactor: launch, record and follow every owner's jobs through one launch_job, record_failed_job and follow_job in runs.ts, rather than five copies
 - refactor: share the copied clip, colour, store path name, number and file reading helpers, drop dead code, and keep exports no other file uses private to their module
 - test: raise the coverage floor to 70% of branches
 - test: raise the coverage floor to 78% of lines and 64% of functions

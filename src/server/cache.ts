@@ -11,11 +11,10 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { randomBytes } from "node:crypto";
 
 import { format_duration } from "@x-tech-laboratories/x-app/durations";
 
-import { AgentError, type AgentPool } from "./agents/agent.ts";
+import type { AgentPool } from "./agents/agent.ts";
 import { record_builds } from "./builds.ts";
 import { probe_cache_server, type CacheServerReading, type Fetcher } from "./cache_server.ts";
 import { level_of_status, type CacheSettings, type Status } from "./config.ts";
@@ -23,13 +22,13 @@ import type { Message } from "./deployment.ts";
 import {
   build_all_operation, build_operation, check_operation, parse_report, push_operation, report_mark, rows_status, target_row, targets, type Report, type TargetRow,
 } from "./nixos/attic.ts";
-import { timed_out_exit_code } from "./nixos/commands.ts";
-import { command_marker_token, innermost, operation_of, with_marker_token, type Operation } from "../shared/operations.ts";
+import { command_marker_token, innermost, operation_of, type Operation } from "../shared/operations.ts";
 import { parse_metadata } from "./nixos/flake.ts";
 import { latest_slot } from "./deployment.ts";
 import { build_translation, tend_build } from "./live_builds.ts";
 import { note_kept, stop_superseded, Supersessions } from "./supersede.ts";
-import { follow, start_run, track_wake } from "./runs.ts";
+import { follow_job, launch_job, type Launched } from "./runs.ts";
+import { last_output_line } from "../shared/text.ts";
 import type { Job, JobKind, JobWithOutput, Store } from "./store.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -211,20 +210,16 @@ export class Cache {
   }
 
   private async poll_job(job: Job): Promise<void> {
-    const limit = job.kind === "check" ? this.settings.timeout : this.settings.build_timeout;
-    const timed_out = (exit_code: number) => (exit_code === timed_out_exit_code ? `Timed out after ${format_duration(limit)}` : null);
-    const followed = await follow(this.store, this.agents, job, this.now, timed_out, build_translation(this.store, job, this.now));
-    if (followed.outcome === "unreachable") {
-      this.store.add_event(this.id, this.now(), "warning", `Could not poll the running ${job.kind}: ${followed.error}`);
-      return;
-    }
+    const timeout_in_seconds = job.kind === "check" ? this.settings.timeout : this.settings.build_timeout;
+    const followed = await follow_job(this.store, this.agents, job, this.now, { noun: job.kind, timeout_in_seconds, translate: build_translation(this.store, job, this.now) });
+    if (followed.outcome === "unreachable") return;
     const finished = this.store.job(job.id)!;
     const report = parse_report(finished.output, command_marker_token(finished.command));
     // The last line is often a report line, which says nothing to a person.
-    const last_line = finished.output.split("\n").map((text) => text.trim()).filter((text) => text !== "" && !text.startsWith(report_mark)).pop();
+    const last_line = last_output_line(finished.output, (text) => !text.startsWith(report_mark));
     if (job.kind === "check") this.store.set_progress(job.id, `${report.targets.size} of ${targets(this.settings).length} targets evaluated`);
     // A build printing nix's structured log names what is building instead.
-    else if (!(await tend_build(this.store, this.agents, job)) && last_line !== undefined) this.store.set_progress(job.id, last_line);
+    else if (!(await tend_build(this.store, this.agents, job)) && last_line !== null) this.store.set_progress(job.id, last_line);
     if (followed.outcome === "running") return;
 
     if (job.kind === "check") {
@@ -390,25 +385,10 @@ export class Cache {
 
   private async launch(
     kind: JobKind, operation: Operation, trigger = kind === "check" ? "schedule" : "manual", chosen?: string | null,
-  ): Promise<{ job_id: number | null; error: string; unreachable: boolean }> {
-    const run_id = `${this.id}-${kind}-${this.now()}-${randomBytes(3).toString("hex")}`;
-    // Each run gets a marker token of its own, which the job keeps in its command.
-    operation = with_marker_token(operation);
+  ): Promise<Launched> {
     // A sleeping host is woken for a build or push, but not for the periodic check.
     const wake = kind !== "check";
-    const host = chosen !== undefined ? chosen : this.host(wake);
-    let waking: Promise<void> | null;
-    try {
-      ({ waking } = await start_run(this.agents, host, run_id, operation, null, wake));
-    } catch (error) {
-      return { job_id: null, error: error instanceof AgentError ? error.message : String(error), unreachable: error instanceof AgentError && error.unreachable };
-    }
-    const job_id = this.store.create_job({ deployment_id: this.id, kind, command: JSON.stringify(operation), agent: host, run_id, trigger, started_epoch: this.now() });
-    if (waking !== null) {
-      track_wake(this.store, job_id, host ?? this.agents.own_host, waking, this.now, (error) => {
-        this.store.add_event(this.id, this.now(), "error", `Could not start the ${kind}: ${error}`);
-      });
-    }
-    return { job_id, error: "", unreachable: false };
+    const agent = chosen !== undefined ? chosen : this.host(wake);
+    return launch_job(this.store, this.agents, this.now, { owner: this.id, kind, noun: kind, agent, operation, trigger, wake });
   }
 }

@@ -10,18 +10,17 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { randomBytes } from "node:crypto";
 
 import { format_age, format_duration } from "@x-tech-laboratories/x-app/durations";
 
-import { AgentError, type AgentPool } from "./agents/agent.ts";
+import type { AgentPool } from "./agents/agent.ts";
 import { level_of_status, worse, type FlakeSettings, type Status } from "./config.ts";
 import { latest_slot, type Message } from "./deployment.ts";
-import { with_marker_token, type RemoteHeads } from "../shared/operations.ts";
-import { clip } from "../shared/text.ts";
-import { can_update, metadata_operation, remote_heads_operation, timed_out_exit_code, update_operation } from "./nixos/commands.ts";
+import type { RemoteHeads } from "../shared/operations.ts";
+import { clip, last_output_line } from "../shared/text.ts";
+import { can_update, metadata_operation, remote_heads_operation, update_operation } from "./nixos/commands.ts";
 import { parse_metadata, resolve_ref, short_revision, type LockedInput } from "./nixos/flake.ts";
-import { follow, start_run, track_wake } from "./runs.ts";
+import { follow_job, launch_job, record_failed_job, type LaunchRequest, type Launched } from "./runs.ts";
 import type { Job, Store } from "./store.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -340,45 +339,24 @@ export class Flake {
 
   // ── Jobs ─────────────────────────────────────────────────────────────────
 
-  private async launch(trigger: string): Promise<{ job_id: number | null; error: string; unreachable: boolean }> {
-    const operation = with_marker_token(update_operation(this.settings, this.checked_attributes(this)));
-    const run_id = `${this.id}-update-${this.now()}-${randomBytes(3).toString("hex")}`;
-    let waking: Promise<void> | null;
-    try {
-      ({ waking } = await start_run(this.agents, this.settings.host, run_id, operation));
-    } catch (error) {
-      const unreachable = error instanceof AgentError && error.unreachable;
-      return { job_id: null, error: (error as Error).message, unreachable };
-    }
-    const job_id = this.store.create_job({ deployment_id: this.id, kind: "update", command: JSON.stringify(operation), agent: this.settings.host, run_id, trigger, started_epoch: this.now() });
-    if (waking !== null) {
-      track_wake(this.store, job_id, this.settings.host ?? this.agents.own_host, waking, this.now, (error) => {
-        this.store.add_event(this.id, this.now(), "error", `Could not start the update: ${error}`);
-      });
-    }
-    return { job_id, error: "", unreachable: false };
+  private launch(trigger: string): Promise<Launched> {
+    return launch_job(this.store, this.agents, this.now, this.update_request(trigger));
   }
 
   // Keeps an update that could not start in the history, with why.
   private record_failed_launch(trigger: string, error: string): number {
-    const job_id = this.store.create_job({
-      deployment_id: this.id, kind: "update", command: JSON.stringify(update_operation(this.settings, this.checked_attributes(this))), agent: this.settings.host, run_id: null, trigger, started_epoch: this.now(),
-    });
-    this.store.append_output(job_id, `${error}\n`);
-    this.store.finish_job(job_id, "failed", null, "The job could not be started", this.now());
-    this.store.add_event(this.id, this.now(), "error", `Could not start the update: ${error}`);
-    return job_id;
+    return record_failed_job(this.store, this.now, this.update_request(trigger), error);
+  }
+
+  private update_request(trigger: string): LaunchRequest {
+    return { owner: this.id, kind: "update", noun: "update", agent: this.settings.host, operation: update_operation(this.settings, this.checked_attributes(this)), trigger };
   }
 
   private async poll_job(job: Job): Promise<void> {
-    const timed_out = (exit_code: number) => (exit_code === timed_out_exit_code ? `Timed out after ${format_duration(this.settings.update_timeout)}` : null);
-    const followed = await follow(this.store, this.agents, job, this.now, timed_out);
-    if (followed.outcome === "unreachable") {
-      this.store.add_event(this.id, this.now(), "warning", `Could not poll the running update: ${followed.error}`);
-      return;
-    }
+    const followed = await follow_job(this.store, this.agents, job, this.now, { noun: "update", timeout_in_seconds: this.settings.update_timeout });
+    if (followed.outcome === "unreachable") return;
     const finished = this.store.job(job.id)!;
-    const last_line = finished.output.split("\n").map((line) => line.trim()).filter(Boolean).pop() ?? "";
+    const last_line = last_output_line(finished.output) ?? "";
     if (last_line !== "") this.store.set_progress(job.id, last_line);
     if (followed.outcome === "running") return;
     const succeeded = finished.state === "succeeded";
