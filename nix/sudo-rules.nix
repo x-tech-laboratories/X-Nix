@@ -150,6 +150,16 @@ let
       (either "${system_bin}/systemd-run" start_watchdog_unit "--unit\\=x-nix-watchdog-* *")
       (either "${system_bin}/systemctl" patterns.stop_run_unit "stop x-nix-run-*")
     ]
+    # Force starting a job pauses the host's other runs: their units frozen, and the Nix daemon's processes working for
+    # them stopped, any process but PID 1; both resumed once the job ends.
+    ++ lib.optionals (allow.freezeRuns or false) [
+      (either "${system_bin}/kill" patterns.kill_stop "-STOP *")
+      (either "${system_bin}/kill" patterns.kill_cont "-CONT *")
+    ]
+    ++ lib.optionals ((allow.freezeRuns or false) && (allow.runUnits or false)) [
+      (either "${system_bin}/systemctl" patterns.freeze_run_unit "freeze x-nix-run-*")
+      (either "${system_bin}/systemctl" patterns.thaw_run_unit "thaw x-nix-run-*")
+    ]
     # Set next boot with the loader's own one-shot tool.
     ++ lib.optionals allow.bootEntries (
       lib.optional (loader "systemd-boot") (either "${system_bin}/bootctl" patterns.set_oneshot_entry "set-oneshot *")

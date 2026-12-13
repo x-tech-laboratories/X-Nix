@@ -127,6 +127,12 @@ describe("the sudo rules", () => {
     expect(pattern("start_run_unit").test(`${started} --property User=root ${runner} ${agent_state_directory}/runs/a`)).toBe(false);
     expect(pattern("start_run_unit").test(`${started} -- /bin/sh -c id`)).toBe(false);
     expect(pattern("stop_run_unit").test("stop x-nix-run-a.service sshd.service")).toBe(false);
+    expect(pattern("freeze_run_unit").test("freeze x-nix-run-a.service")).toBe(true);
+    expect(pattern("thaw_run_unit").test("thaw x-nix-run-a.service")).toBe(true);
+    expect(pattern("freeze_run_unit").test("freeze sshd.service")).toBe(false);
+    expect(pattern("kill_stop").test("-STOP 201 202")).toBe(true);
+    expect(pattern("kill_stop").test("-STOP 1")).toBe(false);
+    expect(pattern("kill_cont").test("-CONT 201 -KILL 5")).toBe(false);
   });
 });
 
@@ -158,6 +164,8 @@ describe("the sudo groups", () => {
     expect(sudo_group(step_argv(inhibitor_step(settings({ target_host: "root@example" }))))).toBe("targetHost");
     expect(sudo_group((reboot_operation(settings()) as ProgramsOperation).steps[0]!.argv)).toBeNull();
     expect(sudo_group(["sudo", "-n", "kill", "-TERM", "1234"])).toBe("lockHolders");
+    expect(sudo_group(["sudo", "-n", "kill", "-STOP", "1234"])).toBe("freezeRuns");
+    expect(sudo_group(["sudo", "-n", "systemctl", "thaw", "x-nix-run-a.service"])).toBe("freezeRuns");
     expect(sudo_group(["sudo", "-n", "bootctl", "set-oneshot", "nixos-generation-42.conf"])).toBe("bootEntries");
     expect(sudo_group(["sudo", "-n", "bootctl", "list", "--json=short"])).toBeNull();
     expect(sudo_group(["sudo", "-n", "nix", "flake", "update", "--flake", "/etc/nixos"])).toBe("flakeUpdates");

@@ -88,6 +88,13 @@ Only one whole system builds on a machine at a time, since a fleet's systems cha
 once runs the machine out of memory. A Build, daily or by hand, or a switch's build waits while another one runs there,
 showing "Waiting to build on …" in its job, and starts once that build ends; Stop ends a waiting Build before it starts.
 
+**Force start**, on a waiting job's page, starts it now instead. Every other evaluation, update, check, build, push or
+media build running on that host is frozen first, with the Nix daemon's processes building for it, and resumes where it
+stopped once the forced job ends; each frozen job says so in its output and shows which job it waits for. Switches,
+rollbacks and reboots are never frozen. A frozen build still holds its memory, so this frees the host's CPU, not its
+RAM; and the time a job spends frozen counts toward its own timeout. Stopping a frozen job ends it at once. A host needs
+`sudoAllow.freezeRuns`, on by default, for this.
+
 `build_agent`, like a cache's `host`, may list several hosts, most preferred first: each job runs on the first whose
 agent is connected, else on the first that can be woken, so a build moves to a faster machine whenever it is up. A
 deployment whose host, `eval_agent`, `build_agent` or `switch_agent` names a host whose agent is not connected reads as

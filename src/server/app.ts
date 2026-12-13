@@ -664,6 +664,18 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     return reply.code(outcome.ok ? 200 : outcome.job_id === null ? 404 : 409).send(outcome);
   });
 
+  // Starts a job waiting for its host now, freezing the host's other evaluations and builds until it ends.
+  app.post<{ Params: { id: string } }>("/api/jobs/:id/force-start", async (request, reply) => {
+    const id = Number(request.params.id);
+    const job = store.job(id);
+    if (job === null) return reply.code(404).send({ error: `No job #${request.params.id}` });
+    const owner = poller.deployments.get(job.deployment_id);
+    const outcome = await owner?.force_start(id, started_by(request.viewer));
+    if (outcome == null) return reply.code(409).send({ ok: false, message: `Job #${id} is not waiting to start; only a held Build or a switch waiting to build can be force started`, job_id: id });
+    poller.soon_for(job.deployment_id);
+    return reply.code(outcome.ok ? 200 : 409).send(outcome);
+  });
+
   // ── Samples ──────────────────────────────────────────────────────────────
 
   // Readings over time for charts: one owner's or everyone's, of the named metrics, since a time within the retention.

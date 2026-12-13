@@ -36,6 +36,7 @@ import { built_store_path, record_builds } from "./builds.ts";
 import type { Cache } from "./cache.ts";
 import type { FlakeReading } from "./flake.ts";
 import { busy_deployment_kinds, type Host } from "./host.ts";
+import { freeze_jobs, runs_in_the_way, thaw_ended } from "./force.ts";
 import { build_operation as cache_build_operation, parse_report } from "./nixos/attic.ts";
 import { level_of_status, worse, type DeploymentSettings, type Status, type TimeOfDay } from "./config.ts";
 import {
@@ -114,6 +115,13 @@ const http_check_timeout_in_milliseconds = 10_000;
 // The jobs that build a whole system, of which a Build or a switch's build starts only when none runs on that host: a
 // fleet's systems drift together when their flake changes, and building them all at once on one host runs it out of memory.
 const system_build_kinds: JobKind[] = ["build", "build-target", "build-all"];
+
+// Thaws the jobs frozen for a force started job that has ended, one thaw at a time however many deployments cycle at once.
+let thawing: Promise<unknown> | null = null;
+function thaw_once(store: Store, agents: AgentPool): Promise<unknown> {
+  thawing ??= thaw_ended(store, agents).catch(() => []).finally(() => (thawing = null));
+  return thawing;
+}
 // The hosts a build is starting on, held from before its run starts until its job names the run.
 const starting_builds = new Set<string>();
 
@@ -338,6 +346,7 @@ export class Deployment {
   // Runs one cycle; asked for by a person, it evaluates unless an evaluation is already running.
   cycle(options: { force_eval?: boolean } = {}): Promise<void> {
     return this.serial(async () => {
+      await thaw_once(this.store, this.agents);
       if (options.force_eval && this.running_evaluation() === null) this.request_evaluation();
       const job = this.running_job();
       if (job !== null) {
@@ -1096,7 +1105,8 @@ export class Deployment {
   // Why a build cannot start on the host now, or null when nothing else builds there; a held Build has no run yet, so it builds nothing.
   private build_blocker(host: string): string | null {
     if (starting_builds.has(host)) return "another build is starting there";
-    const other = this.store.running_jobs(system_build_kinds).find((candidate) => candidate.run_id !== null && this.host_name(candidate.agent) === host);
+    // A build frozen for a force started job builds nothing until that job ends.
+    const other = this.store.running_jobs(system_build_kinds).find((candidate) => candidate.run_id !== null && candidate.frozen_by === null && this.host_name(candidate.agent) === host);
     return other === undefined ? null : `job #${other.id} of ${other.deployment_id} is building there`;
   }
 
@@ -1167,6 +1177,33 @@ export class Deployment {
       const stopped = await stop_job(this.store, this.agents, step, by, this.now);
       const note = stopped.ok ? `, and its build #${step}` : `; its build #${step} could not be stopped: ${stopped.message}`;
       return { ok: true, message: `Stopped job #${job_id}${note}`, job_id };
+    });
+  }
+
+  // Starts a held Build, or a switch waiting to build, now: every other run on its build host that evaluates or builds is
+  // frozen until this job ends, and thawed then. Answers null when the job is neither.
+  force_start(job_id: number, by: string): Promise<ActionOutcome | null> {
+    return this.serial(async () => {
+      const job = this.store.job(job_id);
+      if (job?.state !== "running") return null;
+      const evaluation = this.evaluation();
+      const held = evaluation.held_build === job_id;
+      const waiting = evaluation.switch_wait?.job_id === job_id ? evaluation.switch_wait : null;
+      if (!held && waiting === null) return null;
+      if (waiting !== null && (waiting.step !== "build" || waiting.step_job_id !== null)) {
+        return { ok: false, message: `Job #${job_id} is not waiting for its host, so there is nothing to force`, job_id };
+      }
+      const agent = held ? job.agent : this.agent_for("build");
+      const host = this.host_name(agent);
+      const in_the_way = runs_in_the_way(this.store, host, job_id, (other) => this.host_name(other));
+      const { frozen, error } = await freeze_jobs(this.store, this.agents, agent, in_the_way, job_id);
+      if (error !== null) return { ok: false, message: `Could not freeze the runs on ${host}: ${error}`, job_id };
+      const named = frozen.length === 0 ? "nothing else was running there" : `froze ${frozen.map((other) => `#${other.id} (${other.kind} of ${other.deployment_id})`).join(", ")} until it ends`;
+      this.store.append_output(job_id, `${by} force started it on ${host}; ${named}\n`);
+      this.store.add_event(this.id, this.now(), "warning", `${by} force started job #${job_id} (${job.kind}); ${named}`);
+      if (held) await this.advance_held_build(this.store.job(job_id)!);
+      else await this.advance_wait(this.store.job(job_id)!, waiting!);
+      return { ok: true, message: `Force started job #${job_id}; ${named}`, job_id };
     });
   }
 

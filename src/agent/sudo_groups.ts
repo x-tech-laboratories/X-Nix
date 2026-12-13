@@ -24,6 +24,8 @@ export function sudo_group(argv: Argv): string | null {
   if (program === "/bin/sh") return "postSwitch";
   if (name === "ssh") return "targetHost";
   if ((name === "bootctl" && args[0] === "set-oneshot") || name === "grub-reboot" || name === "grub2-reboot" || name === "efibootmgr") return "bootEntries";
+  if (name === "kill" && (args[0] === "-STOP" || args[0] === "-CONT")) return "freezeRuns";
+  if (name === "systemctl" && (args[0] === "freeze" || args[0] === "thaw")) return "freezeRuns";
   if (name === "kill") return "lockHolders";
   if ((name === "nix" && args.includes("flake") && args.includes("update")) || name === "cp") return "flakeUpdates";
   if (name === "nix-env" && args.includes("--set")) return "cacheSwitch";
