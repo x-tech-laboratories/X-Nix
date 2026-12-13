@@ -52,6 +52,7 @@ export function clear_stale_fetcher_locks(dir: string = fetcher_locks_dir()): st
   try {
     names = readdirSync(dir);
   } catch {
+    // No folder yet, so nothing to clear.
     return removed;
   }
   for (const name of names) {
@@ -69,6 +70,7 @@ export function clear_stale_fetcher_locks(dir: string = fetcher_locks_dir()): st
         closeSync(fd);
       }
     } catch {
+      // A lock gone or busy since it was listed is left alone.
       continue;
     }
   }

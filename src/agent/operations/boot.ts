@@ -69,6 +69,7 @@ function oneshot_entry(): string | null {
   try {
     return readFileSync(oneshot_variable).subarray(4).toString("utf16le").replaceAll("\0", "") || null;
   } catch {
+    // No one-shot entry set, or not systemd-boot.
     return null;
   }
 }
@@ -80,6 +81,7 @@ export function systemd_boot_entries(json: string): Entry[] {
   try {
     raw = JSON.parse(json || "[]");
   } catch {
+    // Output that is not JSON lists no entries.
     return [];
   }
   if (!Array.isArray(raw)) return [];

@@ -280,6 +280,7 @@ export class Provisioner {
         try {
           real = realpathSync(join(folder, name));
         } catch {
+          // An entry gone since it was listed, or a link leading nowhere, is not offered.
           continue;
         }
         if (!this.in_store(real)) continue;

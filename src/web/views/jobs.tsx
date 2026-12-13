@@ -205,6 +205,7 @@ function operation_text(command: string): string | null {
     const value: unknown = JSON.parse(command);
     return typeof value === "object" && value !== null ? JSON.stringify(value, null, 2) : null;
   } catch {
+    // A command that is not an operation's JSON is shown as it is.
     return null;
   }
 }

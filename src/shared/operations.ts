@@ -455,6 +455,7 @@ export function operation_of(command: string): Operation | null {
     const value: unknown = JSON.parse(command);
     return is_operation(value) ? value : null;
   } catch {
+    // A command that is not JSON is no operation.
     return null;
   }
 }

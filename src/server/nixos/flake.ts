@@ -93,6 +93,7 @@ export function normalize_repository(url: string): string | null {
   try {
     parsed = new URL(address);
   } catch {
+    // Not a URL, so no repository a forge can name.
     return null;
   }
   if (parsed.protocol === "file:" || parsed.hostname === "") return null;
@@ -241,6 +242,7 @@ function parse_json(raw: string): unknown {
   try {
     return JSON.parse(raw);
   } catch {
+    // Output that is not JSON reads as nothing.
     return null;
   }
 }

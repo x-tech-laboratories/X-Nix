@@ -245,6 +245,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     try {
       return world().hub ?? no_hub;
     } catch {
+      // Before the services start, no agent is let in.
       return no_hub;
     }
   }));

@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- refactor: say in each catch that only falls back why falling back is right there
 - fix(agent): say in the journal when the policy's records or the pull state cannot be read and start afresh, and in the server's log when a job whose run ended unreadable cannot be finished
 - fix(cache): say in Build all's output why an evaluated job could not be taken, rather than dropping it as if nix-eval-jobs never evaluated it
 - refactor: lint with oxlint's correctness and suspicious rules and its React, hooks, a11y, promise, import and vitest plugins, fixing what they found

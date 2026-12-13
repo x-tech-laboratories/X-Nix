@@ -139,6 +139,7 @@ function path_info_entries(json: string): PathInfoEntry[] {
   try {
     data = JSON.parse(json.trim() || "null");
   } catch {
+    // Output that is not JSON holds no paths.
     return [];
   }
   if (Array.isArray(data)) {

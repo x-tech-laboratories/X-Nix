@@ -442,6 +442,7 @@ function read_file(path: string): string {
   try {
     return readFileSync(path, "utf8");
   } catch {
+    // A file not written yet reads as empty.
     return "";
   }
 }

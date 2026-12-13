@@ -331,6 +331,7 @@ function read_lines(path: string): string[] {
   try {
     return lines(readFileSync(path, "utf8"));
   } catch {
+    // No file is no lines.
     return [];
   }
 }
@@ -339,6 +340,7 @@ function link_of(path: string): string | null {
   try {
     return readlinkSync(path);
   } catch {
+    // No link there.
     return null;
   }
 }

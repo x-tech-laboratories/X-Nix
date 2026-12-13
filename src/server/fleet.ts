@@ -503,6 +503,7 @@ function soak_of(value: unknown, fallback: number): number | null {
   try {
     return parse_duration(value, "soak");
   } catch {
+    // A soak that is not a duration reads as none.
     return null;
   }
 }

@@ -77,6 +77,7 @@ export async function stop_superseded(store: Store, agents: AgentPool, job: Job,
     const run = await agents.stop(job.agent, run_id, reason);
     if (run.state !== "stopped") return false;
   } catch {
+    // An agent that cannot be reached, or will not stop the run, leaves the job alone, as false says.
     return false;
   } finally {
     agents.stopped_by(run_id, true);

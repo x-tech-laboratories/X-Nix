@@ -55,6 +55,7 @@ export function read_host(environment: NodeJS.ProcessEnv = process.env): HostDec
   try {
     raw = JSON.parse(readFileSync(environment[host_file_variable] || default_host_file, "utf8"));
   } catch {
+    // A host without the module's file declares nothing.
     return nothing;
   }
   if (typeof raw !== "object" || raw === null) return nothing;
