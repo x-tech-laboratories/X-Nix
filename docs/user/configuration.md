@@ -87,3 +87,17 @@ The config is read when the server starts. The NixOS module restarts the server 
 leaves running jobs running.
 
 A wrong setting stops the server at start with a message naming the setting.
+
+The server also reads its config file again on `SIGHUP`, which `systemctl reload x-nix` sends, so a config file edited
+in place takes effect without a restart. A reload changes at once every setting of the hosts, flakes, deployments and
+caches already in the config, and the `fleet` settings; each part uses its new settings from its next cycle, which the
+reload starts soon. The log names what it applied, such as `deployment 'web': auto_switch`. These wait for a restart,
+and the log names each one, every time the config is read again, until the server restarts:
+
+- a host, flake, deployment or cache added or removed,
+- a deployment's `host`,
+- `provisioning` and `notifications`,
+- the base app's own keys, such as `database`, `backups_folder` and the sign-in lifetimes.
+
+A config that cannot be read, or holds a wrong setting, leaves the running config as it was, and the log says why. The
+NixOS module writes the config into the Nix store, so a rebuild that changes it still restarts the server.

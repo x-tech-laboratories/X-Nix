@@ -4,6 +4,7 @@ import { Timeline, type TimelineRow } from "@x-tech-laboratories/x-app/web/react
 import { duration } from "@x-tech-laboratories/x-app/web/format";
 import { api, type Job, type JobState, type Metric, type Sample } from "../api.ts";
 import { job_owner_link } from "./shared.tsx";
+import { ChartTable, counted } from "./chart_text.tsx";
 
 export const day_in_seconds = 86400;
 
@@ -72,5 +73,11 @@ export function JobTimeline({ jobs, period }: { jobs: Job[]; period: Period }) {
       return { start: job.started_epoch, end, color: outcome_color(job.state), title: `${job.kind} #${job.id} ${job.state}, took ${duration(Math.max(0, end - job.started_epoch))}` };
     }),
   }));
-  return <Timeline title="Jobs by owner" rows={rows} from={from} to={now} legend={outcome_legend} message="No jobs in this period." />;
+  return (
+    <>
+      <Timeline title="Jobs by owner" rows={rows} from={from} to={now} legend={outcome_legend} message="No jobs in this period." />
+      <ChartTable caption={`Jobs by owner, ${periods[period].label.toLowerCase()}`} head={["Owner", "Jobs"]}
+        rows={[...by_owner].map(([owner, owned]) => [owner, counted(outcome_parts.map(([state, label]) => [label, owned.filter((job) => job.state === state).length]))])} />
+    </>
+  );
 }

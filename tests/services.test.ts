@@ -182,6 +182,55 @@ describe("nix_services", () => {
     expect(announce).toHaveBeenCalledTimes(1);
   });
 
+  it("reads the config again on SIGHUP, applying what changes without a restart and naming what does not", async () => {
+    fake_timers();
+    const log = kept_log();
+    const host_context = context({
+      database: "/var/lib/x-nix/x-nix.sqlite",
+      hosts: [{ id: "web" }], flakes: [{ id: "infra", url: "github:example/infra" }], deployments: [{ id: "web-system", flake: "infra", host: "web" }],
+    });
+    const services = await nix_services(host_context, settings, null, log);
+    stop = services.stop;
+    const world = services.own as NixWorld;
+    const deployment = defined(world.poller.deployments.get("web-system"));
+    log.lines.length = 0;
+
+    writeFileSync(defined(host_context.config_file), JSON.stringify({
+      database: "/srv/x-nix.sqlite",
+      hosts: [{ id: "web" }, { id: "db" }], flakes: [{ id: "infra", url: "github:example/infra", interval: "2h" }],
+      deployments: [{ id: "web-system", flake: "infra", host: "web", auto_switch: true }],
+      fleet: { parallel: 2 }, provisioning: { ssh_key: "/etc/x-nix/ssh" },
+    }));
+    process.emit("SIGHUP");
+
+    expect(deployment.settings.auto_switch).toBe(true);
+    expect(defined(world.poller.flakes.get("infra")).settings.interval).toBe(7200);
+    expect(world.fleet.settings.parallel).toBe(2);
+    expect(log.lines).toEqual([
+      "info: Read the config again and applied flake 'infra': interval; deployment 'web-system': auto_switch; fleet: parallel",
+      "warn: These config changes take effect only after a restart: host added: db; provisioning: ssh_key; the base app's database",
+    ]);
+
+    writeFileSync(defined(host_context.config_file), "{ not json");
+    expect(world.reload_config()).toBeNull();
+    expect(defined(log.lines.at(-1))).toMatch(/^error: Kept the running config, as the config could not be read again: Could not read the config/);
+    expect(deployment.settings.auto_switch).toBe(true);
+
+    await settle();
+    await services.stop();
+    stop = null;
+    log.lines.length = 0;
+    process.emit("SIGHUP");
+    expect(log.lines).toEqual([]);
+  });
+
+  it("answers a reload without a config file with nothing", async () => {
+    fake_timers();
+    const services = await nix_services(context(null), settings, null, kept_log());
+    stop = services.stop;
+    expect((services.own as NixWorld).reload_config()).toBeNull();
+  });
+
   it("logs what it prunes past the retention through its log", async () => {
     fake_timers(1_800_000_000_000);
     const log = kept_log();

@@ -17,6 +17,7 @@ import { closure_title } from "./closure_rows.ts";
 import { data_sources } from "./dashboard_sources.ts";
 import { default_dashboard } from "./default_dashboard.ts";
 import { host_tabs, tab_labels, type HostTab } from "./host_rows.ts";
+import { FrozenBanner } from "./views/freeze.tsx";
 import { OverviewView } from "./views/overview.tsx";
 import { ready_cards } from "./views/overview_cards.tsx";
 import { general_sections } from "./views/settings.tsx";
@@ -112,6 +113,12 @@ export const nix_pages: AppPages & { app: App } = {
     { id: "boot", label: "Hosts", in_sidebar: false, active_as: "hosts", view: loading((parts) => <HostPage parts={parts[0] ? [parts[0], "boot"] : []} />), title: (parts) => (parts[0] ? `${tab_labels.boot} · ${parts[0]}` : null) },
   ],
   default_page: "overview",
+  // A frozen fleet shows above every page, so no one wonders why nothing switches by itself.
+  use_chrome: () => ({ around: (view) => <><FrozenBanner />{view}</> }),
   general_settings: general_sections,
-  role_text: { viewer: "Reads everything; changes nothing.", admin: "Also builds, deploys, reboots and manages users." },
+  role_text: {
+    viewer: "Reads everything; changes nothing.",
+    operator: "Also updates flakes, builds, switches, rolls back, reboots and wakes hosts.",
+    admin: "Also provisions, pins, freezes the fleet, downloads and manages users and settings.",
+  },
 };

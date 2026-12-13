@@ -42,6 +42,13 @@
         server.wait_until_succeeds("curl -sf -b /tmp/cookies http://127.0.0.1:7720/api/agents | grep -q '\"host\":\"agent\",\"status\":{'", timeout=120)
         assert connected() == {"server": True, "agent": True}, connected()
 
+    with subtest("a reload reads the config again without restarting the server"):
+        before = invocation(server, "x-nix.service")
+        server.succeed("systemctl reload x-nix.service")
+        server.wait_until_succeeds("journalctl -u x-nix.service | grep -q 'Read the config again'", timeout=30)
+        assert invocation(server, "x-nix.service") == before, "the server restarted"
+        api("/api/health")
+
     with subtest("the agent outlives a restart of the server and dials in again"):
         before = invocation(agent, "x-nix-agent.service")
         server.systemctl("restart x-nix.service")

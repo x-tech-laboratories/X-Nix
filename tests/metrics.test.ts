@@ -61,6 +61,7 @@ describe("metric_families", () => {
     expect(text).toContain('x_nix_rollbacks{deployment="host-deploy",how="manual",outcome="succeeded"} 1');
     expect(text).toContain('x_nix_fleet_runs{state="running"} 1');
     expect(text).toContain('x_nix_fleet_runs{state="stopped"} 0');
+    expect(text).toContain("x_nix_fleet_frozen 0");
     expect(text).toContain("# TYPE x_nix_job_duration_seconds summary");
   });
 

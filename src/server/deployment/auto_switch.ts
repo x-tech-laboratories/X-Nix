@@ -1,12 +1,15 @@
 // The automatic switch. With auto_switch, a cycle that judges drift lasting auto_switch_after arms auto_switch_due for
 // its target, unless the revision is disputed, the running system was not built from this flake, the inputs are too
-// old, an earlier fleet stage holds it or an agent it needs is away; the next cycle starts the switch, once per target
-// (auto_switch_target), building elsewhere first as any switch does.
+// old, the fleet is frozen (fleet_freeze.ts), it is outside its maintenance windows, an earlier fleet stage holds it or an agent it needs is away; the next
+// cycle starts the switch, once per target (auto_switch_target), building elsewhere first as any switch does. A switch
+// that started inside a window runs on if the window closes while it builds.
 
 import { format_age, format_duration } from "@x-tech-laboratories/x-app/durations";
 
 import type { ProbeFields } from "../nixos/probe.ts";
 import type { Evaluation, Message } from "../../shared/api_types.ts";
+import { fleet_frozen } from "../fleet_freeze.ts";
+import { window_wait } from "../windows.ts";
 import type { DeploymentCore } from "./core.ts";
 import { launch, operation_for, record_failed_launch } from "./jobs.ts";
 import { absent_agent, ask_about_revision, revision_refusal, stale_inputs } from "./refusals.ts";
@@ -31,6 +34,10 @@ export function consider_auto_switch(d: DeploymentCore, fields: ProbeFields, eva
   if (waited < d.settings.auto_switch_after) {
     return [{ level: "info", text: `Switching automatically once the drift has lasted ${format_duration(d.settings.auto_switch_after)}` }];
   }
+  const frozen = fleet_frozen(d.store);
+  if (frozen !== null) return [{ level: "warning", text: `Not switching automatically: ${frozen}` }];
+  const outside = window_wait(d.settings.auto_switch_windows, now, d.settings.time_zone);
+  if (outside !== null) return [{ level: "info", text: `Waiting to switch automatically: ${outside}` }];
   const hold = d.auto_switch_hold(evaluation.flake_revision);
   if (hold !== null) {
     const text = `Not switching automatically: ${hold.text}`;
@@ -52,6 +59,10 @@ export async function launch_auto_switch(d: DeploymentCore, target: string): Pro
   if (d.host?.collection_refusal() != null) return;
   const mismatch = revision_refusal(d);
   if (mismatch !== null) return ask_about_revision(d, mismatch);
+  // A freeze or a window that closed since the cycle that found the switch due holds it, and the next cycle says why.
+  if (fleet_frozen(d.store) !== null) return;
+  // A window that closed since the cycle that found the switch due holds it, and the next cycle says why.
+  if (window_wait(d.settings.auto_switch_windows, d.now(), d.settings.time_zone) !== null) return;
   // A hold that began since the cycle that found the switch due is noted by the next one.
   if (d.auto_switch_hold(d.evaluation().flake_revision) !== null) return;
   return d.holding_host(() => start_auto_switch(d, target));

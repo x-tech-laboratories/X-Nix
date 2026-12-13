@@ -101,6 +101,11 @@ to by `add_sample` and kept as long as the samples, so a long period is averaged
 Agent keys X-Nix made during installs. `nix_services` passes them to the hub beside the config's own keys, which win for
 the same host.
 
+### `server_state`
+
+The server's own JSON documents that belong to no owner, by `key`: `fleet_freeze` holds the fleet's freeze (`reason`,
+`by`, `since_epoch`) while an admin has frozen the fleet, and is deleted when it is thawed.
+
 ### Account tables
 
 `account_users`, `account_sessions` and `account_tokens` belong to X-App's `AccountStore`, in `accounts.db` rather

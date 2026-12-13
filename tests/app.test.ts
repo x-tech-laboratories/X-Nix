@@ -203,6 +203,26 @@ describe("/api/fleet/select", () => {
   });
 });
 
+describe("/api/fleet/freeze", () => {
+  it("lets an admin freeze the fleet with a reason, shown on the fleet and in each deployment's history, and thaw it", async () => {
+    const harness = make_deployment();
+    const { inject } = await start_app(harness);
+
+    const frozen = await inject("POST", "/api/fleet/freeze", { frozen: true, reason: " release week " });
+    expect(frozen.statusCode).toBe(200);
+    expect((await inject("GET", "/api/fleet")).json().freeze).toMatchObject({ reason: "release week", by: "admin" });
+    // Freezing again keeps when it began and notes nothing new.
+    const since = harness.store.fleet_freeze()!.since_epoch;
+    await inject("POST", "/api/fleet/freeze", { frozen: true, reason: "still release week" });
+    expect(harness.store.fleet_freeze()).toMatchObject({ reason: "still release week", since_epoch: since });
+
+    await inject("POST", "/api/fleet/freeze", { frozen: false });
+    expect((await inject("GET", "/api/fleet")).json().freeze).toBeNull();
+    expect(harness.store.events("host-deploy").map((event) => event.message)).toEqual(["Fleet thawed by admin", "Fleet frozen by admin: release week"]);
+    expect((await inject("POST", "/api/fleet/freeze", { reason: "no flag" })).statusCode).toBe(400);
+  });
+});
+
 // ── Jobs ─────────────────────────────────────────────────────────────────────
 
 describe("/api/jobs/:id", () => {
@@ -483,6 +503,21 @@ describe("logging in", () => {
     expect((await server.inject({ method: "POST", url: "/api/deployments/host-deploy/actions/reboot", headers })).statusCode).toBe(403);
     expect((await server.inject({ method: "GET", url: "/api/builds/1/products/0", headers })).statusCode).toBe(403);
     expect((await server.inject({ method: "GET", url: "/api/provisioning/media/1/download?path=nixos.iso", headers })).statusCode).toBe(403);
+  });
+
+  it("lets an operator run the day-to-day actions but change no settings, pins, accounts or tokens", async () => {
+    const { server, inject } = await start_app();
+    expect((await inject("POST", "/api/users", { name: "otto", role: "operator", access: null, password: "a long operator password" })).statusCode).toBe(201);
+    const login = await server.inject({ method: "POST", url: "/api/login", payload: { name: "otto", password: "a long operator password" } });
+    const headers = { cookie: String(login.headers["set-cookie"]).split(";")[0] };
+
+    expect((await server.inject({ method: "GET", url: "/api/me", headers })).json()).toMatchObject({ name: "otto", role: "operator" });
+    expect((await server.inject({ method: "POST", url: "/api/deployments/host-deploy/refresh", headers })).statusCode).toBe(200);
+    expect((await server.inject({ method: "POST", url: "/api/deployments/host-deploy/pin", headers, payload: { pin: null } })).statusCode).toBe(403);
+    expect((await server.inject({ method: "POST", url: "/api/users", headers, payload: { name: "eve", role: "admin", access: null, password: "a long other password" } })).statusCode).toBe(403);
+    expect((await server.inject({ method: "GET", url: "/api/users", headers })).statusCode).toBe(403);
+    expect((await server.inject({ method: "GET", url: "/api/builds/1/products/0", headers })).statusCode).toBe(403);
+    expect((await server.inject({ method: "POST", url: "/api/fleet/freeze", headers, payload: { frozen: true } })).statusCode).toBe(403);
   });
 
   it("ends the session on signing out", async () => {

@@ -67,6 +67,22 @@ Deployments no stage names, those of the first stage, pinned ones, which switch 
 revision the earlier stages follow, and local checkouts such as `/etc/nixos`, which each host holds
 its own copy of, switch as they would without stages. A switch set for the next boot counts once the host runs it.
 
+## Freezing the fleet
+
+An admin freezes the whole fleet with **Freeze the fleet** in the Fleet runs section of the Hosts page, giving a
+reason such as "release week", and lifts it with **Thaw the fleet**. While it is frozen, every page shows a banner
+naming who froze it, when and why, and nothing that builds or changes a host starts by itself:
+
+- an automatic switch holds, and its page says "Not switching automatically: the fleet is frozen by …";
+- a deployment's scheduled Build, a cache's scheduled Build all and a flake's scheduled update are skipped, noting it in
+  their history, and run again at their next slot after the thaw;
+- a flake asks no input's remote whether it moved, and a push webhook updates no flake, though it is still read.
+
+People, fleet runs and jobs already running carry on, and so do reads, evaluations and cache checks; stop a running
+job on the Jobs page. The freeze outlasts a restart of the server, each deployment's history notes when the fleet was
+frozen and thawed, and `x_nix_fleet_frozen` in the [metrics](/user/integrations/#prometheus) is 1 while it lasts. Over the
+API it is `POST /api/fleet/freeze` with `{ "frozen": true, "reason": "…" }`, or `set_fleet_freeze` over MCP.
+
 ## Settings
 
 The config's `fleet` object:
@@ -79,3 +95,5 @@ The config's `fleet` object:
 | `soak`           | `0s`    | How long each finished stage must stay healthy before the next starts. |
 | `approve_stages` | `false` | Wait for an admin's approval before each next stage.             |
 | `auto_switch_staged` | `true` with `stages`, else `false` | Have automatic switches of a later stage wait for the earlier stages to switch and soak. |
+| `auto_switch_windows` | none | The [maintenance windows](/user/deployments/#maintenance-windows) of every deployment that names none of its own; none lets it switch at any time. |
+| `time_zone` | the server's | The time zone maintenance windows are read in, such as `Europe/Berlin`. |

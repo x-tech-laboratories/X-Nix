@@ -60,7 +60,7 @@ server's `main.ts` and the page's `pages.tsx`.
 | `routes.ts`        | `nix_routes`: registers X-Nix's routes on the base server, lazily reaching the services, with the open paths and `auth.ts`'s rule. |
 | `app.ts`           | X-Nix's REST routes (`register_nix_routes`) and the view shapes the page reads.             |
 | `route_schema.ts`  | `serve()`: registers a route from the route table with JSON Schemas Fastify checks at the edge. |
-| `auth.ts`          | Who may use X-Nix's own routes: the `viewer` and `admin` roles and which routes need which (`needed`). |
+| `auth.ts`          | Who may use X-Nix's own routes: the `viewer`, `operator` and `admin` roles and which routes need which (`needed`). |
 | `hash_password.ts` | The `npm run hash-password` command.                                                        |
 | `rows.ts`          | One decoder per table for the store's rows, and safe parsing of JSON columns.               |
 | `retention.ts`     | Prunes old history (`keep_pruning`, `prune_history`).                                       |
@@ -69,6 +69,7 @@ server's `main.ts` and the page's `pages.tsx`.
 | `force.ts`         | Freezing a host's other runs while a forced job runs, and thawing them after.               |
 | `webhook.ts`       | The push webhook: checks the signature, debounces, evaluates, reads and updates.            |
 | `config.ts`        | Parses and checks the config file into typed settings with defaults; `Status` and `worse()`. |
+| `reload.ts`        | Applies a config read again on SIGHUP to the running parts, naming what waits for a restart. |
 | `store.ts`         | The SQLite tables and every query; see [Data model](/developer/data-model/).                |
 | `poller.ts`        | One timer per owner through X-App's `CyclePoller`; `refresh()` and `soon()`; when each owner's cycle last ended well and the poller last ticked. |
 | `metrics.ts`       | `/api/metrics` in Prometheus' format (X-App's `server/prometheus`) and the `/api/ready` check. |
@@ -96,6 +97,8 @@ server's `main.ts` and the page's `pages.tsx`.
 | `live_builds.ts`   | Turns a running build's structured log into live counts and the build tree.                 |
 | `runs.ts`          | Starts a long run (waking and keeping awake when needed) and follows its output into a job. |
 | `fleet.ts`         | Fleet runs: selection, parallelism, stages, sync verification.                              |
+| `fleet_freeze.ts`  | The fleet's freeze: why automatic switches, scheduled builds and flake updates hold while an admin has frozen the fleet. |
+| `windows.ts`       | Maintenance windows: whether an automatic switch may start now, and when the next window opens. |
 | `overdue.ts`       | Spots jobs running far past their usual time; warns and notifies once.                      |
 | `provisioning.ts`  | nixos-anywhere installs, agent keys it made, install media.                                 |
 | `pull_reports.ts`  | Takes an agent's pull-mode switches into the job history.                                   |
@@ -153,6 +156,7 @@ server's `main.ts` and the page's `pages.tsx`.
 | `boot.tsx`       | `#/hosts/<name>/boot`               | Loader, entries, Set next boot.                          |
 | `closure.tsx`    | `#/hosts/<name>/closure`            | The closure browser.                                     |
 | `fleet.tsx`      | `#/fleet/<id>`                      | One fleet run.                                           |
+| `freeze.tsx`     | every page                          | The frozen fleet's banner, and Freeze the fleet or Thaw the fleet on the Hosts page. |
 | `flakes.tsx`     | `#/flakes`, `#/flakes/<id>`         | Flakes and one flake.                                    |
 | `cache.tsx`      | `#/cache`, `#/cache/<id>`           | Caches and one cache.                                    |
 | `jobs.tsx`       | `#/jobs`, `#/jobs/<id>`             | The job list, one job with live output and build tree.   |

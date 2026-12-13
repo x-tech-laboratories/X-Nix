@@ -69,14 +69,14 @@ describe("/api/mcp", () => {
     expect(JSON.parse((me.content as { text: string }[])[0]!.text)).toMatchObject({ name: "vera", role: "viewer" });
   });
 
-  it("lets a viewer read, and answers an action with the admin role it needs", async () => {
+  it("lets a viewer read, and answers an action with the operator role it needs", async () => {
     const { viewer, id } = await start_app();
 
     const shown = await rpc(viewer, "tools/call", { name: "get_deployment", arguments: { id } });
     expect(JSON.parse((shown.content as { text: string }[])[0]!.text)).toMatchObject({ id });
 
     const refused = await rpc(viewer, "tools/call", { name: "run_deployment_action", arguments: { id, action: "build" } });
-    expect(refused).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("admin role") }] });
+    expect(refused).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("operator role") }] });
   });
 
   it("runs an admin's action and answers in the route's own words", async () => {

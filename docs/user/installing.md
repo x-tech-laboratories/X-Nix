@@ -90,7 +90,7 @@ reference](/user/configuration/). The module writes them into the config file th
 | `path`              | none            | Extra programs on the PATH of the commands the server runs.             |
 | `signIn.sessionLifetime`, `signIn.rememberedLifetime` | `12h`, `30d` | How long a sign-in lasts without and with Keep me signed in. |
 | `signIn.tokenLifetime` | `90d`        | The longest a token lasts; `never` for no limit.                         |
-| `signIn.adminSecondFactor` | `true`   | Admins must set up a second factor before they change anything.          |
+| `signIn.adminSecondFactor` | `true`   | Admins and operators must set up a second factor before they change anything. |
 | `localAgent`        | `false`         | Work on the server's own machine from the server itself rather than through its agent; for development or a loopback-only single host (see [below](#what-runs-as-root)). |
 | `sudoRules`         | `localAgent`    | Install the sudo rules the built-in agent needs; see [below](#what-runs-as-root). |
 | `sudoAllow.*`       | see below       | Add or drop groups of those rules; see [Least privilege](#least-privilege). |
