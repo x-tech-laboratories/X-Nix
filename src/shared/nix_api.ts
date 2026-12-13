@@ -132,6 +132,21 @@ export const nix_api: Record<string, RouteToolSpec> = {
     route: "POST /api/fleet/runs/:id/approve", description: "Lets a staged fleet run waiting for approval start its next stage.", params: [{ name: "id", schema: whole }],
   },
 
+  get_drift: {
+    route: "GET /api/drift",
+    description:
+      "Lists whether each deployment's host runs the system its flake evaluates to: state is in_sync, drifted, evaluating, eval_failed, unavailable or unknown, " +
+      "with the running and target store paths and since when it has drifted or been in sync.",
+    params: [],
+  },
+  get_coverage: {
+    route: "GET /api/coverage",
+    description:
+      "Lists whether each binary cache holds every target built from the flake's latest revision: each target's state is pushed, partly_pushed, not_built, " +
+      "eval_failed or unchecked, with how many paths the cache lacks and counts per state.",
+    params: [],
+  },
+
   list_caches: { route: "GET /api/caches", description: "Lists the binary caches with each target and whether it is built and pushed.", params: [] },
   get_cache: { route: "GET /api/caches/:id", description: "Shows one binary cache with each target and whether it is built and pushed.", params: [cache] },
   list_cache_events: { route: "GET /api/caches/:id/events", description: "Lists the history of one cache, newest first.", params: [cache] },

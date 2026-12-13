@@ -81,6 +81,7 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | `POST /api/deployments/:id/rollback`           | `{ generation, reason }`.                                       |
 | `GET /api/deployments/:id/closure`             | `?which=current|target` or `?generation=n`: the closure graph.  |
 | `GET /api/deployments/:id/events`              | The deployment's events.                                        |
+| `GET /api/drift`                               | Each deployment's drift: `state`, running and target system, since when. |
 
 ### Fleet
 
@@ -102,6 +103,7 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | `POST /api/caches/:id/build-all`               | Starts Build all.                          |
 | `POST /api/caches/:id/targets/:name/:action`   | `build` or `push` one target.              |
 | `GET /api/caches/:id/events`                   | The cache's events.                        |
+| `GET /api/coverage`                            | Each cache's targets with `state` (pushed, partly_pushed, not_built, eval_failed, unchecked) and counts. |
 
 ### Provisioning
 
