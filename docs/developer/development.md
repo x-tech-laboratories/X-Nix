@@ -98,11 +98,12 @@ build among them. A new package of ours needs a row in `expected_builds` before 
 else waits for a person to merge it, the agent's `src/agent` and the documentation site's `docs/` packages included
 (the site's X-Libs and Halon come as their own `docs-x-tech` group, which never merges on its own).
 
-`.github/workflows/flake-update.yml` runs `nix flake update` on `nix/flake.lock` every Monday (or when started by
-hand) through `DeterminateSystems/update-flake-lock`, and opens or updates a `flake-update` pull request listing what
-moved, for a person to merge once CI and the nix build pass. A pull request opened with the workflow's own token starts
-no workflows, so give the repository a `FLAKE_UPDATE_TOKEN` secret, a token that may push and open pull requests, for
-CI to run on it at once; without one, push to it or close and reopen it. Add its changelog line before merging.
+`.github/workflows/nix-lock-update.yml` runs X-App's shared `nix-lock-update` workflow daily at 22:55 in Jamaica (03:55
+UTC, or when started by hand): it updates `nix/flake.lock` through `DeterminateSystems/update-flake-lock`, opens or
+updates a `nix-lock-update` pull request as the org's automation GitHub App (whose id is the `X_APPS_BOT_ID` variable
+and key the `X_APPS_BOT_KEY` secret), and merges it once CI and the nix build pass, which starts `nix-cache` on `main`.
+Like Dependabot's, these commits add no changelog line. Dependabot's auto-merge runs as the same app, so its merges start
+`main`'s push workflows too.
 
 `.github/workflows/pages.yml` builds this documentation site from `docs/` with the X-Libs site framework and publishes
 it to GitHub Pages on every push to `main` that touches `docs/`.

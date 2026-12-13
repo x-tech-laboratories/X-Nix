@@ -42,9 +42,16 @@ jobs:
       # X-Libs and Halon merge only when npm's provenance shows each was built by its own publish workflow on main and nothing else moved.
       - if: steps.meta.outputs.dependency-group == 'x-tech' && steps.meta.outputs.package-ecosystem == 'npm_and_yarn'
         run: node base/.github/scripts/check-provenance.ts base/package-lock.json
+      # Merged as the org's automation app, so main's push workflows run, which a merge by the workflow token starts none of.
+      - id: app
+        if: steps.meta.outputs.dependency-group == 'x-tech' && steps.meta.outputs.package-ecosystem == 'npm_and_yarn' && vars.X_APPS_BOT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.X_APPS_BOT_ID }}
+          private-key: ${{ secrets.X_APPS_BOT_KEY }}
       # X-Libs and Halon merge at any version, since each 0.x minor of theirs breaks and CI with the nix build is the gate; the required checks on main still decide when.
       - if: steps.meta.outputs.dependency-group == 'x-tech' && steps.meta.outputs.package-ecosystem == 'npm_and_yarn'
         run: gh pr merge --auto --merge "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token || secrets.GITHUB_TOKEN }}

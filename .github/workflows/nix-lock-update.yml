@@ -1,0 +1,26 @@
+name: nix-lock-update
+
+on:
+  schedule:
+    # 22:55 in Jamaica, which keeps no daylight saving
+    - cron: "55 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: nix-lock-update
+  cancel-in-progress: false
+
+jobs:
+  # Updates nix/flake.lock daily and merges it as the org's automation app once CI and the nix build pass.
+  nix-lock-update:
+    permissions:
+      # Pushing the update's branch, opening its pull request, and starting nix-cache on main.
+      actions: write
+      contents: write
+      pull-requests: write
+    uses: x-tech-laboratories/X-App/.github/workflows/nix-lock-update.yml@main
+    with:
+      app-id: ${{ vars.X_APPS_BOT_ID }}
+    secrets: inherit
