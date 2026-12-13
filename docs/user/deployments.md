@@ -174,7 +174,8 @@ A guarded switch runs on the switching host itself, so it takes no `target_host`
 1. **Pre-switch checks** run first. The first to fail refuses the switch before anything changes.
 2. For `switch` and `test`, a **watchdog** starts on the host in a systemd unit of its own (`x-nix-watchdog-<token>.service`,
    or a session of its own when `runUnits` is off), so it outlives the job, a stop of the job, the agent and a lost
-   connection.
+   connection. When the running system could not be read as the switch began, the watchdog has nothing to roll back
+   to and says so rather than guess.
 3. The system **activates**, then `post_switch` runs.
 4. The **health commands** run every `health_period` until they pass. Then X-Nix fetches the **health URLs**.
 5. Once they pass, X-Nix **confirms** the switch to the watchdog.

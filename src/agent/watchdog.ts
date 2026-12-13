@@ -56,6 +56,8 @@ export async function watch_switch(
 
   const roll_back = async (reason: string): Promise<string> => {
     if (!changed()) return `unchanged ${reason}`;
+    // Without the previous system there is nothing to activate, and `/bin/switch-to-configuration` would be run instead.
+    if (!previous.startsWith("/")) return `rollback-failed ${reason}; the previous system was not known when the switch began, so nothing was rolled back`;
     const blocking = switch_lock_holders();
     if (blocking.length > 0) return `rollback-failed ${reason}; nothing was rolled back, as the switch lock is still held by ${show_holders(blocking)}`;
     context.out.write(`Rolling back to ${previous}: ${reason}\n`);

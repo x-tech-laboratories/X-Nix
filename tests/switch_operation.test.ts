@@ -300,6 +300,14 @@ describe("the watchdog", () => {
     expect(ran.at(-1)).toEqual(["/nix/store/00000000000000000000000000000000-previous/bin/switch-to-configuration", "test"]);
   });
 
+  it("rolls nothing back when the previous system was not known as the switch began", async () => {
+    const { context, ran } = fake_context();
+    const folder = watch_dir(watch(), { ended: "", rollback: "asked\n", previous_system: "\n" });
+
+    expect(await watch_switch(folder, context)).toBe("rollback-failed asked; the previous system was not known when the switch began, so nothing was rolled back");
+    expect(ran).toEqual([]);
+  });
+
   it("changes nothing while the switch lock is still held, and names its holder", async () => {
     const { context, ran } = fake_context();
     const holder = { pid: 2466309, ppid: 2466307, name: ".switch-to-conf", age_in_seconds: 240 };
