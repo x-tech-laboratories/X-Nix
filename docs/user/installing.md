@@ -209,6 +209,7 @@ command line and no other; with an older sudo the module falls back to wider she
 | `nix-env -p /nix/var/nix/profiles/system --set /nix/store/<hash>-nixos-system-…` | `sudoAllow.cacheSwitch`             | one NixOS system |
 | `nix … flake update --flake …` and `cp -T <tmp>/x-nix-update-XXXXXX/flake.lock …/flake.lock` | `sudoAllow.flakeUpdates` | any `nix_args`; the copy is exact |
 | `kill -TERM <pids>`, `kill -KILL <pids>`                                | `sudoAllow.lockHolders`                      | process ids other than 1 |
+| `kill -STOP <pids>`, `kill -CONT <pids>`, and with run units `systemctl freeze` and `thaw x-nix-run-<run id>.service` | `sudoAllow.freezeRuns`, Force start | process ids other than 1; one run unit |
 | `systemd-run --unit=x-nix-run-<run id>.service … -- <node> <runner.ts> <run folder>`, `systemctl stop x-nix-run-<run id>.service` | `sudoAllow.runUnits` (agent only) | the agent's runner as a non-root user, with the module's properties |
 | `systemd-run --unit=x-nix-watchdog-<token>.service … -- <node> <watchdog.ts> <switch folder>` | `sudoAllow.runUnits` (agent only), a guarded switch's watchdog | the agent's watchdog as a non-root user, exact properties |
 | `bootctl set-oneshot <entry>`, `grub-reboot <entry>` or `efibootmgr --bootnext XXXX`, whichever the host boots with | `sudoAllow.bootEntries` | one entry, no options |
@@ -240,6 +241,7 @@ services.x-nix-agent.sudoAllow = {
   postSwitch = false;      # no deployment on this host sets post_switch
   bootEntries = false;     # nobody uses Set next boot here
   lockHolders = false;     # none sets close_nix_lock_holders
+  freezeRuns = false;      # nobody force starts a job here
   cacheSwitch = false;     # none switches from a cache (cache or cache_url)
   sleepInhibitors = false; # the host never sleeps
   collectGarbageArgs = [ "--delete-older-than" "7d" ]; # exactly this host's gc.gc_args

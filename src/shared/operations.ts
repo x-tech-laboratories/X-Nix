@@ -83,6 +83,14 @@ export interface CacheHoldsOperation {
   store_path: string;
 }
 
+// Pauses or resumes long runs on the host, with the Nix daemon processes working for them, so a job force started there
+// has the host to itself.
+export interface FreezeRunsOperation {
+  kind: "freeze_runs";
+  action: "freeze" | "thaw";
+  run_ids: string[];
+}
+
 // The packages, sizes and derivations that differ between two system closures.
 export interface ClosureDiffOperation {
   kind: "closure_diff";
@@ -405,7 +413,7 @@ export interface Marked {
 
 export type Operation = (
   | ProbeOperation | StoreProbeOperation | BootProbeOperation | GenerationsOperation | ProductsOperation | LocateOperation | PieceOperation
-  | DerivationsOperation | CacheHoldsOperation | ClosureDiffOperation | RemoteHeadsOperation | ProgramsOperation | WakeOperation | KeptAwakeOperation | TimedOperation
+  | DerivationsOperation | CacheHoldsOperation | FreezeRunsOperation | ClosureDiffOperation | RemoteHeadsOperation | ProgramsOperation | WakeOperation | KeptAwakeOperation | TimedOperation
   | NixConfigOperation | EvaluateOperation | BuildOperation | SwitchOperation | GithubUpdateOperation | LocalUpdateOperation | ConfirmSwitchOperation | SignalRollbackOperation
   | CacheCheckOperation | CacheBuildOperation | CachePushOperation | CacheBuildAllOperation | InstallOperation | MediaOperation
 ) & Marked;
@@ -413,7 +421,7 @@ export type Operation = (
 export type OperationKind = Operation["kind"];
 
 export const operation_kinds: OperationKind[] = [
-  "probe", "store_probe", "boot_probe", "generations", "products", "locate", "piece", "derivations", "cache_holds", "closure_diff", "remote_heads", "programs", "wake",
+  "probe", "store_probe", "boot_probe", "generations", "products", "locate", "piece", "derivations", "cache_holds", "freeze_runs", "closure_diff", "remote_heads", "programs", "wake",
   "kept_awake", "timed", "nix_config", "evaluate", "build", "switch", "github_update", "local_update", "confirm_switch", "signal_rollback", "cache_check", "cache_build",
   "cache_push", "cache_build_all", "install", "media",
 ];

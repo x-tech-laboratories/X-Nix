@@ -54,6 +54,13 @@ in
         switched on this host sets `close_nix_lock_holders`
       '';
 
+      freezeRuns = group ''
+        the rules that pause the host's other X-Nix runs while a job force started there runs, and resume
+        them once it ends: `systemctl freeze` and `thaw` of `x-nix-run-*` units, and `kill -STOP` and
+        `kill -CONT` of the Nix daemon processes building for them, any process but PID 1; safe to turn
+        off when nobody force starts a job on this host
+      '';
+
       flakeUpdates = opt_in ''
         the rules that run `nix flake update` on a local checkout and copy the checked lock over the
         checkout's own; `nix` takes any options here, which makes the service user root by itself;
