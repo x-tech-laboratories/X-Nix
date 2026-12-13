@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { keep_pruning } from "../src/server/retention.ts";
+import { clear_history, keep_pruning } from "../src/server/retention.ts";
 import { Store } from "../src/server/store.ts";
 
 const day = 86400;
@@ -77,5 +77,27 @@ describe("keep_pruning", () => {
     expect(prune).toHaveBeenCalledTimes(2);
     expect(log.at(-1)).toBe("Pruned 0 jobs, 0 builds, 1 events and 0 fleet runs past the retention");
     stop();
+  });
+});
+
+describe("clear_history", () => {
+  it("deletes every finished job, event and sample, keeping running jobs and jobs a reading names", () => {
+    const store = new Store(":memory:");
+    const job = (kind: "switch" | "build") => store.create_job({ deployment_id: "web", kind, command: "{}", agent: null, run_id: null, trigger: "manual", started_epoch: now - 60 });
+    const finished = job("switch");
+    store.finish_job(finished, "succeeded", 0, null, now - 30);
+    const named = job("build");
+    store.finish_job(named, "succeeded", 0, null, now - 30);
+    store.save_reading("web", { last_job_id: named });
+    const running = job("switch");
+    store.add_event("web", now - 10, "info", "switched");
+    store.add_sample("host:web", "store_paths", now - 600, 2);
+
+    const cleared = clear_history(store, now);
+
+    expect(cleared).toMatchObject({ jobs: 1, events: 1, samples: 1 });
+    expect(store.jobs({ include_evaluations: true }).map((kept) => kept.id).sort()).toEqual([named, running].sort());
+    expect(store.events("web", 1000)).toEqual([]);
+    expect(store.samples({ metrics: ["store_paths"], since_epoch: 0 })).toEqual([]);
   });
 });

@@ -24,6 +24,7 @@ import { github_repository } from "./nixos/flake.ts";
 import { collect_command } from "./nixos/garbage.ts";
 import { agent_snippet, parse_install_request } from "./nixos/provision.ts";
 import { metric_families, readiness, type Readiness } from "./metrics.ts";
+import { clear_history } from "./retention.ts";
 import { metric_names, sample_retention_in_seconds, type EventRow, type Job, type JobKind, type Metric, type Sample, type Store } from "./store.ts";
 import { agent_runs, forget_agent_run, stop_agent_run, stop_job, type AgentRunView } from "./runs.ts";
 import type { NixWorld } from "./services.ts";
@@ -501,6 +502,15 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   serve(app, "start_fleet_run", async (request, reply) => {
     const outcome = await fleet.start(request.body, started_by(request.viewer));
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
+  });
+
+  // Deletes the whole history, keeping what is still in use, and notes who cleared it.
+  serve(app, "clear_history", async (request) => {
+    const now = Math.floor(Date.now() / 1000);
+    const cleared = clear_history(store, now);
+    const by = started_by(request.viewer);
+    for (const deployment of poller.deployments.values()) store.add_event(deployment.id, now, "info", `History cleared by ${by}`);
+    return { ok: true, cleared };
   });
 
   // Freezes every automatic switch, scheduled Build, Build all and flake update across the fleet, or thaws them.
