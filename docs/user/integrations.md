@@ -66,6 +66,51 @@ Prefer the `_file` form of each secret, so the secret stays out of the config.
 `GET /api/health` answers without a sign-in with the server's name, version and start time, for any HTTP check such as
 X-Monitor's.
 
+`GET /api/ready` also answers without a sign-in: 200 `{ ready: true }` once the services have started, the database
+answers and the poller has begun a cycle within three of its shortest intervals plus five minutes; otherwise 503 with
+the `problems` it found. Point a load balancer's or orchestrator's readiness probe at it.
+
+### Prometheus
+
+`GET /api/metrics` serves X-Nix's state in Prometheus' text format to any signed-in user or token; make a read-only
+token for the scraper under your account's tokens and keep it in a file only Prometheus reads:
+
+```yaml
+scrape_configs:
+  - job_name: x-nix
+    scheme: https
+    metrics_path: /api/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/x-nix-bearer
+    static_configs:
+      - targets: ["x-nix.example.org"]
+```
+
+| Metric | Labels | What |
+|--------|--------|------|
+| `x_nix_deployment_drift` | `deployment`, `host`, `state` | 1 for the deployment's [drift state](#monitoring), 0 for the others. |
+| `x_nix_deployment_drift_since_timestamp_seconds` | `deployment`, `host` | Since when a drifting deployment's host has run another system. |
+| `x_nix_deployment_reboot_required` | `deployment`, `host` | 1 when the host needs a reboot. |
+| `x_nix_cache_targets` | `cache`, `state` | How many of the cache's targets are in each [coverage state](#monitoring). |
+| `x_nix_agent_connected` | `host` | 1 while the host's agent is connected. |
+| `x_nix_agent_gone_since_timestamp_seconds` | `host` | Since when an absent agent has been gone. |
+| `x_nix_agents` | `state` (`connected`, `gone`) | How many declared agents are in each state. |
+| `x_nix_jobs_running` | `kind` | Running jobs of each kind. |
+| `x_nix_job_duration_seconds` (summary: `_count`, `_sum`) | `kind`, `outcome` | Finished jobs and the seconds they took together. |
+| `x_nix_rollbacks` | `deployment`, `how` (`manual`, `automatic`), `outcome` | Rollbacks someone started, and guarded switches that rolled themselves back. |
+| `x_nix_fleet_runs` | `state` | Fleet runs in each state (`running`, `succeeded`, `failed`, `stopped`). |
+| `x_nix_last_successful_poll_timestamp_seconds` | `owner`, `kind` | When each host's, flake's, deployment's and cache's last cycle ended without an error. |
+| `x_nix_poller_last_tick_timestamp_seconds` | | When the poller last began a cycle. |
+
+Job and rollback counts cover the history X-Nix keeps (`X_NIX_HISTORY_RETENTION`), so they fall when old history is
+pruned, which `rate()` and `increase()` take as a reset. An alert on a deployment drifting for a day:
+
+```yaml
+- alert: DeploymentDrifting
+  expr: x_nix_deployment_drift{state="drifted"} == 1 and time() - x_nix_deployment_drift_since_timestamp_seconds > 86400
+```
+
 ## Backups
 
 X-Nix's database holds the users added under Settings → Users, their sessions and tokens, and every job, event, build and

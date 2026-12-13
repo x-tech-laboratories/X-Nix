@@ -16,7 +16,7 @@ as the caller. X-Nix's own routes answer JSON; errors answer `{ error }` with a 
 
 | Request                                              | Needs                                            |
 | ---------------------------------------------------- | ------------------------------------------------ |
-| `GET /api/health`, the agent socket `/api/agent`, `POST /api/webhook` | Nothing (the agent proves its key; the webhook its signature). |
+| `GET /api/health`, `GET /api/ready`, the agent socket `/api/agent`, `POST /api/webhook` | Nothing (the agent proves its key; the webhook its signature). |
 | `GET` of a download, the routes `/api/builds/:id/products/:index` and `/api/provisioning/media/:id/download` | An `admin`. |
 | Any other `GET`                                      | A session or a token: any signed-in user.         |
 | `/api/mcp`                                           | Any signed-in user; each tool then runs its route as that user. |
@@ -40,6 +40,8 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | Method & path              | Does                                                       |
 | -------------------------- | ---------------------------------------------------------- |
 | `GET /api/health`          | `{ name, version, server_name, started_epoch }`.           |
+| `GET /api/ready`           | `{ ready, problems, last_tick_epoch }`, 503 unless the services started, the store answers and the poller began a cycle within 3 × its shortest interval + 5 min (`metrics.ts`). |
+| `GET /api/metrics`         | Prometheus text format (`metrics.ts`, rendered by X-App's `server/prometheus`): drift, cache coverage, agents, jobs, rollbacks, fleet runs, last polls. Any signed-in user or token, read-only included. |
 | `GET /api/agents`          | Each host with a key and its agent's status when connected, `signed_messages` included. |
 | `GET /api/events`          | Server-sent events: one `change` whenever the store is written or an agent connects or drops, at most once a second. |
 

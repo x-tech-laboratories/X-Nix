@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- feat(server): serve the fleet's drift, cache coverage, agents, jobs, rollbacks, fleet runs and last polls in Prometheus' format at /api/metrics to a signed-in user or token, and readiness at /api/ready
 - test: raise the coverage floor to 77% of statements and 71% of branches
 - feat(nix): keep the sandboxed server to an ordinary service's system calls and to Unix, IP and netlink sockets, hide other processes in /proc and give it no shared IPC
 - fix(nix): warn when localAgent, which makes the web-facing server effectively root, is combined with openFirewall or a host other than loopback, and document it as for development or a single host

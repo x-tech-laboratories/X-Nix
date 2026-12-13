@@ -200,6 +200,10 @@ const migrations: MigrationStep[] = [
   "ALTER TABLE jobs ADD COLUMN frozen_by INTEGER",
 ];
 
+// How a guarded switch that rolled itself back, or failed to, starts its job's error, which the metrics count.
+export const rolled_back_error = "Rolled back to the previous system:";
+export const rollback_failed_error = "The rollback failed:";
+
 const job_columns = "id, deployment_id, kind, command, agent, run_id, state, exit_code, error, progress, live, output_offset, output_length, output_cuts, trigger, started_epoch, finished_epoch, frozen_by";
 
 export interface JobFilter {
@@ -454,6 +458,29 @@ export class Store {
     return row.longest;
   }
 
+  // How many jobs the kept history holds of each kind and state, and how many seconds the finished ones took together.
+  job_totals(): { kind: JobKind; state: JobState; count: number; seconds: number }[] {
+    return this.statement(`SELECT kind, state, COUNT(*) AS count, COALESCE(SUM(finished_epoch - started_epoch), 0) AS seconds
+      FROM jobs GROUP BY kind, state ORDER BY kind, state`).all() as unknown as { kind: JobKind; state: JobState; count: number; seconds: number }[];
+  }
+
+  // The rollbacks in the kept history by owner: rollback jobs someone started (manual), and guarded switches that rolled
+  // themselves back (automatic), each by whether it got the previous system back.
+  rollback_totals(): { owner_id: string; how: "manual" | "automatic"; state: "succeeded" | "failed"; count: number }[] {
+    return this.statement(`SELECT deployment_id AS owner_id, how, outcome AS state, COUNT(*) AS count FROM (
+        SELECT deployment_id, 'manual' AS how, state AS outcome FROM jobs WHERE kind = 'rollback' AND state != 'running'
+        UNION ALL SELECT deployment_id, 'automatic', 'succeeded' FROM jobs WHERE kind != 'rollback' AND error LIKE ?
+        UNION ALL SELECT deployment_id, 'automatic', 'failed' FROM jobs WHERE kind != 'rollback' AND error LIKE ?
+      ) GROUP BY deployment_id, how, outcome ORDER BY deployment_id, how, outcome`).all(`${rolled_back_error}%`, `${rollback_failed_error}%`) as unknown as {
+      owner_id: string; how: "manual" | "automatic"; state: "succeeded" | "failed"; count: number;
+    }[];
+  }
+
+  // Throws when the database cannot be read, for the readiness check.
+  check(): void {
+    this.statement("SELECT 1 FROM jobs LIMIT 1").get();
+  }
+
   jobs(filter: JobFilter = {}): Job[] {
     const conditions: string[] = [];
     const values: (string | number)[] = [];
@@ -544,6 +571,11 @@ export class Store {
   fleet_run<Shape>(id: number): Shape | null {
     const row = this.statement("SELECT run FROM fleet_runs WHERE id = ?").get(id) as { run: string } | undefined;
     return row === undefined ? null : (JSON.parse(row.run) as Shape);
+  }
+
+  // How many kept fleet runs are in each state.
+  fleet_run_totals(): { state: string; count: number }[] {
+    return this.statement("SELECT state, COUNT(*) AS count FROM fleet_runs GROUP BY state ORDER BY state").all() as unknown as { state: string; count: number }[];
   }
 
   // The newest fleet runs first, or only those in one state.

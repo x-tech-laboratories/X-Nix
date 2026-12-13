@@ -6,6 +6,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 
 import { register_agent_route } from "@x-tech-laboratories/x-app/server/agents/route";
 import { register_webhook_route as register_forge_route } from "@x-tech-laboratories/x-app/server/forge_webhook";
+import { metrics_content_type, render_metrics } from "@x-tech-laboratories/x-app/server/prometheus";
 
 import { agent_gone_epoch, agent_statuses, server_key_view, type Hub } from "./agents/hub.ts";
 import { started_by } from "./auth.ts";
@@ -22,6 +23,7 @@ import { pushes_to_github } from "./nixos/commands.ts";
 import { github_repository } from "./nixos/flake.ts";
 import { collect_command } from "./nixos/garbage.ts";
 import { agent_snippet, media_formats, parse_install_request, type MediaFormat } from "./nixos/provision.ts";
+import { metric_families, readiness, type Readiness } from "./metrics.ts";
 import { metric_names, sample_retention_in_seconds, type EventRow, type Job, type JobKind, type Metric, type Sample, type Store } from "./store.ts";
 import { agent_runs, forget_agent_run, stop_agent_run, stop_job, type AgentRunView } from "./runs.ts";
 import type { NixWorld } from "./services.ts";
@@ -259,6 +261,24 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   };
 
   app.get("/api/health", async (): Promise<HealthAnswer> => ({ name: "X-Nix", version, server_name: server_name(), started_epoch }));
+
+  // Ready once the services started, the store answers and the poller keeps cycling; 503 with what is wrong otherwise.
+  app.get("/api/ready", async (_request, reply): Promise<Readiness> => {
+    let answer: Readiness;
+    try {
+      const own = world();
+      answer = readiness({ store: own.store, poller: own.poller }, Math.floor(Date.now() / 1000));
+    } catch (error) {
+      answer = { ready: false, problems: [error instanceof Error ? error.message : String(error)], last_tick_epoch: null };
+    }
+    return reply.code(answer.ready ? 200 : 503).send(answer);
+  });
+
+  // The fleet's state for Prometheus, to any signed-in user or token, a read-only one included.
+  app.get("/api/metrics", async (_request, reply) => {
+    const own = world();
+    return reply.type(metrics_content_type).send(render_metrics(metric_families({ store: own.store, poller: own.poller, ...(own.hub ? { hub: own.hub } : {}) })));
+  });
 
   // Each host with a declared agent key, and whether its agent is connected.
   app.get("/api/agents", async () => (options.hub === undefined ? [] : agent_statuses(options.hub)));

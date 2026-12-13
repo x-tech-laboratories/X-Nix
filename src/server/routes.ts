@@ -1,5 +1,5 @@
 // X-Nix's own routes on the base app's server: the REST routes its page, its MCP tools and its route table run, the
-// agents' socket, the push webhook and the health check, which the last three reach without signing in.
+// agents' socket, the push webhook and the health and readiness checks, which the last four reach without signing in.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -12,8 +12,9 @@ import type { NixWorld } from "./services.ts";
 // ── Routes ───────────────────────────────────────────────────────────────────
 
 export const nix_routes: AppRoutes = {
-  // An agent proves its host's key over its own socket, and a webhook its shared secret, rather than with a session.
-  open_paths: ["/api/health", "/api/agent", "/api/webhook"],
+  // An agent proves its host's key over its own socket, and a webhook its shared secret, rather than with a session; the
+  // health and readiness checks say nothing about the fleet.
+  open_paths: ["/api/health", "/api/ready", "/api/agent", "/api/webhook"],
   needed,
   register: (server, services) =>
     register_nix_routes(server, () => {
