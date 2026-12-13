@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- fix(host): hold a deployment's switch off after a reboot was issued, until the host's agent dials in again or ten minutes pass
 - fix(provisioning): keep install jobs and events under an install: owner, apart from a deployment, flake or cache of the host's name
 - test: raise the coverage floor to 63% of functions and 69% of branches
 - fix(overdue): forget jobs that ended, and log a look for overdue jobs that fails rather than ending the server
