@@ -54,9 +54,12 @@ export function timed(seconds: number, operation: Operation): TimedOperation {
 // drv, the toplevel's derivation, is printed only by agents that know it, and only once the evaluation succeeded.
 const eval_parts = ["eval", "metadata", "drv"] as const;
 
-// Evaluates the toplevel and reads the flake's metadata, all under eval_timeout.
-export function eval_operation(settings: DeploymentSettings, attribute: string | null): TimedOperation {
-  const evaluate: EvaluateOperation = { kind: "evaluate", nix: nix(settings), flake: settings.flake, attribute, refresh: refreshes(settings.flake) };
+// Evaluates the toplevel and reads the flake's metadata, all under eval_timeout; with `also`, other deployments'
+// attributes are evaluated in the same pass first.
+export function eval_operation(settings: DeploymentSettings, attribute: string | null, also: string[] = []): TimedOperation {
+  const evaluate: EvaluateOperation = {
+    kind: "evaluate", nix: nix(settings), flake: settings.flake, attribute, refresh: refreshes(settings.flake), ...(also.length > 0 ? { also } : {}),
+  };
   return timed(settings.eval_timeout, evaluate);
 }
 

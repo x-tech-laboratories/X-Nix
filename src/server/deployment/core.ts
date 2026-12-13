@@ -28,6 +28,8 @@ export interface CoreOptions {
   check_cache?: (cache: Cache) => void;
   // Has the flake with this id read its metadata again now, so its revision can be compared with the evaluation's.
   read_flake?: (flake_id: string) => void;
+  // Every deployment of the server, among which those evaluating the same flake on the same host share one pass.
+  siblings?: () => DeploymentCore[];
 }
 
 const empty_evaluation: Evaluation = {
@@ -49,6 +51,7 @@ export abstract class DeploymentCore {
   readonly host: Host | null;
   readonly check_cache: (cache: Cache) => void;
   readonly read_flake: (flake_id: string) => void;
+  readonly siblings: () => DeploymentCore[];
   // Set when a job ends or the running closure changes, so the next cycle evaluates at once.
   force_eval = false;
   // The target an automatic switch is due for on the next cycle.
@@ -75,6 +78,7 @@ export abstract class DeploymentCore {
     this.host = options.host ?? null;
     this.check_cache = options.check_cache ?? (() => {});
     this.read_flake = options.read_flake ?? (() => {});
+    this.siblings = options.siblings ?? (() => []);
   }
 
   // Why an automatic switch to this revision waits on other deployments, such as earlier fleet stages, or null when it need not.

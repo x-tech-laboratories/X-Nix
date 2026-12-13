@@ -145,6 +145,8 @@ export async function nix_services(context: HostContext, settings: NixSettings =
     },
     // The fleet's stages order automatic switches, so a later stage waits for the earlier ones to switch and soak.
     auto_switch_hold: (deployment, revision) => fleet.auto_switch_hold(deployment, revision),
+    // Deployments evaluating the same flake on the same host share one evaluation pass.
+    siblings: (): Deployment[] => deployments,
   }));
   // An update or a push that changed a flake has every deployment and cache naming the flake evaluate afresh.
   // A newer revision first stops the jobs it made stale, as each deployment's and cache's cancel_superseded allows.

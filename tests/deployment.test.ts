@@ -177,6 +177,58 @@ describe("flake metadata", () => {
 
 // ── Evaluation timing ────────────────────────────────────────────────────────
 
+describe("a shared evaluation pass", () => {
+  // Two deployments of one remote flake, evaluated on the same host.
+  function pair(values: Record<string, unknown> = {}) {
+    const all: Deployment[] = [];
+    const web = make_deployment({ id: "web", flake: "github:owner/config/main", configuration: "web", ...values }, { siblings: () => all });
+    const db = make_deployment({ id: "db", flake: "github:owner/config/main", configuration: "db", ...values }, { store: web.store, agent: web.agent, siblings: () => all });
+    all.push(web.deployment, db.deployment);
+    return { web, db };
+  }
+
+  it("evaluates every due deployment's system in the first one's run, and the others wait for it, then evaluate on their own from nix's cache", async () => {
+    const { web, db } = pair();
+
+    const pass = await cycle(web);
+    expect(innermost(pass!.operation)).toMatchObject({ kind: "evaluate", attribute: "web", also: ["db"] });
+    expect(await cycle(db)).toBeUndefined();
+    expect(db.deployment.busy()).toBe(true);
+
+    web.agent.end(pass!, eval_output(result(0, `${target_closure}\n`), metadata(), marker_token_of(pass!.operation)), 0);
+    await cycle(web);
+    const own = await cycle(db);
+
+    expect(innermost(own!.operation)).toMatchObject({ kind: "evaluate", attribute: "db" });
+    expect(innermost(own!.operation)).not.toHaveProperty("also");
+    // What web evaluated for itself reads the same without the pass's extra systems, so its unchanged-revision skip still holds.
+    expect((JSON.parse(web.deployment.evaluation().evaluated_operation!) as { operation: object }).operation).not.toHaveProperty("also");
+  });
+
+  it("shares no pass between deployments evaluating on different hosts or at different pins", async () => {
+    const all: Deployment[] = [];
+    const web = make_deployment({ id: "web", flake: "github:owner/config/main", configuration: "web" }, { siblings: () => all });
+    const pinned = make_deployment({ id: "pinned", flake: "github:owner/config/main", configuration: "db", pin: "v1.0" }, { store: web.store, agent: web.agent, siblings: () => all });
+    const elsewhere = make_deployment({ id: "elsewhere", flake: "github:owner/config/main", configuration: "app", eval_agent: "builder" }, { store: web.store, agent: web.agent, siblings: () => all });
+    all.push(web.deployment, pinned.deployment, elsewhere.deployment);
+
+    const pass = await cycle(web);
+
+    expect(innermost(pass!.operation)).not.toHaveProperty("also");
+    expect(await cycle(pinned)).toBeDefined();
+  });
+
+  it("stops waiting on a pass whose leader no longer follows it", async () => {
+    const { web, db } = pair();
+    await cycle(web);
+    expect(await cycle(db)).toBeUndefined();
+
+    clock.now += 7200;
+
+    expect(await cycle(db)).toBeDefined();
+  });
+});
+
 describe("evaluation timing", () => {
   it("evaluates on the first cycle and not again while fresh", async () => {
     const harness = make_deployment();

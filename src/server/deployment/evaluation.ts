@@ -83,15 +83,67 @@ export function fold_cache_check(d: DeploymentCore, cache: Cache, name: string):
   return evaluation;
 }
 
+// ── Shared passes ────────────────────────────────────────────────────────────
+//
+// Deployments that evaluate the same flake, at the same pin, with the same nix, on the same host, share one pass: the
+// first to start evaluates the others' systems with its own (EvaluateOperation.also), and while that runs they start
+// none of their own. Each then evaluates on its own as before, with its own job, errors and history, but reads nix's
+// evaluation cache that the pass filled, in well under a second for the same commit. A pass is only known to this
+// server process, and is not waited on once its leader stops following it or eval_timeout has passed.
+
+interface SharedPass {
+  leader: DeploymentCore;
+  attributes: Set<string>;
+  // Null while its run is starting.
+  job_id: number | null;
+  started_epoch: number;
+}
+
+const shared_passes = new Map<string, SharedPass>();
+
+// What deployments must agree on to share a pass: the host that evaluates and everything it evaluates but the attribute.
+function pass_key(d: DeploymentCore): string {
+  return JSON.stringify([d.host_name(d.agent_for("eval")), eval_operation(d.effective_settings(), null)]);
+}
+
+// The pass another deployment runs that evaluates this one's system, while it is worth waiting for.
+export function shared_pass_for(d: DeploymentCore): SharedPass | null {
+  const attribute = d.attribute();
+  const pass = shared_passes.get(pass_key(d));
+  if (pass === undefined || attribute === null || pass.leader === d || !pass.attributes.has(attribute)) return null;
+  const running = pass.job_id === null || d.store.job(pass.job_id)?.state === "running";
+  // A leader busy with a build or switch follows its evaluation only once that ends, so nobody waits on it meanwhile.
+  const followed = pass.leader.running_job() === null && d.now() - pass.started_epoch < d.settings.eval_timeout;
+  return running && followed ? pass : null;
+}
+
+// The other deployments due to evaluate the same flake on the same host now, whose systems this evaluation takes along.
+function pass_members(d: DeploymentCore, key: string): DeploymentCore[] {
+  return d.siblings().filter((other) => other !== d && other.attribute() !== null && other.attribute() !== d.attribute() && other.evaluating_cache() === null
+    && other.store.running_job(other.id, ["eval"]) === null && due_for_evaluation(other) && pass_key(other) === key);
+}
+
 // Starts the evaluation, answering with a failed evaluation if it could not start.
 export async function launch_evaluation(d: DeploymentCore): Promise<Evaluation | null> {
   d.force_eval = false;
-  const operation = eval_operation(d.effective_settings(), d.attribute());
+  const key = pass_key(d);
+  const members = d.attribute() === null ? [] : pass_members(d, key);
+  const also = [...new Set(members.map((other) => other.attribute()!))];
+  const pass: SharedPass | null = also.length === 0 ? null : { leader: d, attributes: new Set(also), job_id: null, started_epoch: d.now() };
+  if (pass !== null) shared_passes.set(key, pass);
+  // What is evaluated for this deployment, which the pass's extra systems leave the same.
+  const evaluated_operation = JSON.stringify(eval_operation(d.effective_settings(), d.attribute()));
+  const operation = eval_operation(d.effective_settings(), d.attribute(), also);
   const launched = await launch(d, "eval", operation, "schedule", false);
   if (launched.job_id !== null) {
-    d.store.save_evaluation(d.id, { ...d.evaluation(), evaluated_operation: JSON.stringify(operation) });
+    if (pass !== null) {
+      pass.job_id = launched.job_id;
+      d.store.append_output(launched.job_id, `Evaluating ${members.map((other) => other.settings.name).join(", ")} in the same pass, so their own evaluations of this commit read nix's evaluation cache\n`);
+    }
+    d.store.save_evaluation(d.id, { ...d.evaluation(), evaluated_operation });
     return null;
   }
+  if (pass !== null && shared_passes.get(key) === pass) shared_passes.delete(key);
   const failure: RunResult = { exit_code: launched.unreachable ? -1 : 1, stdout: "", stderr: `Could not start the evaluation: ${launched.error}` };
   return fold_evaluation(d, failure, failure, d.agent_for("eval"));
 }

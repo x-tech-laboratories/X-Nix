@@ -62,7 +62,7 @@ import type { ActionOutcome, DiffOutcome, Evaluation, GenerationSize, Message, S
 import { launch_auto_switch } from "./deployment/auto_switch.ts";
 import { DeploymentCore, type CoreOptions } from "./deployment/core.ts";
 import { launch_scheduled, scheduled_due } from "./deployment/daily.ts";
-import { cache_check_unread, due_for_evaluation, sync_pending } from "./deployment/evaluation.ts";
+import { cache_check_unread, due_for_evaluation, shared_pass_for, sync_pending } from "./deployment/evaluation.ts";
 import { force_start, thaw_once } from "./deployment/force_start.ts";
 import { hold_build, release_held_build } from "./deployment/held_build.ts";
 import { capitalise, is_switch_kind, job_noun, launch_guarded, note_switch_end, operation_for, record_failed_launch } from "./deployment/jobs.ts";
@@ -110,7 +110,7 @@ export class Deployment extends DeploymentCore {
 
   // Whether the deployment is waiting on a long run, so the poller looks again sooner.
   busy(): boolean {
-    return this.running_job() !== null || this.running_evaluation() !== null || this.auto_switch_due !== null;
+    return this.running_job() !== null || this.running_evaluation() !== null || this.auto_switch_due !== null || shared_pass_for(this) !== null;
   }
 
   // How soon a busy deployment is polled again: every health_period while a guarded switch may await confirmation.

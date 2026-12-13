@@ -47,6 +47,11 @@ evaluating a commit the host evaluated before is answered from nix's evaluation 
 evaluating the whole system again. Builds and switches use the commit last evaluated, which nix already holds, so they
 fetch nothing either. A local path flake is read from disk each time, as before.
 
+Deployments that evaluate the same flake, at the same pin, on the same host (an `eval_agent` they share, or the server)
+share one pass when several are due at once, as after a push or an update: the first to start evaluates all of their
+systems together, which costs little more than one of them, as they share nixpkgs and most of NixOS, and the others wait
+for it. Each then runs its own evaluation, with its own job and errors, which reads what the pass left in nix's cache.
+
 ### Automatic switch
 
 With `auto_switch`, a deployment switches by itself once drift has lasted `auto_switch_after`. It switches once per

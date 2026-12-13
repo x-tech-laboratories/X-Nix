@@ -68,6 +68,13 @@ deployment of an earlier stage that switches automatically, follows the same rem
 `switch_wait` lives in the deployment's stored `Evaluation`, so a restart of the server picks up a waiting switch
 exactly where it stood. Each poll of the switch job calls `advance_wait()`.
 
+An evaluation that several deployments are due for at once is shared (deployment/evaluation.ts): `launch_evaluation()`
+puts the attributes of the other due deployments with the same `pass_key()` (evaluating host and `eval_operation()`
+without the attribute) in `EvaluateOperation.also`; the agent evaluates them all in one `nix path-info --derivation`
+before its own, its error output under a `shared` marker the server ignores. While that run is followed,
+`shared_pass_for()` keeps the others from launching (and `busy()` true), so each then evaluates its own system from the
+filled evaluation cache. `evaluated_operation` is saved without `also`.
+
 What a switch activates is tied to the evaluation in three ways:
 
 - Every build, a plain Build included, uses `evaluated_settings()`: a remote flake fixed at `evaluation.flake_revision`,

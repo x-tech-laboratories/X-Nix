@@ -30,9 +30,19 @@ export async function evaluate(context: Context, operation: EvaluateOperation): 
   const metadata = await context.program(context, [...operation.nix, "flake", "metadata", "--json", "--no-write-lock-file", ...refresh, operation.flake], { stdout: "keep" });
   results.push({ name: "metadata", ...metadata });
   const locked = operation.refresh && metadata.exit_code === 0 ? locked_url(metadata.stdout) : null;
+  const flake = locked ?? operation.flake;
+  const args = locked === null ? refresh : [];
+  const installable = toplevel(flake, operation.attribute ?? hostname());
+  const also = (operation.also ?? []).map((attribute) => toplevel(flake, attribute));
+  if (also.length > 0) {
+    // One pass evaluates every system, sharing what they have in common, and fills the evaluation cache that this
+    // deployment's own evaluation below and the others' next ones read. Its error output, which may be another
+    // deployment's error, is kept apart from this one's.
+    context.out.write(`\n${mark} shared stderr\n`);
+    await context.program(context, [...operation.nix, "path-info", "--derivation", "--no-write-lock-file", ...args, installable, ...also], { stdout: "drop" });
+  }
   context.out.write(`\n${mark} eval stderr\n`);
-  const installable = toplevel(locked ?? operation.flake, operation.attribute ?? hostname());
-  const evaluated = await evaluate_toplevel(context, operation.nix, installable, locked === null ? refresh : [], "show");
+  const evaluated = await evaluate_toplevel(context, operation.nix, installable, args, "show");
   results.push({ name: "eval", ...evaluated });
   if (evaluated.drv !== null) results.push({ name: "drv", exit_code: 0, stdout: evaluated.drv });
   for (const result of results) {

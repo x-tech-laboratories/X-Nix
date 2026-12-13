@@ -3,6 +3,7 @@
 import type { Cache } from "../src/server/cache.ts";
 import { AgentError, AgentPool, type Agent, type LongRun, type LongRunPoll, type RunResult } from "../src/server/agents/agent.ts";
 import { deployment_settings, host_settings, type FlakeSettings } from "../src/server/config.ts";
+import type { DeploymentCore } from "../src/server/deployment/core.ts";
 import { Deployment, type DeploymentOptions } from "../src/server/deployment.ts";
 import { Host } from "../src/server/host.ts";
 import { eval_mark } from "../src/server/nixos/commands.ts";
@@ -262,7 +263,7 @@ export function make_deployment(
   existing: {
     store?: Store; agent?: FakeAgent; http_check?: (url: string) => Promise<string | null>; flakes?: Map<string, FlakeSettings>; caches?: Cache[];
     check_cache?: (cache: Cache) => void; read_flake?: (flake_id: string) => void; auto_switch_hold?: DeploymentOptions["auto_switch_hold"];
-    from_flake?: boolean;
+    from_flake?: boolean; siblings?: () => DeploymentCore[];
   } = {},
 ): Harness {
   const store = existing.store ?? new Store(":memory:");
@@ -273,7 +274,7 @@ export function make_deployment(
   const caches = new Map((existing.caches ?? []).map((cache) => [cache.id, cache.settings]));
   const settings = deployment_settings({ id: "host-deploy", flake: "/etc/nixos", ...own }, 0, existing.flakes, () => host.settings, caches);
   const deployment = new Deployment(settings, { store, agents, now: () => clock.now, http_check: existing.http_check, caches: existing.caches, host, check_cache: existing.check_cache, read_flake: existing.read_flake,
-    auto_switch_hold: existing.auto_switch_hold,
+    auto_switch_hold: existing.auto_switch_hold, siblings: existing.siblings,
   });
   // The host starts on the system its flake last built, as after a switch X-Nix ran, unless a test says otherwise.
   if (existing.from_flake !== false) from_flake(store, deployment.id);

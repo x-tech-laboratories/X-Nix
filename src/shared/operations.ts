@@ -179,6 +179,9 @@ export interface EvaluateOperation extends NixSettings {
   // The nixosConfigurations attribute; the evaluating host's own hostname when null.
   attribute: string | null;
   refresh: boolean;
+  // Other deployments' attributes of the same flake, evaluated with this one in a single pass that fills nix's
+  // evaluation cache, so their own evaluations of the same commit on this host read it; absent when none.
+  also?: string[];
 }
 
 // Realises the host's closure without activating it, unless the cache already holds it.

@@ -133,6 +133,30 @@ describe("the evaluation", () => {
     expect(parts.eval).toEqual({ exit_code: 0, stdout: current_closure, stderr: traced });
   });
 
+  it("evaluates other deployments' systems in one pass first, then its own from the cache that pass filled, keeping their errors out of its own", async () => {
+    const locked = `github:owner/config/${"c".repeat(40)}`;
+    const { context, ran, output } = fake_context((argv) => {
+      if (argv.includes("metadata")) return { stdout: JSON.stringify({ url: locked }) };
+      if (argv.includes("--derivation") && argv.length > nix.length + 4 && argv.at(-2)!.includes("#")) return { exit_code: 1, stderr: "error: in vega" };
+      return evaluates()(argv);
+    });
+    const operation = inner<EvaluateOperation>(eval_operation(settings({ flake: "github:owner/config" }), "ridge", ["vega", "lyra"]));
+
+    expect(await evaluate(context, operation)).toBe(0);
+
+    const of = (attribute: string) => `${locked}#nixosConfigurations."${attribute}".config.system.build.toplevel`;
+    expect(ran[1]).toEqual([...nix, "path-info", "--derivation", "--no-write-lock-file", of("ridge"), of("vega"), of("lyra")]);
+    expect(ran[2]).toEqual([...nix, "path-info", "--derivation", "--no-write-lock-file", of("ridge")]);
+    const parts = split_eval_output(output(), "missing", null);
+    expect(parts.eval).toEqual({ exit_code: 0, stdout: current_closure, stderr: "" });
+    expect(output()).toContain("shared stderr\nerror: in vega");
+  });
+
+  it("names the other systems only when there are any, so what it evaluates for itself reads the same", () => {
+    expect(inner<EvaluateOperation>(eval_operation(settings(), "ridge"))).not.toHaveProperty("also");
+    expect(inner<EvaluateOperation>(eval_operation(settings(), "ridge", ["vega"])).also).toEqual(["vega"]);
+  });
+
   it("reports a failed evaluation with nix's error and no derivation", async () => {
     const { context, output } = fake_context((argv) => (argv.includes("--derivation") ? { exit_code: 1, stderr: "error: attribute 'ridge' missing" } : { stdout: "{}" }));
 

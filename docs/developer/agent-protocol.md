@@ -99,7 +99,7 @@ programs with argument vectors through `src/agent/programs.ts`.
 
 | Kind              | Does                                                                                  |
 | ----------------- | ------------------------------------------------------------------------------------- |
-| `evaluate`        | `nix flake metadata` (with `--refresh` for a remote flake), then the toplevel from the locked `url` it printed, without `--refresh`: `nix path-info --derivation`, which reads nix's evaluation cache (`nix eval` never does), and `nix-store --query --binding out` of that derivation. Printed between `@@x-nix-eval` markers as `metadata`, `eval` (the store path) and `drv`, which older agents leave out. Usually inside `timed`. |
+| `evaluate`        | `nix flake metadata` (with `--refresh` for a remote flake), then, with `also`, one `nix path-info --derivation` of every named system (its error output under `shared`), then the toplevel from the locked `url` it printed, without `--refresh`: `nix path-info --derivation`, which reads nix's evaluation cache (`nix eval` never does), and `nix-store --query --binding out` of that derivation. Printed between `@@x-nix-eval` markers as `metadata`, `eval` (the store path) and `drv`, which older agents leave out. Usually inside `timed`. |
 | `build`           | `nix build` with `--log-format internal-json`, so the server can show live progress.    |
 | `switch`          | Pre-switch checks, fetch, watchdog, activation, `post_switch`, health commands; `@@x-nix-switch` markers. See [Flows](/developer/flows/#a-guarded-switch). |
 | `github_update`   | Clones a `github:` flake over SSH, updates its lock, checks it, commits and pushes.   |
