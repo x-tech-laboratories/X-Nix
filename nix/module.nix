@@ -439,9 +439,10 @@ in
       ++ warn_about secret_headers "services.x-nix settings are written to the world-readable Nix store; these webhook headers look like credentials, which belong in `bearer_token_file` or the URL's `url_file`"
       ++ warn_about relative_path_settings "services.x-nix settings that name a secret's file should be absolute paths";
 
-    # Media links are made by the agent and removed by the server, so both may write the folder.
-    systemd.tmpfiles.settings."X-Nix media" = mkIf (!cfg.localAgent && !(cfg.provisioning ? media_root_dir)) {
-      ${shared_media_directory}.d = {
+    # Media links are made by the agent and removed by the server, so both may write the folder, the default one or the
+    # one provisioning.media_root_dir names; it must exist before the server starts, as its ReadWritePaths names it.
+    systemd.tmpfiles.settings."X-Nix media" = mkIf (!cfg.localAgent) {
+      ${provisioning.media_root_dir}.d = {
         user = "x-nix-agent";
         group = "x-nix";
         mode = "0770";

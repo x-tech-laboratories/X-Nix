@@ -254,6 +254,24 @@ describe("build all", () => {
     expect(parse_report(ran.output(), null).targets.get("Alpha")?.build).toBe("push_failed");
   });
 
+  it("fails a target whose build throws, while the others go on", async () => {
+    const { program } = fake_eval_jobs([
+      `{"attr":"t0","drvPath":"/nix/store/aaaa-bad.drv","outputs":{"out":"${beta}"}}`,
+      `{"attr":"t1","drvPath":"/nix/store/bbbb-alpha.drv","outputs":{"out":"${alpha}"}}`,
+    ]);
+    const ran = builds_and_inspects();
+    const program_of = ran.context.program;
+    ran.context.program = (context, argv, options) => (has(argv, "build") && argv.some((word) => word.includes("bad")) ? Promise.reject(new Error("spawn nix ENOENT")) : program_of(context, argv, options));
+    const operation = (build_all_operation(settings({ build_args: [], configurations: ["Beta", "Alpha"], eval_jobs_bin: program })).operation as CacheBuildAllOperation);
+
+    expect(await cache_build_all(ran.context, operation)).toBe(1);
+
+    const report = parse_report(ran.output(), null);
+    expect(report.targets.get("Beta")?.build).toBe("failed");
+    expect(report.targets.get("Alpha")?.build).toBe("ok");
+    expect(ran.output()).toContain("Beta: failed: spawn nix ENOENT");
+  });
+
   it("says plainly when nix-eval-jobs is missing", async () => {
     const ran = builds_and_inspects();
     expect(await cache_build_all(ran.context, (build_all_operation(settings({ eval_jobs_bin: "/nonexistent/nix-eval-jobs" })).operation as CacheBuildAllOperation))).toBe(127);

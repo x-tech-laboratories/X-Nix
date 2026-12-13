@@ -12,6 +12,14 @@ version.
 
 ### 2026-12-12
 
+- fix(nix): create a custom provisioning.media_root_dir for the agent and server, so the server starts with it in ReadWritePaths
+- fix(agent): name the sudoAllow option when a host's sudo rules leave out the sleep inhibitor, rather than trying it
+- fix(agent): stop a timed operation at once when its run was stopped before it began
+- fix(agent): report the X-Nix version from the Nix package, given the root package.json's version, rather than "undefined"
+- fix(cache): fail only the target whose build throws in Build all, instead of crashing the run with an unhandled rejection
+- fix(agent): keep pull reports the server acknowledged while a pull tick waited for Git, and start no pull switch once the server is back
+- fix(agent): never run a rollback when the previous system was not known as the guarded switch began
+- fix(agent): roll back a guarded switch stopped before its activation ended, with its watchdog in a systemd unit of its own that outlives the run
 - build(deps): X-App 0.145.1 and its agent package 0.136.1, which follow a run whose output was deleted or cut short to its end; MCP keeps listing every call as its own tool
 - test: raise the coverage floor to 77% lines
 - fix(jobs): finish a job whose run has ended once its output stays unreadable, instead of leaving it running

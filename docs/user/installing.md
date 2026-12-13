@@ -210,6 +210,7 @@ command line and no other; with an older sudo the module falls back to wider she
 | `nix … flake update --flake …` and `cp -T <tmp>/x-nix-update-XXXXXX/flake.lock …/flake.lock` | `sudoAllow.flakeUpdates` | any `nix_args`; the copy is exact |
 | `kill -TERM <pids>`, `kill -KILL <pids>`                                | `sudoAllow.lockHolders`                      | process ids other than 1 |
 | `systemd-run --unit=x-nix-run-<run id>.service … -- <node> <runner.ts> <run folder>`, `systemctl stop x-nix-run-<run id>.service` | `sudoAllow.runUnits` (agent only) | the agent's runner as a non-root user, with the module's properties |
+| `systemd-run --unit=x-nix-watchdog-<token>.service … -- <node> <watchdog.ts> <switch folder>` | `sudoAllow.runUnits` (agent only), a guarded switch's watchdog | the agent's watchdog as a non-root user, exact properties |
 | `bootctl set-oneshot <entry>`, `grub-reboot <entry>` or `efibootmgr --bootnext XXXX`, whichever the host boots with | `sudoAllow.bootEntries` | one entry, no options |
 | `/nix/store/<hash>-x-nix-post-switch-<name>`                            | the host's own `switchCommands.postSwitch`   | none |
 | `systemctl start x-nix-gc.service`                                      | Collect Garbage, `collectGarbage.enable`     | exact |

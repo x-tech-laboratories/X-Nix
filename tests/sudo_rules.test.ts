@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { local_update } from "../src/agent/operations/deploy.ts";
 import { spawn_program, step_argv, type Context, type ProgramOptions, type ProgramResult, type RunProgram } from "../src/agent/programs.ts";
 import { off_groups, sudo_group, sudo_groups_variable, sudo_refusal } from "../src/agent/sudo_groups.ts";
+import { watchdog_unit_argv } from "../src/agent/operations/switch.ts";
 import { operation_runner, run_unit } from "../src/agent/tasks.ts";
 import { deployment_settings, flake_settings, host_settings } from "../src/server/config.ts";
 import { next_boot_operation } from "../src/server/nixos/boot.ts";
@@ -29,6 +30,7 @@ function pattern(name: string, run_unit_properties: Record<string, string> = { U
     .replaceAll("@uid@", "[1-9][0-9]*")
     .replaceAll("@gid@", "[1-9][0-9]*")
     .replaceAll("@runs@", escape(`${agent_state_directory}/runs`))
+    .replaceAll("@switches@", escape(`${agent_state_directory}/switches`))
     .replaceAll("@properties@", properties);
   return new RegExp(filled);
 }
@@ -126,6 +128,22 @@ describe("the sudo rules", () => {
     expect(pattern("start_run_unit").test(`${started} --property User=root ${runner} ${agent_state_directory}/runs/a`)).toBe(false);
     expect(pattern("start_run_unit").test(`${started} -- /bin/sh -c id`)).toBe(false);
     expect(pattern("stop_run_unit").test("stop x-nix-run-a.service sshd.service")).toBe(false);
+  });
+});
+
+describe("the watchdog unit rule", () => {
+  it("allows the unit a guarded switch starts its watchdog in, as the agent's user, and nothing else", () => {
+    const folder = `${agent_state_directory}/switches/x-nix-switch-ab12`;
+    const argv = watchdog_unit_argv("ab12", folder, 990, 990).map((argument) => argument
+      .replace(process.execPath, "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nodejs-24.11.1/bin/node")
+      .replace(/^\/.*\/src\/agent\/watchdog\.ts$/, "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-x-nix-agent-0.1.0/lib/x-nix-agent/src/agent/watchdog.ts"));
+    expect(allowed("start_watchdog_unit", argv)).toBe(true);
+
+    const joined = argv.slice(3).join(" ");
+    expect(pattern("start_watchdog_unit").test(joined.replace("--uid=990", "--uid=0"))).toBe(false);
+    expect(pattern("start_watchdog_unit").test(joined.replace("watchdog.ts", "runner.ts"))).toBe(false);
+    expect(pattern("start_watchdog_unit").test(joined.replace("--collect", "--collect --property User=root"))).toBe(false);
+    expect(pattern("start_watchdog_unit").test(joined.replace(`${folder}/log`, "/etc/shadow"))).toBe(false);
   });
 });
 

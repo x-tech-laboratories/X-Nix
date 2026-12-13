@@ -219,7 +219,12 @@ export async function cache_build_all(context: Context, operation: CacheBuildAll
       }
       const out = job.outputs?.out ?? "";
       context.out.write(`${target.name}: evaluated, building ${out}\n`);
-      outcomes.set(job.attr, build_one(target, job.drvPath ?? "", out));
+      // A build that throws fails that target alone, handled at once so it is never an unhandled rejection while the
+      // evaluation goes on.
+      outcomes.set(job.attr, build_one(target, job.drvPath ?? "", out).catch((error: unknown): Outcome => {
+        context.out.write(`${target.name}: failed: ${error instanceof Error ? error.message : String(error)}\n`);
+        return { word: "failed", seconds: 0, out };
+      }));
     });
 
     let status = evaluation.exit_code === 0 ? 0 : 1;

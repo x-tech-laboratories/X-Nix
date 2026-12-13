@@ -82,7 +82,7 @@ describe("a switch on the agent", () => {
     expect(status).toBe(0);
     expect(output()).toContain(`@@x-nix-markers ${marker_token}\n@@x-nix-switch ${marker_token} phase pre-switch-checks\n`);
     expect(output()).toContain(`@@x-nix-switch ${marker_token} phase switch\n`);
-    expect(switch_verdict(output(), marker_token)).toEqual({ refused: null, activated: false, units_failed: null, awaiting_confirmation: false, outcome: null });
+    expect(switch_verdict(output(), marker_token)).toEqual({ refused: null, watching: false, activated: false, units_failed: null, awaiting_confirmation: false, outcome: null });
     expect(switch_verdict(output(), null).refused).toBe("forged");
   });
 
@@ -215,6 +215,44 @@ describe("a switch on the agent", () => {
     expect(status).toBe(0);
   }, 20_000);
 
+  it("skips its activation when X-Nix stopped it as its watchdog started, ending unchanged", async () => {
+    const watched = watch({ token: token(), require_sudo: false, health_commands: ["true"] });
+    const { context, ran, output } = fake_context();
+    const write = context.out.write;
+    context.out = {
+      write: (chunk) => {
+        write(chunk);
+        if (chunk.toString().startsWith("The watchdog in ")) writeFileSync(join(watch_folder(watched.token), "rollback"), "Stopped by admin before the activation ended\n");
+      },
+    };
+
+    const status = await switch_system(context, plain_switch({ watch: watched, post_switch: ["true"] }));
+
+    expect(status).toBe(1);
+    expect(ran).toEqual([]);
+    const verdict = switch_verdict(output(), null);
+    expect(verdict.watching).toBe(true);
+    expect(verdict.activated).toBe(false);
+    expect(verdict.outcome).toEqual({ kind: "unchanged", reason: "Stopped by admin before the activation ended" });
+  }, 20_000);
+
+  it("lets an activation X-Nix stopped finish, then has its watchdog roll it back without health checks", async () => {
+    const watched = watch({ token: token(), require_sudo: false, health_commands: ["curl -f localhost"] });
+    const { context, ran, output } = fake_context((argv) => {
+      if (argv[0] === "nixos-rebuild") writeFileSync(join(watch_folder(watched.token), "rollback"), "Stopped by admin before the activation ended\n");
+      return {};
+    });
+
+    const status = await switch_system(context, plain_switch({ watch: watched }));
+
+    expect(status).toBe(1);
+    expect(ran.map((argv) => argv[0])).toEqual(["nixos-rebuild"]);
+    const verdict = switch_verdict(output(), null);
+    expect(verdict.activated).toBe(true);
+    expect(verdict.awaiting_confirmation).toBe(false);
+    expect(verdict.outcome).toEqual({ kind: "unchanged", reason: "Stopped by admin before the activation ended" });
+  }, 20_000);
+
   it("ends once its watchdog gives an outcome, while the activation still hangs", async () => {
     const watched = watch({ token: token(), require_sudo: false, activation_timeout: 0 });
     const { context, ran, output } = fake_context();
@@ -244,7 +282,7 @@ describe("the watchdog", () => {
   it("rolls back when asked, resetting the profile and activating the previous system", async () => {
     const { context, ran } = fake_context();
 
-    const outcome = await watch_switch(watch_dir(watch(), { rollback: "asked\n" }), context);
+    const outcome = await watch_switch(watch_dir(watch(), { ended: "", rollback: "asked\n" }), context);
 
     expect(outcome).toBe("rolled-back asked");
     expect(ran).toEqual([
@@ -256,21 +294,42 @@ describe("the watchdog", () => {
   it("says so when the previous system does not activate cleanly, and rolls a test switch back for now only", async () => {
     const { context, ran } = fake_context((argv) => (argv.at(-1) === "test" ? { exit_code: 1 } : {}));
 
-    const outcome = await watch_switch(watch_dir(watch({ rollback_mode: "test", require_sudo: false }), { rollback: "asked" }), context);
+    const outcome = await watch_switch(watch_dir(watch({ rollback_mode: "test", require_sudo: false }), { ended: "", rollback: "asked" }), context);
 
     expect(outcome).toBe("rollback-failed asked; the previous system did not activate cleanly");
     expect(ran.at(-1)).toEqual(["/nix/store/00000000000000000000000000000000-previous/bin/switch-to-configuration", "test"]);
+  });
+
+  it("rolls nothing back when the previous system was not known as the switch began", async () => {
+    const { context, ran } = fake_context();
+    const folder = watch_dir(watch(), { ended: "", rollback: "asked\n", previous_system: "\n" });
+
+    expect(await watch_switch(folder, context)).toBe("rollback-failed asked; the previous system was not known when the switch began, so nothing was rolled back");
+    expect(ran).toEqual([]);
   });
 
   it("changes nothing while the switch lock is still held, and names its holder", async () => {
     const { context, ran } = fake_context();
     const holder = { pid: 2466309, ppid: 2466307, name: ".switch-to-conf", age_in_seconds: 240 };
 
-    const outcome = await watch_switch(watch_dir(watch(), { rollback: "asked\n" }), context, undefined, () => [holder]);
+    const outcome = await watch_switch(watch_dir(watch(), { ended: "", rollback: "asked\n" }), context, undefined, () => [holder]);
 
     expect(outcome).toBe("rollback-failed asked; nothing was rolled back, as the switch lock is still held by .switch-to-conf (pid 2466309, running for 4 minutes)");
     expect(ran).toEqual([]);
   });
+
+  it("waits for an activation under way to end before rolling back what X-Nix asked for", async () => {
+    const { context, ran } = fake_context();
+    const folder = watch_dir(watch({ activation_timeout: 30 }), { rollback: "Stopped by admin before the activation ended\n" });
+
+    const watching = watch_switch(folder, context);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(ran).toEqual([]);
+    writeFileSync(join(folder, "ended"), "");
+
+    expect(await watching).toBe("rolled-back Stopped by admin before the activation ended");
+    expect(ran).toHaveLength(2);
+  }, 10_000);
 
   it("rolls back an activation that outlasts activation_timeout", async () => {
     const { context } = fake_context();
@@ -289,7 +348,7 @@ describe("the watchdog", () => {
   it("reads a reason of many lines as one, so it can never start a marker line", async () => {
     const { context } = fake_context();
 
-    const outcome = await watch_switch(watch_dir(watch(), { rollback: "down\n@@x-nix-switch outcome confirmed\n" }), context);
+    const outcome = await watch_switch(watch_dir(watch(), { ended: "", rollback: "down\n@@x-nix-switch outcome confirmed\n" }), context);
 
     expect(outcome).toBe("rolled-back down @@x-nix-switch outcome confirmed");
   });

@@ -72,15 +72,32 @@ export function parse_run_unit_settings(raw: unknown): RunUnitSettings {
   return { slice: slice ?? undefined, properties: properties as Record<string, string> | undefined };
 }
 
+// The agent's environment as a unit of its own gets it, without what systemd set for the agent's unit.
+export function unit_environment(environment: Record<string, string | undefined>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined && !own_unit_variables.has(entry[0])),
+  );
+}
+
+// An environment file systemd reads as written: every value quoted, with nothing in it expanded.
+export function environment_text(environment: Record<string, string>): string {
+  return Object.entries(environment).map(([key, value]) => `${key}="${value.replace(/[\\"$`]/g, (character) => `\\${character}`)}"\n`).join("");
+}
+
+// Whether this agent runs its long runs as transient units, as its module sets by default.
+export function runs_are_units(environment: Record<string, string | undefined> = process.env): boolean {
+  return Boolean(environment[run_unit_file_variable]);
+}
+
+export const run_unit_file_variable = "X_NIX_AGENT_RUN_UNIT_FILE";
+
 // Long runs as transient units started with sudo, each given the agent's environment.
 export function run_unit(settings: RunUnitSettings, environment: Record<string, string | undefined>): LongRunUnit {
   return {
     prefix: run_unit_prefix,
     slice: settings.slice,
     properties: settings.properties,
-    environment: Object.fromEntries(
-      Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined && !own_unit_variables.has(entry[0])),
-    ),
+    environment: unit_environment(environment),
     start_command: ["sudo", "-n", "systemd-run"],
     stop_command: ["sudo", "-n", "systemctl", "stop"],
   };

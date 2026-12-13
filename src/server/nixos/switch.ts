@@ -38,6 +38,8 @@ export { switch_mark } from "../../shared/operations.ts";
 export interface SwitchVerdict {
   // Why a pre-switch check refused the switch, before anything changed.
   refused: string | null;
+  // Whether the switch started its watchdog, which from then on rolls back a stopped switch.
+  watching: boolean;
   activated: boolean;
   // The units that failed to start in a system kept anyway, as switch-to-configuration names them; null when none did.
   units_failed: string | null;
@@ -153,7 +155,7 @@ export function rollback_signal_operation(token: string, reason: string): Signal
 // Reads the marker lines of a switch's output that carry the job's marker token, or, for a run by an agent too old to
 // print one, the bare marker lines; the failed units a plain line names count only once a marker line says units failed.
 export function switch_verdict(output: string, token: string | null): SwitchVerdict {
-  const verdict: SwitchVerdict = { refused: null, activated: false, units_failed: null, awaiting_confirmation: false, outcome: null };
+  const verdict: SwitchVerdict = { refused: null, watching: false, activated: false, units_failed: null, awaiting_confirmation: false, outcome: null };
   const prefix = accepted_prefix(output, switch_mark, token);
   const strict = prefix !== switch_mark;
   let named: string | null = null;
@@ -167,6 +169,7 @@ export function switch_verdict(output: string, token: string | null): SwitchVerd
     const space = words.indexOf(" ");
     const [kind, rest] = space === -1 ? [words, ""] : [words.slice(0, space), words.slice(space + 1)];
     if (kind === "refused") verdict.refused = rest;
+    else if (kind === "phase" && rest === "watch") verdict.watching = true;
     else if (kind === "activated") verdict.activated = true;
     else if (kind === "units-failed") marked_failed = true;
     else if (kind === "awaiting-confirmation") verdict.awaiting_confirmation = true;

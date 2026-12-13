@@ -70,6 +70,18 @@ let
       patterns.start_run_unit
   );
 
+  # A guarded switch's watchdog, in a transient unit of its own so stopping the switch's run leaves it running.
+  start_watchdog_unit = sudoers_escape (
+    builtins.replaceStrings
+      [ "@uid@" "@gid@" "@switches@" ]
+      [
+        (id_pattern uid)
+        (id_pattern gid)
+        (lib.escapeRegex "${toString state_directory}/switches")
+      ]
+      patterns.start_watchdog_unit
+  );
+
   # nix-collect-garbage with exactly the arguments given, or with any when the list is null.
   collect_garbage =
     if allow.collectGarbageArgs == null then
@@ -131,9 +143,11 @@ let
       (either "${system_bin}/kill" patterns.kill_term "-TERM *")
       (either "${system_bin}/kill" patterns.kill_kill "-KILL *")
     ]
-    # Long runs, each a transient unit of its own running the agent's runner as the agent's user, and stopping one.
+    # Long runs, each a transient unit of its own running the agent's runner as the agent's user, and stopping one; and
+    # a guarded switch's watchdog in a unit of its own.
     ++ lib.optionals (allow.runUnits or false) [
       (either "${system_bin}/systemd-run" start_run_unit "--unit\\=x-nix-run-* *")
+      (either "${system_bin}/systemd-run" start_watchdog_unit "--unit\\=x-nix-watchdog-* *")
       (either "${system_bin}/systemctl" patterns.stop_run_unit "stop x-nix-run-*")
     ]
     # Set next boot with the loader's own one-shot tool.

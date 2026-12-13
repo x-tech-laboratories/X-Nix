@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 
 import { AgentConfigError, read_server_keys_file, start_agent } from "./agent.ts";
 import { parse_pull_settings, PullConfigError, type PullSettings } from "./pull.ts";
-import { parse_run_unit_settings, run_unit, RunUnitConfigError, type RunUnitSettings } from "./tasks.ts";
+import { parse_run_unit_settings, run_unit, run_unit_file_variable, RunUnitConfigError, type RunUnitSettings } from "./tasks.ts";
 import { switch_folders_variable } from "../shared/operations.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
@@ -26,9 +26,12 @@ function required(name: string): string {
   return value;
 }
 
+// The version in the package.json above src: the repository's own, or in the Nix package the agent's, given the same
+// version by nix/agent-package.nix.
 function agent_version(): string {
   try {
-    return String(JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version);
+    const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version?: unknown };
+    return typeof version === "string" && version !== "" ? version : "unknown";
   } catch {
     return "unknown";
   }
@@ -49,7 +52,7 @@ function pull_settings(host: string): PullSettings | undefined {
 
 // The run unit settings from the JSON file X_NIX_AGENT_RUN_UNIT_FILE names; without it, runs are process groups.
 function run_unit_settings(): RunUnitSettings | undefined {
-  const file = process.env.X_NIX_AGENT_RUN_UNIT_FILE;
+  const file = process.env[run_unit_file_variable];
   if (!file) return undefined;
   let raw: unknown;
   try {

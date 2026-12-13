@@ -6,7 +6,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -20,6 +20,7 @@ import {
 } from "../../shared/operations.ts";
 import { chosen_commands, sent_commands, type ChosenCommand } from "../host_commands.ts";
 import { marker, run_steps, type Context } from "../programs.ts";
+import { environment_text, runs_are_units, unit_environment } from "../tasks.ts";
 import { nix_database_lock } from "../stalls.ts";
 import { system_profile, watch_files, write_whole } from "../watchdog.ts";
 import { link_target, real } from "./reads.ts";
@@ -27,6 +28,12 @@ import { link_target, real } from "./reads.ts";
 // ── Settings ─────────────────────────────────────────────────────────────────
 
 const watchdog_program = fileURLToPath(new URL("../watchdog.ts", import.meta.url));
+
+// Each watchdog's unit, when runs are units, is `x-nix-watchdog-<token>.service`, the name the sudo rules allow; its
+// environment file sits in the switch's folder.
+export const watchdog_unit_prefix = "x-nix-watchdog";
+const watchdog_environment_file = "environment";
+const watchdog_unit_timeout_in_milliseconds = 30_000;
 
 // A switch's folder whose run died this long ago is cleared by the next switch.
 const stale_folder_in_milliseconds = 86_400_000;
@@ -102,8 +109,11 @@ export async function switch_system(context: Context, operation: SwitchOperation
     say(`The watchdog in ${folder} rolls this switch back unless it is confirmed`);
   }
 
-  mark(`phase ${operation.mode}`);
-  const ended = await activation_or_outcome(context, operation, folder, now);
+  // A switch X-Nix stopped while its watchdog started never begins its activation.
+  const stopped = folder !== null && existsSync(join(folder, watch_files.rollback));
+  if (!stopped) mark(`phase ${operation.mode}`);
+  const ended = stopped ? { status: 0 } : await activation_or_outcome(context, operation, folder, now);
+  if (folder !== null && !("outcome" in ended)) touch(join(folder, watch_files.ended));
   if ("outcome" in ended) {
     context.out.write(read_log(folder!));
     rmSync(folder!, { recursive: true, force: true });
@@ -115,11 +125,22 @@ export async function switch_system(context: Context, operation: SwitchOperation
   if (units_failed) mark("units-failed");
   const status = units_failed ? 0 : ended.status;
   // post_switch runs whatever the activation returned, and its own status never changes the switch's.
-  await post_switch(context, operation);
+  if (!stopped) await post_switch(context, operation);
   if (watch === null || folder === null) return status;
 
   let failure = "";
-  if (status !== 0) {
+  if (stopped) {
+    failure = read_file(join(folder, watch_files.rollback)).trim();
+    say(`The switch was stopped before its activation began, so nothing was activated: ${failure}`);
+  } else if (existsSync(join(folder, watch_files.rollback))) {
+    // Stopped while it activated: its watchdog rolls it back now the activation has ended, so no health check runs.
+    failure = read_file(join(folder, watch_files.rollback)).trim();
+    if (status === 0) {
+      touch(join(folder, watch_files.activated));
+      mark("activated");
+    }
+    say(`The switch was stopped while it activated, so its watchdog rolls it back: ${failure}`);
+  } else if (status !== 0) {
     failure = `${operation.activation_name} failed with status ${status}`;
     signal_rollback_in(folder, failure);
   } else {
@@ -237,7 +258,7 @@ async function health_checks(context: Context, watch: SwitchWatch, checks: Chose
 }
 
 // Clears the folders of switches whose run died long ago, makes this switch's folder, notes the previous system, and
-// starts the watchdog in a session of its own.
+// starts the watchdog in a unit of its own when runs are units, or else in a session of its own.
 function start_watchdog(watch: SwitchWatch, folder: string): void {
   const parent = watch_folders_parent();
   mkdirSync(parent, { recursive: true, mode: 0o700 });
@@ -254,11 +275,34 @@ function start_watchdog(watch: SwitchWatch, folder: string): void {
   writeFileSync(join(folder, watch_files.previous_profile), `${link_target(system_profile) ?? ""}\n`);
   writeFileSync(join(folder, watch_files.settings), JSON.stringify(watch));
   const log = openSync(join(folder, watch_files.log), "a");
-  try {
-    spawn(process.execPath, [watchdog_program, folder], { detached: true, stdio: ["ignore", log, log] }).unref();
-  } finally {
-    closeSync(log);
+  closeSync(log);
+  if (runs_are_units()) {
+    // The run's own unit ends every process in it when X-Nix stops the run, so the watchdog gets a unit of its own.
+    writeFileSync(join(folder, watchdog_environment_file), environment_text(unit_environment(process.env)), { mode: 0o600 });
+    const [program, ...args] = watchdog_unit_argv(watch.token, folder, process.getuid?.() ?? 0, process.getgid?.() ?? 0);
+    const started = spawnSync(program!, args, { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"], timeout: watchdog_unit_timeout_in_milliseconds });
+    if (started.status !== 0) throw new Error(`systemd-run failed: ${(started.stderr || started.error?.message || `status ${started.status}`).trim()}`);
+    return;
   }
+  const output = openSync(join(folder, watch_files.log), "a");
+  try {
+    spawn(process.execPath, [watchdog_program, folder], { detached: true, stdio: ["ignore", output, output] }).unref();
+  } finally {
+    closeSync(output);
+  }
+}
+
+// The command that starts a switch's watchdog as `x-nix-watchdog-<token>.service`, running as the agent's user with the
+// agent's environment and writing to the switch folder's log, as the sudo rules allow it.
+export function watchdog_unit_argv(token: string, folder: string, uid: number, gid: number): string[] {
+  return [
+    "sudo", "-n", "systemd-run", `--unit=${watchdog_unit_prefix}-${token}.service`, "--quiet", "--collect", `--uid=${uid}`, `--gid=${gid}`,
+    `--working-directory=${folder}`,
+    "--property", `EnvironmentFile=${join(folder, watchdog_environment_file)}`,
+    "--property", `StandardOutput=append:${join(folder, watch_files.log)}`,
+    "--property", `StandardError=append:${join(folder, watch_files.log)}`,
+    "--", process.execPath, watchdog_program, folder,
+  ];
 }
 
 // ── Deferring ────────────────────────────────────────────────────────────────
