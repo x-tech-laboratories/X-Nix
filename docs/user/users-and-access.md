@@ -52,6 +52,10 @@ A token can be read-only. A token never reaches the account and user pages, and 
 A token lasts at most `signIn.tokenLifetime` (90 days), or fewer days when made so, and stops working once it ends; an
 admin without a second factor cannot make one.
 
+A token another app uses, such as X-Monitor's, can instead be declared in the config's `tokens` list (the NixOS
+module's `tokens` option): each entry has a `name`, the `read` scope, which reads like a viewer and acts on nothing, and
+its secret as `token_file` or `token_hash` (`sha256:<hex>`). Removing it from the config ends it.
+
 ## MCP
 
 `/api/mcp` offers X-Nix to AI clients as MCP tools: listing and reading hosts, flakes, deployments, caches, fleet runs,

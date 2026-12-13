@@ -30,7 +30,7 @@ signed delivery sent again within a day, by the forge retrying or by anyone who 
 ## Monitoring
 
 A monitoring app reads what X-Nix already knows rather than evaluating the flake again, with a read-only token
-(`Authorization: Bearer xn_…`):
+(`Authorization: Bearer xn_…`), such as one [declared in the config](/user/users-and-access/#tokens):
 
 - `GET /api/drift` answers, for each deployment, whether its host runs the system its flake evaluates to. `state` is
   `in_sync`, `drifted`, `evaluating` (a fresh evaluation runs or is due first), `eval_failed`, `unavailable` (the host,

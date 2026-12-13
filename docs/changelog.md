@@ -19,6 +19,7 @@ version.
 - feat(deployment): let a deployment, or the fleet for every deployment, keep automatic switches to maintenance windows of days and times of day in the server's or a configured time zone, a due switch waiting for the next window with the page saying when it opens
 - feat(server): read the config file again on SIGHUP, which systemctl reload sends, applying every setting of the hosts, flakes, deployments and caches already there and the fleet's at once, and logging each change that waits for a restart
 - feat(auth): add an operator role, between viewer and admin, that may refresh, update flakes, build, switch, roll back, reboot, wake and stop jobs and fleet runs, but not pin, provision, download or manage users, tokens and backups
+- feat(tokens): declare read-only tokens in the config's `tokens` list, so another app such as X-Monitor reads X-Nix with a token kept in a file
 - test(nix): run NixOS VM tests in the flake's checks and in CI: the server's health and readiness, an agent on another host dialling in over TLS and outliving a server restart, and a guarded switch rolled back on a failing health check and kept once it passes
 - test: raise the coverage floor to 92% of lines, 89% of statements, 87% of functions and 84% of branches
 - fix(server): close a server stopped before its services started, rather than failing on the webhook it does not have yet

@@ -66,7 +66,7 @@ let
     deployments = lib.mapAttrsToList (id: settings: { inherit id; } // settings) cfg.deployments;
     caches = lib.mapAttrsToList (id: settings: { inherit id; } // settings) cfg.caches;
     inherit provisioning;
-    inherit (cfg) fleet notifications;
+    inherit (cfg) fleet notifications tokens;
   });
 
   agent_enabled = config.services ? x-nix-agent && config.services.x-nix-agent.enable;
@@ -336,6 +336,23 @@ in
         Where X-Nix sends notifications, such as of a job running well past its time: `ntfy`, `webhook`
         or `apprise` channels with the settings README.md lists. A `*_file` secret must be readable by
         the x-nix user; an apprise channel needs `pkgs.apprise` in `path`.
+      '';
+    };
+
+    tokens = mkOption {
+      type = types.listOf json.type;
+      default = [ ];
+      example = [
+        {
+          name = "x-monitor";
+          scope = "read";
+          token_file = "/var/lib/x-nix-tokens/x-monitor";
+        }
+      ];
+      description = ''
+        Tokens declared here rather than made on the Account page, for another app such as a monitor: each has a
+        `name`, the `read` scope (a read-only viewer) and its secret as `token_file`, a file the x-nix user can read,
+        or `token_hash` (`sha256:<hex>`). They never expire, and changing the list restarts the server.
       '';
     };
 
