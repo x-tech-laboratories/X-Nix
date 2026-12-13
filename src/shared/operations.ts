@@ -343,6 +343,9 @@ export interface CacheTarget {
   link: string | null;
   // The closure list kept beside the link once the target is kept only in the cache.
   list: string | null;
+  // The file name, under the pushed folder, of the closure the cache last held all of, so a later check asks only about
+  // what changed since.
+  memo: string;
 }
 
 export interface CacheSettings extends NixSettings {
@@ -504,6 +507,9 @@ export function show_argv(argv: Argv): string {
 
 // The variable naming where switch folders go, set by the agent to a folder of its own state that no other user can reach.
 export const switch_folders_variable = "X_NIX_SWITCH_FOLDERS";
+
+// The folder where a cache check remembers each target's closure the cache last held all of; none keeps no memory.
+export const pushed_folder_variable = "X_NIX_PUSHED_FOLDER";
 
 // Where switches kept their folders before they moved into the agent's state, and where they go when it names none.
 export const shared_watch_folder_parent = "/tmp";

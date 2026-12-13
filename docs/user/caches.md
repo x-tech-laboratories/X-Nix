@@ -19,6 +19,12 @@ fetches a remote flake once and evaluates every target from that one commit, so 
 before reads each system from nix's evaluation cache instead of evaluating it again (see
 [What an evaluation costs](/user/deployments/#what-an-evaluation-costs)).
 
+The check works on what changed. Each host remembers, for every target, the closure the cache last held all of. A
+target whose system is unchanged since then is not walked or asked about again, and of a changed system only the paths
+the remembered closure lacked are asked about, so a one-line change costs a query of the few paths it made. Once a day
+since the cache was last asked about a whole closure, the next check asks about all of it again, which catches paths
+the cache has since collected. The memory lives in the agent's state folder, under `pushed`.
+
 Each target is:
 
 - **built and pushed**, when the cache holds its whole closure;

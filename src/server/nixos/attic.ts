@@ -76,7 +76,7 @@ function target_of(settings: CacheSettings, name: string): CacheTarget {
   const link = build_link(settings, name);
   // A target named in drop_pushed is kept only in the cache once pushed, judged by the closure list beside its root.
   const kept = link !== null && settings.drop_pushed.includes(name);
-  return { name, installable, attribute, link, list: kept ? `${link}.closure` : null };
+  return { name, installable, attribute, link, list: kept ? `${link}.closure` : null, memo: `${settings.id}-${name}`.replace(/[^A-Za-z0-9._-]/g, "_") };
 }
 
 // The spec of an operation that builds, whose nix prints its structured log with build_progress, so its job shows a tree.

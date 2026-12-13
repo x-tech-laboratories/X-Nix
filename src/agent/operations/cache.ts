@@ -17,7 +17,7 @@ import { spawn } from "node:child_process";
 import { whole_lines } from "@x-tech-laboratories/x-app-agent/programs";
 
 import {
-  flake_report_name, fresh_lookup, missing_tool_exit_code, nix_string, report_mark, type CacheBuildAllOperation, type CacheBuildOperation, type CacheCheckOperation,
+  flake_report_name, fresh_lookup, missing_tool_exit_code, nix_string, pushed_folder_variable, report_mark, type CacheBuildAllOperation, type CacheBuildOperation, type CacheCheckOperation,
   type CachePushOperation, type CacheSettings, type CacheTarget,
 } from "../../shared/operations.ts";
 import { marker, on_path, person_command, type Context } from "../programs.ts";
@@ -52,11 +52,61 @@ async function evaluate_target(context: Context, cache: CacheSettings, target: C
   return result.stdout.trim();
 }
 
+// ── Memory of what the cache holds ───────────────────────────────────────────
+
+// How long a check may go on trusting what it remembers before asking the cache about a whole closure again, which
+// catches paths the cache has since collected.
+const full_check_seconds = 24 * 60 * 60;
+
+// The closure the cache last held all of: its store path, when the cache was last asked about all of it, and its paths.
+interface Pushed {
+  out: string;
+  checked_at: number;
+  own: string[];
+}
+
+function pushed_file(target: CacheTarget): string | null {
+  const folder = process.env[pushed_folder_variable];
+  return folder ? join(folder, target.memo) : null;
+}
+
+// What is remembered for the target, when a whole check of it is recent enough to trust.
+function read_pushed(target: CacheTarget, now: number): Pushed | null {
+  const file = pushed_file(target);
+  if (file === null) return null;
+  const [out, checked_at, ...own] = read_lines(file);
+  const at = Number(checked_at);
+  if (out === undefined || !Number.isFinite(at) || now - at > full_check_seconds) return null;
+  return { out, checked_at: at, own };
+}
+
+function write_pushed(target: CacheTarget, pushed: Pushed): void {
+  const file = pushed_file(target);
+  if (file === null) return;
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(`${file}.tmp`, [pushed.out, String(pushed.checked_at), ...pushed.own].map((line) => `${line}\n`).join(""));
+  renameSync(`${file}.tmp`, file);
+}
+
+// ── Inspecting ───────────────────────────────────────────────────────────────
+
 // Reports what the cache holds of the closure at `out`, dropping the build root of a target kept only in the cache.
+// A closure the cache held all of at the last check is not asked about again, and of a changed one only the paths that
+// closure lacked are, until a day has passed since the cache was last asked about a whole closure.
 async function inspect(context: Context, cache: CacheSettings, target: CacheTarget, out: string): Promise<void> {
+  const now = Math.floor(Date.now() / 1000);
+  const pushed = read_pushed(target, now);
   const local = await context.program(context, [...cache.nix, "path-info", out], { stdout: "drop", stderr: "drop" });
   let own: string[];
+  let built = true;
   const listed = target.list === null ? [] : read_lines(target.list);
+  if (pushed !== null && pushed.out === out && (local.exit_code === 0 || listed[0] === out)) {
+    // Unchanged since the cache held all of it: nothing to walk or ask.
+    report(context, target.name, "built", "1");
+    if (local.exit_code !== 0) report(context, target.name, "local", "0");
+    report(context, target.name, "own", String(pushed.own.length));
+    return;
+  }
   if (local.exit_code === 0) {
     report(context, target.name, "built", "1");
     own = await own_paths(context, cache, out);
@@ -67,20 +117,28 @@ async function inspect(context: Context, cache: CacheSettings, target: CacheTarg
     own = listed.slice(1);
   } else {
     report(context, target.name, "built", "0");
+    built = false;
     own = [out];
   }
   report(context, target.name, "own", String(own.length));
 
-  // nix path-info fails outright on a path a binary cache lacks since Nix 2.35, where nix-store lists it.
-  const asked = await context.program(context, [nix_store(cache), ...cache.nix.slice(1), ...fresh_lookup, "--store", cache.cache_url, "--check-validity", "--print-invalid", ...own], {
-    stdout: "keep", stderr: "keep",
-  });
-  if (asked.exit_code !== 0) {
-    report(context, target.name, "cache_error", tail(asked.stderr));
-    return;
+  const held = new Set(pushed?.own ?? []);
+  const asking = own.filter((path) => !held.has(path));
+  let missing: string[] = [];
+  if (asking.length > 0) {
+    // nix path-info fails outright on a path a binary cache lacks since Nix 2.35, where nix-store lists it.
+    const asked = await context.program(context, [nix_store(cache), ...cache.nix.slice(1), ...fresh_lookup, "--store", cache.cache_url, "--check-validity", "--print-invalid", ...asking], {
+      stdout: "keep", stderr: "keep",
+    });
+    if (asked.exit_code !== 0) {
+      report(context, target.name, "cache_error", tail(asked.stderr));
+      return;
+    }
+    missing = lines(asked.stdout);
   }
-  const missing = lines(asked.stdout);
   for (const path of missing) report(context, target.name, "missing", path);
+  // A whole closure asked about restarts the day; one asked about only in part keeps the last whole check's time.
+  if (missing.length === 0 && built) write_pushed(target, { out, checked_at: pushed === null ? now : pushed.checked_at, own });
 
   // Only a root still pointing at this closure is dropped, and its list is in place before the root goes.
   if (missing.length === 0 && target.link !== null && target.list !== null && link_of(target.link) === out) {

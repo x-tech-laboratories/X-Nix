@@ -14,7 +14,7 @@ import { LocalAgent } from "@x-tech-laboratories/x-app/server/agents/local";
 import { Notifier } from "@x-tech-laboratories/x-app/server/notify/channels";
 
 import { operation_runner } from "../agent/tasks.ts";
-import { nix_string, switch_folders_variable } from "../shared/operations.ts";
+import { nix_string, pushed_folder_variable, switch_folders_variable } from "../shared/operations.ts";
 import { AgentPool } from "./agents/agent.ts";
 import { create_hub, read_server_key, ServerKeyError, server_key_view, type Hub } from "./agents/hub.ts";
 
@@ -150,6 +150,7 @@ export async function nix_services(
   // The server's own host is served by the built-in agent, whose long runs keep their output under the state folder, or
   // by an agent of its own, so the server that answers the web needs no sudo.
   if (settings.local_agent) process.env[switch_folders_variable] ||= join(resolve(state_directory), "agent", "switches");
+  if (settings.local_agent) process.env[pushed_folder_variable] ||= join(resolve(state_directory), "agent", "pushed");
   const local_agent = settings.local_agent ? new LocalAgent(join(state_directory, "agent"), { runner: operation_runner }) : null;
   const agents = new AgentPool(server_name, local_agent);
   agents.set_wake(config.wake_on_lan, config.keep_awake);

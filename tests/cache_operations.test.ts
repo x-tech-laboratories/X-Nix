@@ -11,6 +11,7 @@ import { cache_build, cache_build_all, cache_check, cache_push, nix_store } from
 import { announce_marker_token, type Context, type ProgramResult, type RunProgram, type StreamUse } from "../src/agent/programs.ts";
 import { cache_settings, type CacheSettings } from "../src/server/config.ts";
 import { build_all_operation, build_operation, check_operation, parse_report, push_operation } from "../src/server/nixos/attic.ts";
+import { pushed_folder_variable } from "../src/shared/operations.ts";
 import type { CacheBuildAllOperation, CacheBuildOperation, CacheCheckOperation, CachePushOperation, CacheSettings as CacheSpec } from "../src/shared/operations.ts";
 
 const alpha = `/nix/store/${"a".repeat(32)}-nixos-system-Alpha`;
@@ -190,6 +191,60 @@ describe("kept only in the cache", () => {
     const older = await check_alpha(false, "", null, `${beta}\n${beta}\n`);
     expect(older.facts.built).toBe("0");
     expect(older.facts.local).toBeUndefined();
+  });
+});
+
+describe("remembered closures", () => {
+  const dep2 = "/nix/store/ffff-dep2";
+
+  // Checks Alpha with a pushed folder, evaluating to `out` with the closure `closure`, the cache lacking `missing`.
+  async function check_with(folder: string, out: string, closure: string[], missing: string[] = []) {
+    const ran = scripted((argv) => {
+      if (has(argv, "eval")) return { stdout: out };
+      if (has(argv, "--print-invalid")) return { stdout: missing.filter((path) => argv.includes(path)).map((path) => `${path}\n`).join("") };
+      if (has(argv, "-r")) return { stdout: closure.map((path) => `${path}\n`).join("") };
+      if (has(argv, "path-info")) return { exit_code: 0 };
+      return undefined;
+    });
+    const before = process.env[pushed_folder_variable];
+    process.env[pushed_folder_variable] = folder;
+    try {
+      await cache_check(ran.context, check_of());
+    } finally {
+      if (before === undefined) delete process.env[pushed_folder_variable];
+      else process.env[pushed_folder_variable] = before;
+    }
+    const asked = ran.calls.find((argv) => argv.includes("--print-invalid"));
+    return { facts: parse_report(ran.output(), null).targets.get("Alpha")!, calls: ran.calls, asked: asked?.slice(asked.indexOf("--print-invalid") + 1) ?? null };
+  }
+
+  it("asks nothing about a closure the cache held all of at the last check", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-nix-pushed-"));
+    const first = await check_with(folder, alpha, [alpha, dep]);
+    expect(first.asked).toEqual([alpha, dep]);
+
+    const again = await check_with(folder, alpha, [alpha, dep]);
+    expect(again.asked).toBeNull();
+    expect(again.calls.some((argv) => argv.includes("-r"))).toBe(false);
+    expect(again.facts).toEqual({ target: alpha, built: "1", own: "2", missing: [] });
+  });
+
+  it("asks only about the paths a changed closure adds", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-nix-pushed-"));
+    await check_with(folder, alpha, [alpha, dep]);
+    const changed = await check_with(folder, beta, [beta, dep, dep2], [dep2]);
+    expect(changed.asked).toEqual([beta, dep2]);
+    expect(changed.facts.missing).toEqual([dep2]);
+  });
+
+  it("remembers nothing while paths are missing, and asks about the whole closure after a day", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-nix-pushed-"));
+    await check_with(folder, alpha, [alpha, dep], [dep]);
+    expect(existsSync(join(folder, "fleet-Alpha"))).toBe(false);
+
+    writeFileSync(join(folder, "fleet-Alpha"), `${alpha}\n${Math.floor(Date.now() / 1000) - 2 * 24 * 60 * 60}\n${alpha}\n${dep}\n`);
+    const stale = await check_with(folder, alpha, [alpha, dep]);
+    expect(stale.asked).toEqual([alpha, dep]);
   });
 });
 
