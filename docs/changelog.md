@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-13
 
+- test(nix): reload the server in the agent VM test, checking that it reads its config again without restarting
 - test: raise the coverage floor to 90% of statements
 - feat(web): tell every chart in words for a screen reader, as a table of its readings or a line's latest, lowest and highest, open the map as a list of its boxes and lines, give a colour-only status its word, and name the row in each repeated row button
 - feat(fleet): let an admin freeze the whole fleet with a reason, holding every automatic switch and skipping scheduled Builds, Build alls, flake updates, input checks and push updates until thawed, with a banner over every page, a note in each deployment's history and a metric
