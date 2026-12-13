@@ -151,7 +151,7 @@ and on the server, `wake_on_lan.screen_off = "sudo -n -u phone-user /run/current
 | `wake_on_lan`  | none                  | Its MAC address, or the Wake-on-LAN settings above.               |
 | `keep_awake`   | `true` with `wake_on_lan` | Hold off sleep on the host through every job.                 |
 | `interval`     | `5m`                  | How often the store and boot entries are read.                    |
-| `job_poll`     | `30s`                 | How often a running collection is read.                           |
+| `job_poll`     | `30s`                 | How often a running collection is read. New output and the run's end are read at once.                           |
 | `require_sudo` | `true`                | Run switch, rollback, reboot, Collect Garbage, Set next boot and `post_switch` under `sudo -n`. |
 | `gc`           | the defaults above    | How the Nix store is watched, or `false` to leave it alone.       |
 | `boot`         | `true`                | Read the boot entries, and let the Boot tab set the next boot.    |

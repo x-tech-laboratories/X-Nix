@@ -10,7 +10,7 @@ import { join, resolve } from "node:path";
 import { AgentConfigError, read_server_keys_file, start_agent } from "./agent.ts";
 import { parse_pull_settings, PullConfigError, type PullSettings } from "./pull.ts";
 import { parse_run_unit_settings, run_unit, run_unit_file_variable, RunUnitConfigError, type RunUnitSettings } from "./tasks.ts";
-import { switch_folders_variable } from "../shared/operations.ts";
+import { pushed_folder_variable, switch_folders_variable } from "../shared/operations.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 
@@ -77,6 +77,7 @@ try {
   const state_directory = process.env.X_NIX_AGENT_STATE_DIR || "state";
   // Switches keep their watchdog's folder in the agent's own state, which its runs and watchdogs inherit.
   process.env[switch_folders_variable] ||= join(resolve(state_directory), "switches");
+  process.env[pushed_folder_variable] ||= join(resolve(state_directory), "pushed");
   const unit = run_unit_settings();
   const agent = start_agent({
     url: required("X_NIX_AGENT_URL"),
