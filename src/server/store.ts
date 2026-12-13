@@ -34,6 +34,10 @@ export interface Job {
   live: string | null;
   // How many bytes of the run's output have been copied into the job.
   output_offset: number;
+  // How long the job's output is, in characters as JavaScript counts them, and how many times its middle was cut, which
+  // moves what follows; a page that reads the output from where it left off starts again when the count changes.
+  output_length: number;
+  output_cuts: number;
   // What started it: a person, a schedule, or an automatic switch.
   trigger: string;
   started_epoch: number;
@@ -42,6 +46,12 @@ export interface Job {
 
 export interface JobWithOutput extends Job {
   output: string;
+}
+
+// A job with its output from a point on.
+export interface JobWithOutputFrom extends JobWithOutput {
+  // Where the output given starts in the job's whole output.
+  output_from: number;
 }
 
 // A file a build made, from its Hydra build products.
@@ -247,9 +257,28 @@ const migrations: MigrationStep[] = [
     `INSERT OR IGNORE INTO sample_hours (owner_id, metric, hour, total, count) SELECT owner_id, metric, epoch - epoch % 3600, SUM(value), COUNT(*)
       FROM samples WHERE metric NOT IN ('collection_freed_bytes') GROUP BY owner_id, metric, epoch - epoch % 3600`,
   ],
+  // A job's output is kept as the pieces it was added in, each at where it starts, so adding one writes only it rather than
+  // the whole output again, and a page can read on from where it left off.
+  (database: SqlDatabase) => {
+    database.exec(`CREATE TABLE job_output (
+      job_id INTEGER NOT NULL,
+      start INTEGER NOT NULL,
+      text TEXT NOT NULL,
+      PRIMARY KEY (job_id, start)
+    )`);
+    database.exec("ALTER TABLE jobs ADD COLUMN output_length INTEGER NOT NULL DEFAULT 0");
+    database.exec("ALTER TABLE jobs ADD COLUMN output_cuts INTEGER NOT NULL DEFAULT 0");
+    const insert = database.prepare("INSERT INTO job_output (job_id, start, text) VALUES (?, 0, ?)");
+    const length = database.prepare("UPDATE jobs SET output_length = ? WHERE id = ?");
+    for (const row of database.prepare("SELECT id, output FROM jobs WHERE output != ''").all() as { id: number; output: string }[]) {
+      insert.run(row.id, row.output);
+      length.run(row.output.length, row.id);
+    }
+    database.exec("ALTER TABLE jobs DROP COLUMN output");
+  },
 ];
 
-const job_columns = "id, deployment_id, kind, command, agent, run_id, state, exit_code, error, progress, live, output_offset, trigger, started_epoch, finished_epoch";
+const job_columns = "id, deployment_id, kind, command, agent, run_id, state, exit_code, error, progress, live, output_offset, output_length, output_cuts, trigger, started_epoch, finished_epoch";
 
 // The agent key of a host X-Nix installed, accepted beside the keys the config declares.
 export interface ProvisionedAgent {
@@ -394,15 +423,33 @@ export class Store {
   append_output(job_id: number, text: string, output_offset: number | null = null): void {
     if (text === "" && output_offset === null) return;
     const progress = text.split("\n").map((line) => line.trim()).filter(Boolean).pop()?.slice(0, 200) ?? null;
-    const stored = this.statement("SELECT length(output) AS length FROM jobs WHERE id = ?").get(job_id) as { length: number } | undefined;
-    if (stored !== undefined && stored.length + text.length > max_job_output_length) {
-      const { output } = this.statement("SELECT output FROM jobs WHERE id = ?").get(job_id) as { output: string };
-      this.run(`UPDATE jobs SET output = ?, progress = COALESCE(?, progress), output_offset = COALESCE(?, output_offset) WHERE id = ?`,
-        cut_output(output + text), progress, output_offset, job_id);
+    const stored = this.statement("SELECT output_length FROM jobs WHERE id = ?").get(job_id) as { output_length: number } | undefined;
+    if (stored === undefined) return;
+    if (stored.output_length + text.length > max_job_output_length) {
+      const output = cut_output(this.output_from(job_id, 0) + text);
+      this.statement("DELETE FROM job_output WHERE job_id = ?").run(job_id);
+      this.statement("INSERT INTO job_output (job_id, start, text) VALUES (?, 0, ?)").run(job_id, output);
+      this.run(`UPDATE jobs SET output_length = ?, output_cuts = output_cuts + 1, progress = COALESCE(?, progress),
+        output_offset = COALESCE(?, output_offset) WHERE id = ?`, output.length, progress, output_offset, job_id);
       return;
     }
-    this.run(`UPDATE jobs SET output = output || ?, progress = COALESCE(?, progress),
-      output_offset = COALESCE(?, output_offset) WHERE id = ?`, text, progress, output_offset, job_id);
+    if (text !== "") this.statement("INSERT INTO job_output (job_id, start, text) VALUES (?, ?, ?)").run(job_id, stored.output_length, text);
+    this.run(`UPDATE jobs SET output_length = output_length + ?, progress = COALESCE(?, progress),
+      output_offset = COALESCE(?, output_offset) WHERE id = ?`, text.length, progress, output_offset, job_id);
+  }
+
+  // The job's output from a point on, in characters as JavaScript counts them.
+  private output_from(job_id: number, from: number): string {
+    const pieces = this.statement(`SELECT start, text FROM job_output WHERE job_id = ?
+      AND start >= COALESCE((SELECT MAX(start) FROM job_output WHERE job_id = ? AND start <= ?), 0) ORDER BY start`).all(job_id, job_id, from) as { start: number; text: string }[];
+    const whole = pieces.map((piece) => piece.text).join("");
+    return pieces.length === 0 ? "" : whole.slice(Math.max(0, from - pieces[0].start));
+  }
+
+  // The last characters of the job's output, for a look at what it said last without reading it all.
+  output_tail(job_id: number, length: number): string {
+    const row = this.statement("SELECT output_length FROM jobs WHERE id = ?").get(job_id) as { output_length: number } | undefined;
+    return row === undefined ? "" : this.output_from(job_id, Math.max(0, row.output_length - length));
   }
 
   // For a job whose run has not started yet, such as a switch waiting on the build of the system it activates.
@@ -428,8 +475,17 @@ export class Store {
   }
 
   job(job_id: number): JobWithOutput | null {
-    const row = this.statement(`SELECT ${job_columns}, output FROM jobs WHERE id = ?`).get(job_id);
-    return (row as unknown as JobWithOutput | undefined) ?? null;
+    const row = this.statement(`SELECT ${job_columns} FROM jobs WHERE id = ?`).get(job_id) as unknown as Job | undefined;
+    return row === undefined ? null : { ...row, output: this.output_from(job_id, 0) };
+  }
+
+  // The job with its output from a point on, or whole when the point is past its end or its middle was cut since the
+  // count of cuts given, so a page that read the output up to there adds only what is new.
+  job_from(job_id: number, from: number, cuts: number): JobWithOutputFrom | null {
+    const row = this.statement(`SELECT ${job_columns} FROM jobs WHERE id = ?`).get(job_id) as unknown as Job | undefined;
+    if (row === undefined) return null;
+    const output_from = cuts === row.output_cuts && from >= 0 && from <= row.output_length ? Math.trunc(from) : 0;
+    return { ...row, output: this.output_from(job_id, output_from), output_from };
   }
 
   // The newest job for a long run, whoever owns it.
@@ -649,12 +705,14 @@ export class Store {
   // one of the kept ids names, answering how many went.
   prune_jobs(limits: PruneLimits, kept_ids: Iterable<number>): number {
     const lasting = limits.lasting_kinds.map(() => "?").join(", ") || "NULL";
-    return Number(this.run(`DELETE FROM jobs WHERE state != 'running' AND COALESCE(finished_epoch, started_epoch) < ?
+    const pruned = Number(this.run(`DELETE FROM jobs WHERE state != 'running' AND COALESCE(finished_epoch, started_epoch) < ?
       AND kind NOT IN (${lasting})
       AND id NOT IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY deployment_id, kind ORDER BY id DESC) AS position FROM jobs) WHERE position <= ?)
       AND id NOT IN (SELECT job_id FROM builds)
       AND id NOT IN (SELECT value FROM json_each(?))`,
     limits.before_epoch, ...limits.lasting_kinds, limits.kept_per_kind, JSON.stringify([...kept_ids])).changes);
+    if (pruned > 0) this.statement("DELETE FROM job_output WHERE job_id NOT IN (SELECT id FROM jobs)").run();
+    return pruned;
   }
 
   // Deletes events older than the limit beyond the newest kept of each owner, answering how many went.

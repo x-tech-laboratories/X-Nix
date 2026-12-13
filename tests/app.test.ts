@@ -1,5 +1,5 @@
 import { connect } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 
 import { sample_bucket_seconds, type CacheView, type DeploymentView, type FlakeView, type HealthAnswer, type HostView } from "../src/server/app.ts";
@@ -11,7 +11,9 @@ import { Flake } from "../src/server/flake.ts";
 import type { Host } from "../src/server/host.ts";
 import { Poller } from "../src/server/poller.ts";
 import { stop_overdue_rollbacks, type AgentRunView } from "../src/server/runs.ts";
+import { max_job_output_length } from "../src/server/store.ts";
 import { switch_mark } from "../src/shared/operations.ts";
+import { job_loader } from "../src/web/views/jobs.tsx";
 import { clock, FakeAgent, generations_result, make_deployment, metadata, result, type Harness } from "./fake_agent.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
@@ -169,6 +171,37 @@ describe("/api/fleet/select", () => {
 });
 
 // ── Jobs ─────────────────────────────────────────────────────────────────────
+
+describe("/api/jobs/:id", () => {
+  it("answers only the output after a point, which the job page adds to what it has, and the whole again after a cut", async () => {
+    const harness = make_deployment();
+    const id = harness.store.create_job({ deployment_id: "host-deploy", kind: "build", command: "{}", agent: null, run_id: null, trigger: "manual", started_epoch: 1 });
+    harness.store.append_output(id, "one\n");
+    const { inject } = await start_app(harness);
+
+    expect((await inject("GET", `/api/jobs/${id}?from=2&cuts=0`)).json()).toMatchObject({ output: "e\n", output_from: 2, output_length: 4 });
+    expect((await inject("GET", `/api/jobs/${id}?from=2&cuts=1`)).json()).toMatchObject({ output: "one\n", output_from: 0 });
+
+    const requested: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      requested.push(url);
+      const answer = await inject("GET", url);
+      return new Response(answer.body, { status: answer.statusCode, headers: { "content-type": "application/json" } });
+    });
+    try {
+      const load = job_loader(id);
+      expect((await load()).output).toBe("one\n");
+      harness.store.append_output(id, "two\n");
+      expect((await load()).output).toBe("one\ntwo\n");
+      harness.store.append_output(id, "x".repeat(max_job_output_length));
+      const cut = await load();
+      expect(cut.output).toBe(harness.store.job(id)!.output);
+      expect(requested).toEqual([`/api/jobs/${id}`, `/api/jobs/${id}?from=4&cuts=0`, `/api/jobs/${id}?from=8&cuts=0`]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe("/api/jobs/:id/stop", () => {
   it("stops a running job's run, and the job fails as stopped by whoever asked", async () => {

@@ -835,8 +835,11 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     });
   });
 
-  app.get<{ Params: { id: string } }>("/api/jobs/:id", async (request, reply) => {
-    const job = store.job(Number(request.params.id));
+  // A job with its whole output, or with ?from=<characters>&cuts=<count> only what follows the output a page already has,
+  // or the whole again when the middle was cut since; output_from says where the output given starts.
+  app.get<{ Params: { id: string }; Querystring: { from?: string; cuts?: string } }>("/api/jobs/:id", async (request, reply) => {
+    const id = Number(request.params.id);
+    const job = request.query.from === undefined ? store.job_from(id, 0, 0) : store.job_from(id, Number(request.query.from) || 0, Number(request.query.cuts) || 0);
     return job ?? reply.code(404).send({ error: "No such job" });
   });
 

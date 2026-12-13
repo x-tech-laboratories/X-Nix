@@ -46,10 +46,26 @@ export function JobsView({ show_evaluations }: { show_evaluations: boolean }) {
 
 // ── One job ──────────────────────────────────────────────────────────────────
 
+// Loads a job, asking only for the output that follows what was loaded before when there was some, and adds it on.
+export function job_loader(id: number): (fresh?: boolean) => Promise<JobWithOutput> {
+  let known: JobWithOutput | null = null;
+  return async (fresh = false) => {
+    const query = known === null || fresh ? "" : `?from=${known.output_length}&cuts=${known.output_cuts}`;
+    const loaded = await api<JobWithOutput>(`/api/jobs/${id}${query}`);
+    if (loaded.output_from === 0) known = loaded;
+    // Output that continues what another load, finished meanwhile, no longer has is fetched whole instead.
+    else if (known === null || known.output_cuts !== loaded.output_cuts || known.output.length < loaded.output_from) known = await api<JobWithOutput>(`/api/jobs/${id}`);
+    else known = { ...loaded, output: known.output.slice(0, loaded.output_from) + loaded.output, output_from: 0 };
+    return known;
+  };
+}
+
 export function JobView({ id }: { id: number }) {
-  // A finished job's output no longer changes, so its page stops fetching it again.
+  // A finished job's output no longer changes, so its page stops fetching it again; a running one's page fetches only
+  // the output added since, rather than all of it on every change.
   const [finished, set_finished] = useState(false);
-  const job = use_resource(() => api<JobWithOutput>(`/api/jobs/${id}`), [id], finished ? {} : live);
+  const load = useMemo(() => job_loader(id), [id]);
+  const job = use_resource(() => load(), [id], finished ? {} : live);
   const state = job.data?.state;
   useEffect(() => {
     if (state !== undefined) set_finished(state !== "running");

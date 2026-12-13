@@ -45,6 +45,27 @@ describe("a job's output", () => {
     expect(cut).toBe(`${"a".repeat(kept_output_head_length)}\n${output_cut_line}${"a".repeat(kept_output_tail_length)}`);
     expect(cut_output(`${cut}${"b".repeat(100)}`).split(output_cut_line)[0]).toBe(`${"a".repeat(kept_output_head_length)}\n`);
   });
+  it("is kept in the pieces it came in, read on from where a page left off until a cut moves it", () => {
+    const store = new Store(":memory:");
+    const id = finished_job(store, "web", "build", now, "running");
+    store.append_output(id, "one\n");
+    store.append_output(id, "", 5);
+    store.append_output(id, "two\nthr");
+    store.append_output(id, "ee\n");
+
+    expect(store.job(id)).toMatchObject({ output: "one\ntwo\nthree\n", output_length: 14, output_cuts: 0, output_offset: 5 });
+    expect(store.job_from(id, 6, 0)).toMatchObject({ output: "o\nthree\n", output_from: 6 });
+    expect(store.job_from(id, 14, 0)).toMatchObject({ output: "", output_from: 14 });
+    expect(store.job_from(id, 15, 0)).toMatchObject({ output: "one\ntwo\nthree\n", output_from: 0 });
+    expect(store.output_tail(id, 3)).toBe("ee\n");
+    expect(store.sql.prepare("SELECT COUNT(*) AS pieces FROM job_output WHERE job_id = ?").get(id)).toEqual({ pieces: 3 });
+
+    store.append_output(id, "x".repeat(max_job_output_length));
+    const cut = store.job(id)!;
+    expect(cut.output_cuts).toBe(1);
+    expect(cut.output_length).toBe(cut.output.length);
+    expect(store.job_from(id, 6, 0)).toMatchObject({ output_from: 0, output: cut.output });
+  });
 });
 
 // ── Pruning ──────────────────────────────────────────────────────────────────
@@ -60,6 +81,7 @@ describe("pruning the history", () => {
     const old_build = finished_job(store, "web", "build", old);
     const recent = finished_job(store, "web", "eval", now - day);
     const install = finished_job(store, "new-host", "install", old);
+    for (const id of [old_evaluations[0], recent]) store.append_output(id, "said something\n");
 
     const counts = prune_history(store, retention, now);
 
@@ -68,6 +90,8 @@ describe("pruning the history", () => {
     expect(store.job(old_evaluations[0])).toBeNull();
     expect(store.job(old_evaluations.at(-1)!)).not.toBeNull();
     for (const kept of [running, old_build, recent, install]) expect(store.job(kept)).not.toBeNull();
+    // A deleted job's output goes with it.
+    expect(store.sql.prepare("SELECT job_id FROM job_output").all()).toEqual([{ job_id: recent }]);
   });
 
   it("keeps every job a state, a reading, a fleet run, a build or an agent key names", () => {
@@ -162,7 +186,11 @@ describe("an existing database", () => {
     const path = old_database();
     const store = new Store(path);
     try {
-      expect(store.job_by_run("run-1")).toMatchObject({ deployment_id: "web", live: null });
+      expect(store.job_by_run("run-1")).toMatchObject({ deployment_id: "web", live: null, output_length: 5 });
+      // Its output moved into pieces, and goes on from there.
+      const id = store.job_by_run("run-1")!.id;
+      store.append_output(id, "more\n");
+      expect(store.job(id)?.output).toBe("done\nmore\n");
       const plan = store.sql.prepare("EXPLAIN QUERY PLAN SELECT id FROM jobs WHERE run_id = ? ORDER BY id DESC LIMIT 1").all("run-1") as { detail: string }[];
       expect(plan.map((row) => row.detail).join(" ")).toContain("jobs_by_run");
       // The hours of the readings kept before are filled in, and new readings add to them.
