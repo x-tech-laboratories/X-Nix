@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- fix(provisioning): keep install jobs and events under an install: owner, apart from a deployment, flake or cache of the host's name
 - test: raise the coverage floor to 63% of functions and 69% of branches
 - fix(overdue): forget jobs that ended, and log a look for overdue jobs that fails rather than ending the server
 - fix(provisioning): keep media built for no deployment under a media: owner, apart from a deployment, flake or cache of the configuration's name
