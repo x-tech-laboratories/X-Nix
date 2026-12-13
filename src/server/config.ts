@@ -311,15 +311,18 @@ export function worse(first: Status, second: Status): Status {
 
 // ── Reading ──────────────────────────────────────────────────────────────────
 
-export function load_config(path: string, own_host = hostname()): Config {
+// The config file as JSON, an object of keys; the base app reads the same file for its own keys.
+export function read_config_file(path: string): Record<string, unknown> {
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
     throw new ConfigError(`Could not read the config at ${path}: ${(error as Error).message}`);
   }
-  return parse_config(raw, own_host);
+  if (raw !== null && (typeof raw !== "object" || Array.isArray(raw))) throw new ConfigError(`The config at ${path} must be a JSON object`);
+  return (raw ?? {}) as Record<string, unknown>;
 }
+
 
 // Reads the whole config; a deployment naming no host is on own_host, the server's own.
 export function parse_config(raw: unknown, own_host = hostname()): Config {
@@ -360,11 +363,18 @@ export function parse_config(raw: unknown, own_host = hostname()): Config {
   const every_host = [...hosts.values()];
   return {
     hosts: every_host, flakes, deployments: parsed, caches: parsed_caches, provisioning: provisioning_settings(values.provisioning),
-    agents: new Map(every_host.filter((host) => host.agent_key !== null).map((host) => [host.id, host.agent_key!])),
-    wake_on_lan: new Map(every_host.filter((host) => host.wake !== null).map((host) => [host.id, host.wake!])),
-    keep_awake: new Set(every_host.filter((host) => host.keep_awake).map((host) => host.id)),
+    ...host_lookups(every_host),
     fleet: fleet_settings(values.fleet),
     notifications: notification_channels(values.notifications),
+  };
+}
+
+// Each host's agent key, how it is woken and whether it keeps awake, by its id.
+export function host_lookups(hosts: HostSettings[]): Pick<Config, "agents" | "wake_on_lan" | "keep_awake"> {
+  return {
+    agents: new Map(hosts.filter((host) => host.agent_key !== null).map((host) => [host.id, host.agent_key!])),
+    wake_on_lan: new Map(hosts.filter((host) => host.wake !== null).map((host) => [host.id, host.wake!])),
+    keep_awake: new Set(hosts.filter((host) => host.keep_awake).map((host) => host.id)),
   };
 }
 

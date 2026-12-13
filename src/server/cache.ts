@@ -60,7 +60,8 @@ const action_words: Record<CacheActionId, string> = { build: "Build", push: "Pus
 // ── Cache ────────────────────────────────────────────────────────────────────
 
 export class Cache {
-  readonly settings: CacheSettings;
+  // Replaced as a whole when the config is read again.
+  settings: CacheSettings;
   private readonly store: Store;
   private readonly agents: AgentPool;
   private readonly now: () => number;

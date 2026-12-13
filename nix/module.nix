@@ -535,6 +535,8 @@ in
       }
       // {
         ExecStart = lib.getExe cfg.package;
+        # The server reads its config file again on SIGHUP, applying what changes without a restart.
+        ExecReload = "${pkgs.coreutils}/bin/kill -HUP $MAINPID";
         User = "x-nix";
         Group = "x-nix";
         StateDirectory = "x-nix";

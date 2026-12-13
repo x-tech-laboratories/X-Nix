@@ -60,7 +60,8 @@ export const reboot_settle_in_seconds = 600;
 // ── Host ─────────────────────────────────────────────────────────────────────
 
 export class Host {
-  readonly settings: HostSettings;
+  // Replaced as a whole when the config is read again.
+  settings: HostSettings;
   private readonly store: Store;
   private readonly agents: AgentPool;
   private readonly deployments: () => DeploymentSettings[];

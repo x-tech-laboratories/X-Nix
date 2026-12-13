@@ -62,7 +62,8 @@ const flake_job_kinds: Job["kind"][] = ["update"];
 // ── Flake ────────────────────────────────────────────────────────────────────
 
 export class Flake {
-  readonly settings: FlakeSettings;
+  // Replaced as a whole when the config is read again.
+  settings: FlakeSettings;
   private readonly store: Store;
   private readonly agents: AgentPool;
   private readonly on_updated: (flake: Flake) => void;

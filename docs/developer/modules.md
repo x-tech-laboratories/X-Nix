@@ -47,12 +47,13 @@ agent performs operations exactly as a remote agent does.
 | ------------------ | ------------------------------------------------------------------------------------------ |
 | `main.ts`          | Reads settings and the config, builds every object, starts the app and the timers.          |
 | `app.ts`           | Every HTTP route, the view shapes the page reads, and the change feed.                      |
-| `auth.ts`          | X-Libs accounts: declared admins from the password file, the `viewer` and `admin` roles, and which routes need which. |
+| `auth.ts`          | X-Libs accounts: declared admins from the password file, the `viewer`, `operator` and `admin` roles, and which routes need which. |
 | `canonical_paths.ts` | Refuses with 400 any request whose path is not spelled canonically, before sign-in or any route sees it. |
 | `hash_password.ts` | The `npm run hash-password` command.                                                        |
 | `mcp.ts`           | Exposes the routes as MCP tools through X-Libs' `api_spec` and MCP server.                  |
 | `webhook.ts`       | The push webhook: checks the signature, debounces, evaluates, reads and updates.            |
 | `config.ts`        | Parses and checks the config file into typed settings with defaults; `Status` and `worse()`. |
+| `reload.ts`        | Applies a config read again on SIGHUP to the running parts, naming what waits for a restart. |
 | `store.ts`         | The SQLite tables and every query; see [Data model](/developer/data-model/).                |
 | `poller.ts`        | One timer per owner through X-App's `CyclePoller`; `refresh()` and `soon()`; when each owner's cycle last ended well and the poller last ticked. |
 | `metrics.ts`       | `/api/metrics` in Prometheus' format (X-App's `server/prometheus`) and the `/api/ready` check. |
