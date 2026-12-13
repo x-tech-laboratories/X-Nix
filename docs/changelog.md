@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- fix(cache): fail only the target whose build throws in Build all, instead of crashing the run with an unhandled rejection
 - fix(agent): keep pull reports the server acknowledged while a pull tick waited for Git, and start no pull switch once the server is back
 - fix(agent): never run a rollback when the previous system was not known as the guarded switch began
 - fix(agent): roll back a guarded switch stopped before its activation ended, with its watchdog in a systemd unit of its own that outlives the run
