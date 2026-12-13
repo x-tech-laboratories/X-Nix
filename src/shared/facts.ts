@@ -123,6 +123,7 @@ export function read_facts<Shape>(stdout: string): Shape | null {
     const value: unknown = JSON.parse(stdout);
     return typeof value === "object" && value !== null ? (value as Shape) : null;
   } catch {
+    // Output that is not JSON holds no facts.
     return null;
   }
 }

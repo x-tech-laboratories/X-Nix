@@ -199,8 +199,17 @@ describe("pull mode", () => {
       expect(puller.revision()).toBe(allow_rewind ? second_revision : first_revision);
       expect(runs.list()).toHaveLength(allow_rewind ? 1 : 0);
       expect(asked_for("merge-base")).toBe(allow_rewind ? 0 : 1);
-      if (!allow_rewind) expect(lines.at(-1)).toContain(`the deployed revision ${first_revision} is not in its history, which was rewritten`);
+      const refused = `the deployed revision ${first_revision} is not in its history, which was rewritten`;
+      expect(lines.at(-1)?.includes(refused)).toBe(!allow_rewind);
     }
+  });
+
+  it("starts its state afresh from a file that cannot be read, saying so", async () => {
+    const { puller, folder, lines } = make_puller();
+    writeFileSync(join(folder, "pull.json"), "{ cut short");
+
+    expect(puller.revision()).toBeNull();
+    expect(lines.at(-1)).toMatch(/^Could not read the pull state in .*pull\.json, so it starts afresh/);
   });
 
   it("tries again later when the revision cannot be fetched or compared", async () => {

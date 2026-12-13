@@ -256,7 +256,9 @@ export class Puller {
     try {
       const state = JSON.parse(readFileSync(this.file, "utf8")) as Partial<PullState>;
       return { revision: state.revision ?? null, records: Array.isArray(state.records) ? state.records : [], refused: state.refused ?? null };
-    } catch {
+    } catch (error) {
+      // A state that cannot be read starts afresh, losing the switches it held for the server, which the log says.
+      this.options.log(`Could not read the pull state in ${this.file}, so it starts afresh: ${(error as Error).message}`);
       return { revision: null, records: [] };
     }
   }
@@ -433,6 +435,7 @@ export class Puller {
         const size = (await this.runs.poll(record.run_id, 0, 0)).size;
         output = (await this.runs.poll(record.run_id, Math.max(0, size - report_output_limit_in_bytes))).new_output;
       } catch {
+        // Said in the report in place of the output.
         output = "The switch's output is no longer on the host.";
       }
       reports.push({ ...record, output });

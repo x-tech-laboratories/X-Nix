@@ -82,6 +82,7 @@ async function finish_unreadable(agents: AgentPool, job: Job, sink: RunSink, des
   try {
     run = (await agents.get(job.agent).runs()).find((candidate) => candidate.run_id === job.run_id);
   } catch {
+    // An agent that cannot be reached is asked again on the next follow.
     return null;
   }
   if (run === undefined || run.state === "running") {
@@ -97,7 +98,9 @@ async function finish_unreadable(agents: AgentPool, job: Job, sink: RunSink, des
   try {
     sink.append_output(`${error}\n`);
     sink.finish("failed", run.exit_code, error);
-  } catch {
+  } catch (write_error) {
+    // The job is followed again, and its failure is written to the server's log rather than lost.
+    console.error(`Could not finish job #${job.id}, whose run ended unreadable: ${write_error instanceof Error ? write_error.message : String(write_error)}`);
     return null;
   }
   try {

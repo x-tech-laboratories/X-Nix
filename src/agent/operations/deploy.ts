@@ -106,6 +106,7 @@ export function locked_url(metadata: string): string | null {
     const url: unknown = (JSON.parse(metadata) as { url?: unknown }).url;
     return typeof url === "string" && url !== "" ? url : null;
   } catch {
+    // Metadata that is not JSON names no locked URL.
     return null;
   }
 }

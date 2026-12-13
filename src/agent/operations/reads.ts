@@ -22,6 +22,7 @@ export function real(path: string): string | null {
   try {
     return realpathSync(path);
   } catch {
+    // A link that leads nowhere.
     return null;
   }
 }
@@ -31,6 +32,7 @@ export function link_target(path: string): string | null {
   try {
     return readlinkSync(path);
   } catch {
+    // No link there.
     return null;
   }
 }
@@ -40,6 +42,7 @@ function link_epoch(path: string): number | null {
   try {
     return Math.floor(lstatSync(path).mtimeMs / 1000);
   } catch {
+    // No link there.
     return null;
   }
 }
@@ -49,6 +52,7 @@ export function read_text(path: string): string | null {
   try {
     return readFileSync(path, "utf8");
   } catch {
+    // Missing or unreadable, which the caller reports.
     return null;
   }
 }
@@ -62,6 +66,7 @@ function is_link(path: string): boolean {
   try {
     return lstatSync(path).isSymbolicLink();
   } catch {
+    // Nothing there is no link.
     return false;
   }
 }
@@ -70,6 +75,7 @@ function entries(folder: string): string[] {
   try {
     return readdirSync(folder);
   } catch {
+    // A folder missing or unreadable has nothing to list.
     return [];
   }
 }
@@ -103,6 +109,7 @@ async function version_from_tool(context: Context): Promise<string | null> {
     const data = JSON.parse(result.stdout) as { nixosVersion?: unknown };
     return typeof data.nixosVersion === "string" ? data.nixosVersion : null;
   } catch {
+    // Not NixOS, or a version that prints no JSON.
     return null;
   }
 }
@@ -157,6 +164,7 @@ function filesystem(path: string): Pick<GcFields, "size_bytes" | "used_bytes" | 
     const stats = statfsSync(path);
     return { size_bytes: stats.blocks * stats.bsize, used_bytes: (stats.blocks - stats.bfree) * stats.bsize, avail_bytes: stats.bavail * stats.bsize };
   } catch {
+    // A filesystem that cannot be read reports no sizes.
     return { size_bytes: null, used_bytes: null, avail_bytes: null };
   }
 }
@@ -169,6 +177,7 @@ async function count_entries(folder: string): Promise<number | null> {
     for await (const entry of await opendir(folder, { bufferSize: 1024 })) if (!entry.name.startsWith(".")) count += 1;
     return count;
   } catch {
+    // A store that cannot be listed has no count.
     return null;
   }
 }

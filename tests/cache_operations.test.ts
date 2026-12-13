@@ -280,6 +280,17 @@ describe("build all", () => {
     expect(parse_report(ran.output(), null).targets.get("Alpha")?.build).toBe("push_failed");
   });
 
+  it("says why it could not take an evaluated job, rather than dropping it", async () => {
+    // An error that is not text, as no nix-eval-jobs sends, makes taking the job throw.
+    const { program } = fake_eval_jobs([`{"attr":"t0","error":{"msg":"odd"}}`]);
+    const ran = builds_and_inspects();
+    const operation = (build_all_operation(settings({ build_args: [], configurations: ["Alpha"], eval_jobs_bin: program })).operation as CacheBuildAllOperation);
+
+    expect(await cache_build_all(ran.context, operation)).toBe(1);
+
+    expect(ran.errors()).toMatch(/Could not take the evaluated job "t0": .*replace/);
+  });
+
   it("fails a target whose build throws, while the others go on", async () => {
     const { program } = fake_eval_jobs([
       `{"attr":"t0","drvPath":"/nix/store/aaaa-bad.drv","outputs":{"out":"${beta}"}}`,

@@ -54,7 +54,8 @@ agent performs operations exactly as a remote agent does.
 | `webhook.ts`       | The push webhook: checks the signature, debounces, evaluates, reads and updates.            |
 | `config.ts`        | Parses and checks the config file into typed settings with defaults; `Status` and `worse()`. |
 | `store.ts`         | The SQLite tables and every query; see [Data model](/developer/data-model/).                |
-| `poller.ts`        | One timer per owner through X-Libs' `CyclePoller`; `refresh()` and `soon()`.               |
+| `poller.ts`        | One timer per owner through X-App's `CyclePoller`; `refresh()` and `soon()`; when each owner's cycle last ended well and the poller last ticked. |
+| `metrics.ts`       | `/api/metrics` in Prometheus' format (X-App's `server/prometheus`) and the `/api/ready` check. |
 | `deployment.ts`    | The `Deployment` class: its cycle, actions and pin, and the job state machine its header describes. |
 | `deployment/core.ts` | The state and shared reads `Deployment` extends: evaluation, reading, pin, which host runs a job. |
 | `deployment/reading.ts` | The cycle's probe, turned with the evaluation into the reading, messages and status.     |

@@ -54,13 +54,13 @@ export async function wait_for_dependencies(
   if (job.state === "failed") return { ok: false, message: job.error ?? `Could not start the ${noun}`, job_id };
   const started = trigger === "automatic" ? `Automatic ${noun}` : capitalise(noun);
   d.store.add_event(d.id, d.now(), "info", `${started} started; ${words.first} first`);
-  return { ok: true, message: `${capitalise(words.first)} first; the ${noun} starts once ${words.then}`, job_id };
+  return { ok: true, message: `${capitalise(words.first)} first; the ${noun} starts once ${words.until}`, job_id };
 }
 
 // What a switch does first in this step, and what it waits for, as its event and answer say.
-function step_words(d: DeploymentCore, waiting: SwitchWait): { first: string; then: string } {
-  if (waiting.step === "build") return { first: `building on ${d.host_name(d.agent_for("build"))}`, then: "it is built" };
-  return { first: "waiting for the system to reach the cache", then: "it is there" };
+function step_words(d: DeploymentCore, waiting: SwitchWait): { first: string; until: string } {
+  if (waiting.step === "build") return { first: `building on ${d.host_name(d.agent_for("build"))}`, until: "it is built" };
+  return { first: "waiting for the system to reach the cache", until: "it is there" };
 }
 
 // Moves a waiting switch along: starts its step once it can, follows it, and starts the switch's own run once nothing is left.

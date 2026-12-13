@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { most_polls_per_follow } from "@x-tech-laboratories/x-app/server/runs";
 
@@ -81,5 +81,24 @@ describe("following a run", () => {
 
     expect(last.outcome).toBe("ended");
     expect(job()).toMatchObject({ state: "failed", error: expect.stringMatching(/^The run ended, but its output could not be read: .*malformed/) });
+  });
+
+  it("logs a job it could not finish once its run stayed unreadable, and follows it again", async () => {
+    const agent = new SlowAgent();
+    const { store, agents, run, job } = await running_job(agent);
+    agent.end(run, "a", 0);
+    agent.reply_in_place = { state: "exited", alive: false, size: "lots" };
+    const now = () => clock.now;
+    vi.spyOn(store, "finish_job").mockImplementation(() => {
+      throw new Error("database is locked");
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    for (let i = 1; i < unreadable_follows_limit; i++) await follow(store, agents, job(), now);
+    const last = await follow(store, agents, job(), now);
+
+    expect(last.outcome).toBe("unreachable");
+    expect(logged).toHaveBeenCalledWith(expect.stringMatching(/^Could not finish job #\d+, whose run ended unreadable: database is locked$/));
+    logged.mockRestore();
   });
 });

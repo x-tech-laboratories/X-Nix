@@ -12,6 +12,14 @@ version.
 
 ### 2026-12-12
 
+- test: raise the coverage floor to 80% of lines
+- ci: have Dependabot update the documentation site's packages, and open a pull request each week that updates the flake's inputs in nix/flake.lock
+- refactor: say in each catch that only falls back why falling back is right there
+- fix(agent): say in the journal when the policy's records or the pull state cannot be read and start afresh, and in the server's log when a job whose run ended unreadable cannot be finished
+- fix(cache): say in Build all's output why an evaluated job could not be taken, rather than dropping it as if nix-eval-jobs never evaluated it
+- refactor: lint with oxlint's correctness and suspicious rules and its React, hooks, a11y, promise, import and vitest plugins, fixing what they found
+- refactor(server): write the services' start-up notes, pruning and a refused server key through one replaceable log, as X-App's own lines go to the journal
+- feat(server): serve the fleet's drift, cache coverage, agents, jobs, rollbacks, fleet runs and last polls in Prometheus' format at /api/metrics to a signed-in user or token, and readiness at /api/ready
 - test: raise the coverage floor to 77% of statements and 71% of branches
 - feat(nix): keep the sandboxed server to an ordinary service's system calls and to Unix, IP and netlink sockets, hide other processes in /proc and give it no shared IPC
 - fix(nix): warn when localAgent, which makes the web-facing server effectively root, is combined with openFirewall or a host other than loopback, and document it as for development or a single host

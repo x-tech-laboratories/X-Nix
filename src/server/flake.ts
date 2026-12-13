@@ -346,6 +346,7 @@ function parse_heads(raw: string): RemoteHeads[] | null {
     const value: unknown = JSON.parse(raw);
     return Array.isArray(value) ? (value as RemoteHeads[]) : null;
   } catch {
+    // Output that is not JSON reads as no heads.
     return null;
   }
 }

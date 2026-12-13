@@ -76,6 +76,7 @@ function read_line_safely(progress: BuildProgress, line: string, now: number): s
   try {
     return read_line(progress, line, now);
   } catch {
+    // A line the reader cannot take still shows, as plain text.
     return line;
   }
 }
@@ -86,6 +87,7 @@ function read_line(progress: BuildProgress, line: string, now: number): string |
   try {
     parsed = JSON.parse(line.slice(5));
   } catch {
+    // A line that only looks like nix's JSON shows as plain text.
     return line;
   }
   const entry = nix_line(parsed);

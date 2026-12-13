@@ -5,7 +5,7 @@
 import { record_builds } from "../builds.ts";
 import { confirm_operation, rollback_signal_operation, switch_verdict, watch_token } from "../nixos/switch.ts";
 import { tend_build } from "../live_builds.ts";
-import type { EventLevel, Job } from "../store.ts";
+import { rollback_failed_error, rolled_back_error, type EventLevel, type Job } from "../store.ts";
 import { command_marker_token, one_line } from "../../shared/operations.ts";
 import type { DeploymentCore } from "./core.ts";
 import { advance_held_build } from "./held_build.ts";
@@ -73,11 +73,11 @@ function judge_switch(d: DeploymentCore, finished: Job & { output: string }, nou
   };
   if (outcome === null) return kept_with_failures();
   if (outcome.kind === "rolled-back") {
-    fail(`Rolled back to the previous system: ${outcome.reason}`);
+    fail(`${rolled_back_error} ${outcome.reason}`);
     return { level: "error", text: `${noun} rolled back to the previous system: ${outcome.reason}` };
   }
   if (outcome.kind === "rollback-failed") {
-    fail(`The rollback failed: ${outcome.reason}`);
+    fail(`${rollback_failed_error} ${outcome.reason}`);
     return { level: "error", text: `${noun} could not be rolled back: ${outcome.reason}` };
   }
   if (outcome.kind === "unchanged") {

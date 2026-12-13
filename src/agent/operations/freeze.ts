@@ -38,6 +38,7 @@ export function processes(proc = "/proc"): ProcessEntry[] {
       const args = readFileSync(join(proc, name, "cmdline"), "utf8").split("\0").filter((arg) => arg !== "");
       entries.push({ pid: Number(name), ppid: Number(fields[1]), pgrp: Number(fields[2]), state: fields[0], args });
     } catch {
+      // A process gone since /proc was listed.
       continue;
     }
   }

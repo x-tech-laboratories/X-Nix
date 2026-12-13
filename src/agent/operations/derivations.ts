@@ -56,6 +56,7 @@ function read_quietly<Value>(read: () => Value): Value | null {
   try {
     return read();
   } catch {
+    // What cannot be read is left out, as its name says.
     return null;
   }
 }

@@ -33,6 +33,7 @@ function agent_version(): string {
     const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version?: unknown };
     return typeof version === "string" && version !== "" ? version : "unknown";
   } catch {
+    // A package file missing or unreadable.
     return "unknown";
   }
 }

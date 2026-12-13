@@ -37,7 +37,7 @@ clear_fetcher_locks();
 const fetcher_lock_timer = setInterval(clear_fetcher_locks, fetcher_lock_check_in_milliseconds);
 fetcher_lock_timer.unref();
 
-const output = run_output((text) => write(text), { progressed: () => stalls.heard() });
+const output = run_output((piece) => write(piece), { progressed: () => stalls.heard() });
 const sink = { write: (chunk: Buffer | string) => output.write(chunk) };
 const context: Context = { out: sink, err: sink, signal: new AbortController().signal, own_groups: false, log: true, stdin, program: spawn_program, marker_token };
 announce_marker_token(context);

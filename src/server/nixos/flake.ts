@@ -85,14 +85,15 @@ const forge_hosts: Record<string, string> = { "github:": "github.com", "gitlab:"
 
 // A repository URL as host and path, lowercased and without scheme, user, port or .git, so the forms a forge sends compare equal.
 export function normalize_repository(url: string): string | null {
-  let text = url.trim().replace(/^git\+/, "");
+  let address = url.trim().replace(/^git\+/, "");
   // An scp-like address such as git@github.com:owner/repo.git.
-  const scp = text.includes("://") ? null : /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(text);
-  if (scp !== null) text = `ssh://${scp[1]}/${scp[2]}`;
+  const scp = address.includes("://") ? null : /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(address);
+  if (scp !== null) address = `ssh://${scp[1]}/${scp[2]}`;
   let parsed: URL;
   try {
-    parsed = new URL(text);
+    parsed = new URL(address);
   } catch {
+    // Not a URL, so no repository a forge can name.
     return null;
   }
   if (parsed.protocol === "file:" || parsed.hostname === "") return null;
@@ -102,10 +103,10 @@ export function normalize_repository(url: string): string | null {
 }
 
 // The text without the slashes it ends in, in one pass however many there are.
-export function without_trailing_slashes(text: string): string {
-  let end = text.length;
-  while (end > 0 && text[end - 1] === "/") end--;
-  return text.slice(0, end);
+export function without_trailing_slashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path[end - 1] === "/") end--;
+  return path.slice(0, end);
 }
 
 export interface FlakeRepository {
@@ -241,6 +242,7 @@ function parse_json(raw: string): unknown {
   try {
     return JSON.parse(raw);
   } catch {
+    // Output that is not JSON reads as nothing.
     return null;
   }
 }

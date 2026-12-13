@@ -99,6 +99,7 @@ function read(folder: string, name: string): string {
   try {
     return one_line(readFileSync(join(folder, name), "utf8")).trim();
   } catch {
+    // A file not written yet reads as empty.
     return "";
   }
 }

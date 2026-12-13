@@ -42,6 +42,7 @@ export async function install(context: Context, operation: InstallOperation): Pr
   try {
     accessSync(operation.ssh_key, constants.R_OK);
   } catch {
+    // Said in the output as the install's refusal.
     say(`Cannot read the SSH key ${operation.ssh_key} on this host`);
     return 2;
   }
