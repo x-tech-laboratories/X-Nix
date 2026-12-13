@@ -60,7 +60,11 @@ export class OverdueJobs {
 
   // Notes each overdue job once: a warning in its owner's history and a notification.
   async check(): Promise<void> {
-    for (const job of this.store.all_running_jobs()) {
+    const running = this.store.all_running_jobs();
+    // A job that ended is never overdue again, so only the running ones are remembered.
+    const running_ids = new Set(running.map((job) => job.id));
+    for (const id of this.noted) if (!running_ids.has(id)) this.noted.delete(id);
+    for (const job of running) {
       if (this.noted.has(job.id)) continue;
       const text = overdue_text(this.store, job, this.now());
       if (text === null) continue;
@@ -71,7 +75,8 @@ export class OverdueJobs {
   }
 
   start(): void {
-    this.timer ??= setInterval(() => void this.check(), look_interval_in_milliseconds);
+    // A look that fails is logged and the next one tries again, rather than ending the server.
+    this.timer ??= setInterval(() => void this.check().catch((error: unknown) => console.error("Could not look for overdue jobs:", error)), look_interval_in_milliseconds);
   }
 
   stop(): void {
