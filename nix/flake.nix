@@ -25,8 +25,13 @@
         checks = import ./tests { inherit pkgs self; };
       }
     ) // {
-      # X-Nix's own module rather than X-App's, since its server runs as its own user with sudo rules for the hosts it switches.
-      nixosModules.default = import ./module.nix self;
+      # X-App's server module as the x-nix account, with X-Nix's flakes, deployments, hosts and sudo rules on top.
+      nixosModules.default = {
+        imports = [
+          (x-app.lib.module self app)
+          (import ./module.nix self)
+        ];
+      };
       nixosModules.agent = import ./agent-module.nix self;
     };
 }

@@ -49,11 +49,8 @@ let
 
   token_seconds = seconds_of cfg.signIn.tokenLifetime;
 
-  # The parentheses matter: without them `//` would merge into the derivation json.generate returns, not into the file.
-  config_file = json.generate "x-nix.json" ({
-    # The base app's own keys: where the data and its backups live, and how long sign-ins last.
-    database = "${state_directory}/x-nix.sqlite";
-    backups_folder = "${state_directory}/backups";
+  # X-Nix's own keys in X-App's config file, beside the database and backups folder X-App names: how long sign-ins last.
+  settings = ({
     session_seconds = seconds_of cfg.signIn.sessionLifetime;
     remembered_seconds = seconds_of cfg.signIn.rememberedLifetime;
     token_days = if token_seconds == null then null else lib.max 1 (token_seconds / 86400);
@@ -169,47 +166,17 @@ let
 in
 {
   imports = [
+    (lib.mkRenamedOptionModule [ "services" "x-nix" "passwordHashFile" ] [ "services" "x-nix" "adminsFile" ])
     (lib.mkRemovedOptionModule [ "services" "x-nix" "agents" ] "Set each host's agent_key under services.x-nix.hosts.")
     (lib.mkRemovedOptionModule [ "services" "x-nix" "wakeOnLan" ] "Set each host's wake_on_lan under services.x-nix.hosts.")
   ];
 
   options.services.x-nix = {
-    enable = mkEnableOption "X-Nix, a web portal for managing NixOS deployments";
-
-    package = mkOption {
-      type = types.package;
-      default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-      defaultText = lib.literalExpression "x-nix.packages.\${system}.default";
-      description = "The X-Nix package.";
-    };
-
-    host = mkOption {
-      type = types.str;
-      default = "127.0.0.1";
-      description = "The address the server listens on.";
-    };
-
-    port = mkOption {
-      type = types.port;
-      default = 7720;
-      description = "The port the server listens on.";
-    };
-
-    openFirewall = mkOption {
-      type = types.bool;
-      default = false;
-      description = "Open the port in the firewall.";
-    };
 
     serverName = mkOption {
       type = types.nullOr types.str;
       default = null;
       description = "What the page calls this machine, and the host name its own agent answers to; the hostname when null.";
-    };
-
-    passwordHashFile = mkOption {
-      type = types.str;
-      description = "A file holding the users who may log in, one `name:hash` line each, written by `npm run hash-password`; read at runtime, never copied to the store.";
     };
 
     serverKeyFile = mkOption {
@@ -488,20 +455,20 @@ in
       description = "X-Nix";
     };
 
+    services.x-nix = {
+      inherit settings;
+      user = "x-nix";
+      # With the built-in agent it is left unsandboxed, because sudo inherits the unit's sandbox and a switch run under it
+      # could not write the system; without it the server runs no command as root and is kept to its own state.
+      sandbox = !cfg.localAgent;
+    };
+
+    # X-App's module runs the server; X-Nix adds its runtime, its own settings and secrets, and the sandbox's extras.
     systemd.services.x-nix = {
-      description = "X-Nix";
-      wantedBy = [ "multi-user.target" ];
       inherit (runtime.online) wants after;
-      restartTriggers = [ config_file ];
-
       path = runtime.path ++ cfg.path;
-
       environment = {
-        X_NIX_HOST = cfg.host;
-        X_NIX_PORT = toString cfg.port;
         HOME = state_directory;
-        X_NIX_CONFIG = toString config_file;
-        X_NIX_PASSWORD_HASH_FILE = "${credentials_directory}/password-hash";
         X_NIX_WEBHOOK_DEBOUNCE = cfg.webhookDebounce;
         X_NIX_HISTORY_RETENTION = cfg.historyRetention;
         X_NIX_LOCAL_AGENT = if cfg.localAgent then "yes" else "no";
@@ -514,62 +481,29 @@ in
         X_NIX_SERVER_KEY_FILE = "${credentials_directory}/server-key";
       }
       // runtime.sudo_environment cfg;
-
-      # With the built-in agent it is left unsandboxed, because sudo inherits the unit's sandbox and a switch run under it
-      # could not write the system; without it the server runs no command as root and is kept to its own state.
-      serviceConfig = lib.optionalAttrs (!cfg.localAgent) {
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        ReadWritePaths = [ provisioning.media_root_dir ];
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectKernelLogs = true;
-        ProtectControlGroups = true;
-        ProtectClock = true;
-        ProtectHostname = true;
-        RestrictSUIDSGID = true;
-        RestrictRealtime = true;
-        RestrictNamespaces = true;
-        LockPersonality = true;
-        CapabilityBoundingSet = "";
-        SystemCallArchitectures = "native";
-        # The server only listens, answers its agents and sends Wake-on-LAN packets over UDP; netlink is how Node and
-        # the C library list the network interfaces.
-        RestrictAddressFamilies = [
-          "AF_UNIX"
-          "AF_INET"
-          "AF_INET6"
-          "AF_NETLINK"
-        ];
-        # A call outside the usual service set fails with EPERM rather than killing the server, so Node falls back.
-        SystemCallFilter = [ "@system-service" ];
-        SystemCallErrorNumber = "EPERM";
-        ProtectProc = "invisible";
-        RemoveIPC = true;
-        PrivateIPC = true;
-      }
-      // {
-        ExecStart = lib.getExe cfg.package;
-        # The server reads its config file again on SIGHUP, applying what changes without a restart.
-        ExecReload = "${pkgs.coreutils}/bin/kill -HUP $MAINPID";
-        User = "x-nix";
-        Group = "x-nix";
-        StateDirectory = "x-nix";
-        StateDirectoryMode = "0700";
-        LoadCredential = [
-          "password-hash:${cfg.passwordHashFile}"
-        ]
-        ++ lib.optional (cfg.webhookSecretFile != null) "webhook-secret:${cfg.webhookSecretFile}"
-        ++ lib.optional (cfg.serverKeyFile != null) "server-key:${cfg.serverKeyFile}";
-        Restart = "on-failure";
-        RestartSec = "5s";
-        # A restart stops only the server, so a running switch carries on and is followed again from its output.
-        KillMode = "process";
-        UMask = "0077";
-      };
+      serviceConfig =
+        lib.optionalAttrs (!cfg.localAgent) {
+          PrivateTmp = true;
+          ReadWritePaths = [ provisioning.media_root_dir ];
+          RestrictSUIDSGID = true;
+          # The server only listens, answers its agents and sends Wake-on-LAN packets over UDP; netlink is how Node and
+          # the C library list the network interfaces.
+          RestrictAddressFamilies = [ "AF_NETLINK" ];
+          # A call outside the usual service set fails with EPERM rather than killing the server, so Node falls back.
+          SystemCallErrorNumber = "EPERM";
+          ProtectProc = "invisible";
+          RemoveIPC = true;
+          PrivateIPC = true;
+        }
+        // {
+          LoadCredential =
+            lib.optional (cfg.webhookSecretFile != null) "webhook-secret:${cfg.webhookSecretFile}"
+            ++ lib.optional (cfg.serverKeyFile != null) "server-key:${cfg.serverKeyFile}";
+          # The server reads its config file again on SIGHUP, applying what changes without a restart.
+          ExecReload = "${pkgs.coreutils}/bin/kill -HUP $MAINPID";
+          # A restart stops only the server, so a running switch carries on and is followed again from its output.
+          KillMode = "process";
+        };
     };
 
     security.sudo.extraRules = mkIf cfg.sudoRules [
@@ -584,6 +518,5 @@ in
     # A switch's cache check asks the daemon, which would otherwise answer from a miss cached before the push for an hour.
     nix.settings.narinfo-cache-negative-ttl = lib.mkDefault 60;
 
-    networking.firewall.allowedTCPPorts = mkIf cfg.openFirewall [ cfg.port ];
   };
 }
