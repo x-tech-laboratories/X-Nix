@@ -291,8 +291,12 @@ export class Store {
 
   private run(sql: string, ...values: SQLInputValue[]): StatementResultingChanges {
     const result = this.statement(sql).run(...values);
-    for (const listener of this.listeners) listener();
+    if (Number(result.changes) > 0) this.notify();
     return result;
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener();
   }
 
   // ── Deployment state ─────────────────────────────────────────────────────
@@ -302,8 +306,7 @@ export class Store {
   }
 
   save_evaluation(deployment_id: string, evaluation: unknown): void {
-    this.run(`INSERT INTO deployment_state (deployment_id, evaluation) VALUES (?, ?)
-      ON CONFLICT (deployment_id) DO UPDATE SET evaluation = excluded.evaluation`, deployment_id, JSON.stringify(evaluation));
+    this.save_document("deployment_state", "deployment_id", deployment_id, "evaluation", evaluation);
   }
 
   reading<Shape>(deployment_id: string): Shape | null {
@@ -311,8 +314,7 @@ export class Store {
   }
 
   save_reading(deployment_id: string, reading: unknown): void {
-    this.run(`INSERT INTO deployment_state (deployment_id, reading) VALUES (?, ?)
-      ON CONFLICT (deployment_id) DO UPDATE SET reading = excluded.reading`, deployment_id, JSON.stringify(reading));
+    this.save_document("deployment_state", "deployment_id", deployment_id, "reading", reading);
   }
 
   private state_column<Shape>(deployment_id: string, column: "evaluation" | "reading"): Shape | null {
@@ -328,8 +330,7 @@ export class Store {
   }
 
   save_cache_reading(cache_id: string, reading: unknown): void {
-    this.run(`INSERT INTO cache_state (cache_id, reading) VALUES (?, ?)
-      ON CONFLICT (cache_id) DO UPDATE SET reading = excluded.reading`, cache_id, JSON.stringify(reading));
+    this.save_document("cache_state", "cache_id", cache_id, "reading", reading);
   }
 
   // What the cache server's own endpoints last answered.
@@ -339,8 +340,19 @@ export class Store {
   }
 
   save_cache_server_reading(cache_id: string, reading: unknown): void {
-    this.run(`INSERT INTO cache_server_state (cache_id, reading) VALUES (?, ?)
-      ON CONFLICT (cache_id) DO UPDATE SET reading = excluded.reading`, cache_id, JSON.stringify(reading));
+    this.save_document("cache_server_state", "cache_id", cache_id, "reading", reading);
+  }
+
+  // Keeps a JSON document unless it is the one kept already, and tells the listeners only when more changed than when it
+  // was last checked: a probe that finds what the last one found writes the new time, but no page needs to load again.
+  private save_document(table: string, key_column: string, key: string, column: string, value: unknown): void {
+    const text = JSON.stringify(value);
+    const row = this.statement(`SELECT ${column} AS value FROM ${table} WHERE ${key_column} = ?`).get(key) as { value: string | null } | undefined;
+    const stored = row?.value ?? null;
+    if (stored === text) return;
+    this.statement(`INSERT INTO ${table} (${key_column}, ${column}) VALUES (?, ?)
+      ON CONFLICT (${key_column}) DO UPDATE SET ${column} = excluded.${column}`).run(key, text);
+    if (stored === null || JSON.stringify(JSON.parse(stored), without_check_times) !== JSON.stringify(value, without_check_times)) this.notify();
   }
 
   // ── Jobs ─────────────────────────────────────────────────────────────────
@@ -518,8 +530,9 @@ export class Store {
     return id;
   }
 
+  // A fleet run advanced with nothing new is left as it is.
   save_fleet_run(id: number, state: string, run: unknown): void {
-    this.run("UPDATE fleet_runs SET state = ?, run = ? WHERE id = ?", state, JSON.stringify(run), id);
+    this.run("UPDATE fleet_runs SET state = ?, run = ? WHERE id = ? AND (state != ? OR run != ?)", state, JSON.stringify(run), id, state, JSON.stringify(run));
   }
 
   fleet_run<Shape>(id: number): Shape | null {
@@ -627,6 +640,11 @@ export class Store {
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+// Leaves out when a reading was taken, which changes on every probe, to tell whether anything else did.
+function without_check_times(key: string, value: unknown): unknown {
+  return key === "checked_epoch" ? undefined : value;
+}
 
 // Output past the limit with its middle cut at whole lines: the beginning up to an earlier cut or the head length, the cut
 // line, and the end.

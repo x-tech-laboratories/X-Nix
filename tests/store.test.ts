@@ -113,6 +113,33 @@ describe("pruning the history", () => {
   });
 });
 
+// ── Changes ──────────────────────────────────────────────────────────────────
+
+describe("telling the pages of a change", () => {
+  it("is quiet for a reading, evaluation or fleet run saved again with nothing new but when it was checked", () => {
+    const store = new Store(":memory:");
+    let changes = 0;
+    store.on_change(() => changes++);
+    const reading = { status: "ok", checked_epoch: now, store: { used: 1, checked_epoch: now } };
+
+    store.save_reading("web", reading);
+    store.save_reading("web", { ...reading, checked_epoch: now + 60, store: { used: 1, checked_epoch: now + 60 } });
+    store.save_evaluation("web", { a: 1 });
+    store.save_evaluation("web", { a: 1 });
+    store.save_cache_reading("cache", reading);
+    store.save_cache_reading("cache", { ...reading, checked_epoch: now + 60 });
+    const run = store.create_fleet_run("running", { hosts: [] });
+    const before_runs = changes;
+    store.save_fleet_run(run, "running", { hosts: [], id: run });
+    expect(changes).toBe(before_runs);
+
+    expect(changes).toBe(5);
+    expect(store.reading<typeof reading>("web")?.checked_epoch).toBe(now + 60);
+    store.save_reading("web", { ...reading, status: "warning" });
+    expect(changes).toBe(6);
+  });
+});
+
 // ── Migrations ───────────────────────────────────────────────────────────────
 
 describe("an existing database", () => {
