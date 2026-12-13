@@ -239,6 +239,39 @@ describe("pull mode", () => {
     expect(reports.at(-1)!.revision).toBe((24).toString(16).padStart(40, "a"));
   });
 
+  it("keeps a report the server acknowledged while a tick waited for Git, so it is never sent twice", async () => {
+    const { puller, head, ancestry, git, folder } = make_puller();
+    head("primary.example", first_revision);
+    await puller.tick();
+    ancestry.set(`${first_revision}..${second_revision}`, 1);
+    head("primary.example", second_revision);
+    await puller.tick();
+    const [refused] = await puller.pending();
+
+    // The server acknowledges the first refusal while the next tick fetches another revision.
+    const third_revision = "c".repeat(40);
+    ancestry.set(`${first_revision}..${third_revision}`, 1);
+    head("primary.example", third_revision);
+    Object.defineProperty(git, "fetch", { get: () => (puller.acknowledge([refused!.run_id]), result(0)), configurable: true });
+    await puller.tick();
+
+    const records = (JSON.parse(readFileSync(join(folder, "pull.json"), "utf8")) as { records: { revision: string }[] }).records;
+    expect(records.map((record) => record.revision)).toEqual([third_revision]);
+  });
+
+  it("starts no switch when the server came back while Git was asked", async () => {
+    const { puller, runs, head, git, state } = make_puller();
+    head("primary.example", first_revision);
+    await puller.tick();
+    head("primary.example", second_revision);
+    Object.defineProperty(git, "fetch", { get: () => ((state.connected = true), result(0)), configurable: true });
+
+    await puller.tick();
+
+    expect(runs.list()).toEqual([]);
+    expect(puller.revision()).toBe(first_revision);
+  });
+
   it("waits while the server is connected or only briefly gone", async () => {
     const { puller, runs, head, state } = make_puller("15m");
     head("primary.example", first_revision);

@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- fix(agent): keep pull reports the server acknowledged while a pull tick waited for Git, and start no pull switch once the server is back
 - fix(agent): never run a rollback when the previous system was not known as the guarded switch began
 - fix(agent): roll back a guarded switch stopped before its activation ended, with its watchdog in a systemd unit of its own that outlives the run
 - build(deps): X-App 0.145.1 and its agent package 0.136.1, which follow a run whose output was deleted or cut short to its end; MCP keeps listing every call as its own tool

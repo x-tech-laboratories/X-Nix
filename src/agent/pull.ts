@@ -266,6 +266,13 @@ export class Puller {
     renameSync(part, this.file);
   }
 
+  // Changes the state as it is on disk now, so records acknowledge() dropped while a tick awaited Git stay dropped.
+  private update(change: (state: PullState) => void): void {
+    const state = this.load();
+    change(state);
+    this.save(state);
+  }
+
   // The revision deployed last, or the first one seen.
   revision(): string | null {
     return this.load().revision;
@@ -327,13 +334,13 @@ export class Puller {
     return null;
   }
 
+  // The state it is given was read before the awaits below, so every change goes through update() instead.
   private async deploy(state: PullState): Promise<void> {
     const latest = await this.latest();
     if (latest === null) return;
     const { remote, revision } = latest;
     if (state.revision === null) {
-      state.revision = revision;
-      this.save(state);
+      this.update((fresh) => void (fresh.revision = revision));
       this.options.log(`Pull mode noted ${revision} of ${remote.branch} from ${remote.url} as deployed; only a revision that descends from it is switched to`);
       return;
     }
@@ -341,25 +348,28 @@ export class Puller {
     const verdict = await this.check(state.revision, remote, revision);
     if (verdict === "retry") return;
     if (verdict !== "allowed") {
-      this.refuse(state, remote, revision, verdict);
+      this.refuse(remote, revision, verdict);
       return;
     }
+    // The server may have come back while Git was asked, and then it deploys, not this agent.
+    if (this.options.connected()) return;
     const operation = pull_switch_operation(this.settings, remote, revision);
     const command = JSON.stringify(operation);
     const run_id = `pull-${Math.floor(this.now() / 1000)}-${randomBytes(3).toString("hex")}`;
     // The revision counts as deployed once its switch starts, so a failing one is not tried again every interval.
-    state.revision = revision;
     try {
       this.runs.start(run_id, operation, null);
     } catch (error) {
       this.options.log(`Could not start the pull switch to ${revision}: ${(error as Error).message}`);
-      this.save(state);
+      this.update((fresh) => void (fresh.revision = revision));
       return;
     }
-    state.records.push({
-      run_id, remote: remote.url, branch: remote.branch, revision, command, started_epoch: Math.floor(this.now() / 1000), finished_epoch: null, exit_code: null,
+    this.update((fresh) => {
+      fresh.revision = revision;
+      fresh.records.push({
+        run_id, remote: remote.url, branch: remote.branch, revision, command, started_epoch: Math.floor(this.now() / 1000), finished_epoch: null, exit_code: null,
+      });
     });
-    this.save(state);
     this.options.log(`The server has been unreachable, so switching to ${revision} of ${remote.branch} from ${remote.url}`);
   }
 
@@ -390,19 +400,20 @@ export class Puller {
   }
 
   // Remembers the refused revision so it is not checked again, and keeps the refusal for the server to see.
-  private refuse(state: PullState, remote: PullRemote, revision: string, why: string): void {
+  private refuse(remote: PullRemote, revision: string, why: string): void {
     const message = `Not switching to ${revision} of ${remote.branch} from ${remote.url}: ${why}`;
     this.options.log(message);
     const epoch = Math.floor(this.now() / 1000);
-    state.refused = revision;
-    state.records.push({
-      run_id: `pull-refused-${epoch}-${randomBytes(3).toString("hex")}`, remote: remote.url, branch: remote.branch, revision, command: "",
-      started_epoch: epoch, finished_epoch: epoch, exit_code: null, refused: why,
+    this.update((state) => {
+      state.refused = revision;
+      state.records.push({
+        run_id: `pull-refused-${epoch}-${randomBytes(3).toString("hex")}`, remote: remote.url, branch: remote.branch, revision, command: "",
+        started_epoch: epoch, finished_epoch: epoch, exit_code: null, refused: why,
+      });
+      const refusals = state.records.filter((record) => record.refused !== undefined);
+      const dropped = new Set(refusals.slice(0, Math.max(0, refusals.length - refusal_record_limit)));
+      state.records = state.records.filter((record) => !dropped.has(record));
     });
-    const refusals = state.records.filter((record) => record.refused !== undefined);
-    const dropped = new Set(refusals.slice(0, Math.max(0, refusals.length - refusal_record_limit)));
-    state.records = state.records.filter((record) => !dropped.has(record));
-    this.save(state);
   }
 
   // ── Reporting ────────────────────────────────────────────────────────────
