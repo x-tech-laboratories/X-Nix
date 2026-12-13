@@ -3,8 +3,7 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { CyclePoller, type Watched } from "@x-tech-laboratories/x-app/server/poller";
-import type { FastifyBaseLogger } from "fastify";
+import { CyclePoller, type PollerLog, type Watched } from "@x-tech-laboratories/x-app/server/poller";
 
 import type { Cache } from "./cache.ts";
 import type { Deployment } from "./deployment.ts";
@@ -15,6 +14,11 @@ import type { Store } from "./store.ts";
 export type { Watched };
 
 // ── Poller ───────────────────────────────────────────────────────────────────
+
+// Writes a cycle that threw to the server's log, so a failing flake, deployment, cache or host is never silent.
+export const cycle_log: PollerLog = {
+  error: ({ err, id }, message) => console.error(`${message} for ${id}:`, err),
+};
 
 export class Poller {
   readonly deployments: Map<string, Deployment>;
@@ -27,7 +31,7 @@ export class Poller {
   private readonly cycles: CyclePoller;
 
   constructor(
-    deployments: Deployment[], log: FastifyBaseLogger | null = null, caches: Cache[] = [], others: Watched[] = [], flakes: Flake[] = [], hosts: Host[] = [],
+    deployments: Deployment[], log: PollerLog | null = cycle_log, caches: Cache[] = [], others: Watched[] = [], flakes: Flake[] = [], hosts: Host[] = [],
   ) {
     this.deployments = new Map(deployments.map((deployment) => [deployment.id, deployment]));
     this.caches = new Map(caches.map((cache) => [cache.id, cache]));
