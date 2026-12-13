@@ -27,6 +27,22 @@ signed delivery sent again within a day, by the forge retrying or by anyone who 
   `Bearer <secret>`.
 - **GitLab**: the secret goes in the secret token, which GitLab sends as `X-Gitlab-Token`.
 
+## Monitoring
+
+A monitoring app reads what X-Nix already knows rather than evaluating the flake again, with a read-only token
+(`Authorization: Bearer xn_…`):
+
+- `GET /api/drift` answers, for each deployment, whether its host runs the system its flake evaluates to. `state` is
+  `in_sync`, `drifted`, `evaluating` (a fresh evaluation runs or is due first), `eval_failed`, `unavailable` (the host,
+  or the host evaluating for it, could not be reached) or `unknown` (nothing read yet), with the running and target
+  store paths, whether a reboot is needed, and `drift_since_epoch` or `in_sync_since_epoch`.
+- `GET /api/coverage` answers, for each cache, whether it holds every target built from the flake's latest revision:
+  each target's `state` is `pushed`, `partly_pushed` (built, but the cache lacks `missing_count` of its paths),
+  `not_built`, `eval_failed` or `unchecked`, and `counts` gives how many targets are in each.
+
+Both answer from the last cycle; neither starts an evaluation or a check. MCP offers them as `get_drift` and
+`get_coverage`.
+
 ## Notifications
 
 X-Nix sends a notification when a job runs [overdue](/user/jobs-and-builds/#overdue-jobs), to every channel in the

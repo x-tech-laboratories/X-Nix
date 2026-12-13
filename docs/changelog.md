@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- feat(api): GET /api/drift and GET /api/coverage answer each deployment's drift and each cache's coverage from the last cycle, so a monitor need not evaluate the flake itself
 - test: raise the coverage floor to 75% of statements
 - test: give the server start test 30 s, as loading a server process under the whole suite's load can pass the 5 s default
 - docs: describe the counted store migrations, job output pieces, averaged samples and quiet unchanged saves

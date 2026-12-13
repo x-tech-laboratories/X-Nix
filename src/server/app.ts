@@ -27,6 +27,7 @@ import type { InstallView, MediaView, ProvisionedAgentView } from "./provisionin
 import { metric_names, sample_retention_in_seconds, type BuildRecord, type EventRow, type Job, type JobKind, type Metric, type Sample, type Store } from "./store.ts";
 import { agent_runs, forget_agent_run, stop_agent_run, stop_job, type AgentRunView } from "./runs.ts";
 import type { NixWorld } from "./services.ts";
+import { coverage_entry, drift_entry, type CoverageEntry, type DriftEntry } from "./summaries.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 
@@ -575,6 +576,9 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
 
   // ── Deployments ──────────────────────────────────────────────────────────
 
+  // Whether each host runs what its flake builds, from what the deployments last read, for other apps to watch.
+  app.get("/api/drift", async (): Promise<DriftEntry[]> => [...poller.deployments.values()].map(drift_entry));
+
   app.get("/api/deployments", async (): Promise<DeploymentView[]> => [...poller.deployments.values()].map(deployment_view));
 
   app.get<{ Params: { id: string } }>("/api/deployments/:id", async (request, reply) => {
@@ -704,6 +708,9 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     if (cache === null) void reply.code(404).send({ error: `No cache named '${id}'` });
     return cache;
   };
+
+  // Whether each cache holds every target built from the latest revision, from what its checks last found.
+  app.get("/api/coverage", async (): Promise<CoverageEntry[]> => [...poller.caches.values()].map(coverage_entry));
 
   app.get("/api/caches", async (): Promise<CacheView[]> => [...poller.caches.values()].map((cache) => cache_view(cache, store, poller.deployments.values())));
 
