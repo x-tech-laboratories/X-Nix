@@ -26,6 +26,33 @@ Every X-app runs the X-App plugin host, so others can add to it without changing
 (a job started or ended, a switch verified or rolled back), its providers (where a notification goes) and a Plugins
 section on Settings, through X-App's `plugins`, `plugin_folder` and `server/plugin_files`.
 
+## Deployments
+
+### Keep a build when a new revision leaves the system unchanged
+
+Superseding stops an evaluation or build as soon as the flake has a newer revision, even when that revision builds the
+same system for the host. Evaluate the new revision first and let the running build go on when its toplevel is
+unchanged. This needs deciding how long a build may wait on that evaluation.
+
+### Build the evaluated derivation more often
+
+A Build reuses the derivation its evaluation found only for a flake fixed at a commit, and only when a host evaluated
+it: `path:` flakes fall back to `nixos-rebuild`, and a cache's check rows do not report the derivation, so deployments a
+cache evaluates get no fast path. Keep the derivation in both cases.
+
+### Hold more of the work a freeze or a maintenance window should hold
+
+The fleet freeze and the maintenance windows stop new automatic work. They do not hold an automatic switch already
+building, a job already running, or a switch an agent in pull mode takes from Git by itself. Hold the waiting switch
+at its switch step, and tell pulling agents about the freeze and their windows.
+
+## Access
+
+### Roles scoped by tag
+
+Roles are fleet-wide: viewer, operator and admin. Let an operator act only on the hosts and deployments with given tags,
+through X-App's per-user `access`. This needs an access rule on every route that names a host or a deployment.
+
 ## Security
 
 ### An agent without root
@@ -57,3 +84,21 @@ The agent key test in `tests/provisioning.test.ts` has the system's OpenSSL tool
 the result with the line X-Nix made. In CI it failed once with `error:1E08010C:DECODER routines::unsupported` on a pull
 request that did not touch it, and passed on rerun. Find what makes the key readable only sometimes, such as the key's
 format or the OpenSSL on the runner, and make the test deterministic.
+
+### Services stopped mid-cycle
+
+Stopping the server while a poller cycle runs can end in an unhandled rejection: X-App's `CyclePoller.tick` goes on
+with the cycle after `stop()`, and `nix_services` closes the store at once. Have the stop wait for running cycles
+before it closes the store, beside the X-App fix in its `docs/TODO.md`.
+
+### Diagrams from before X-App
+
+The draw.io diagrams in the developer guide (`server-modules`, `inside-the-server`, `web-modules`, `module-layers`)
+still show modules from before the move onto X-App, such as `mcp.ts`, and name X-Libs. Redraw them from the module
+tables.
+
+### CI on the weekly flake update
+
+`.github/workflows/flake-update.yml` opens its pull request with `GITHUB_TOKEN`, which starts no other workflow, so CI
+never runs on it. Add a `FLAKE_UPDATE_TOKEN` secret (a fine-grained token that may write contents and pull requests)
+and have the workflow use it.
