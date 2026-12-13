@@ -20,6 +20,8 @@ let
 
   sudo_allow = import ./sudo-allow.nix { inherit lib; };
 
+  runtime = import ./runtime.nix { inherit lib pkgs; };
+
   # systemd places each loaded secret here, readable only by the service.
   credentials_directory = "/run/credentials/x-nix.service";
 
@@ -449,37 +451,19 @@ in
       };
     };
 
-    users.users.x-nix = {
-      isSystemUser = true;
-      group = "x-nix";
-      # Reads the last garbage collection's outcome from the system journal.
-      extraGroups = [ "systemd-journal" ];
+    users = runtime.users {
+      name = "x-nix";
       home = "/var/lib/x-nix";
       description = "X-Nix";
     };
-    users.groups.x-nix = { };
 
     systemd.services.x-nix = {
       description = "X-Nix";
       wantedBy = [ "multi-user.target" ];
-      wants = [ "network-online.target" ];
-      after = [ "network-online.target" ];
+      inherit (runtime.online) wants after;
       restartTriggers = [ config_file ];
 
-      # The setuid sudo in /run/wrappers must come before the plain one in the system profile, which cannot raise privileges.
-      path = [
-        "/run/wrappers"
-        "/run/current-system/sw"
-        pkgs.git
-        # Installs new hosts from the Provision page, logging in to them over SSH.
-        pkgs.nixos-anywhere
-        pkgs.openssh
-        # Build all evaluates every target of a cache with it.
-        pkgs.nix-eval-jobs
-        # Compares the derivations of two closures whose packages are the same, for the diff shown before a switch.
-        pkgs.nix-diff
-      ]
-      ++ cfg.path;
+      path = runtime.path ++ cfg.path;
 
       environment = {
         X_NIX_HOST = cfg.host;
@@ -498,7 +482,7 @@ in
       // lib.optionalAttrs (cfg.serverKeyFile != null) {
         X_NIX_SERVER_KEY_FILE = "${credentials_directory}/server-key";
       }
-      // lib.optionalAttrs cfg.sudoRules { X_NIX_AGENT_SUDO_FILE = toString (sudo_allow.groups_file pkgs cfg.sudoAllow); };
+      // runtime.sudo_environment cfg;
 
       # With the built-in agent it is left unsandboxed, because sudo inherits the unit's sandbox and a switch run under it
       # could not write the system; without it the server runs no command as root and is kept to its own state.
