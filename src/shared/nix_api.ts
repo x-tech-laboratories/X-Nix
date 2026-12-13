@@ -12,19 +12,31 @@ import { action_ids, cache_action_ids, fleet_action_ids, host_action_ids, media_
 
 // ── Arguments ────────────────────────────────────────────────────────────────
 
-const text: JsonSchema = { type: "string", minLength: 1 };
-const whole: JsonSchema = { type: "integer", minimum: 1 };
-const epoch: JsonSchema = { type: "integer", minimum: 0, description: "Unix time in seconds" };
+// Each schema keeps its literal type, so `route_types.ts` can give a route's arguments their types from it.
+const text = { type: "string", minLength: 1 } as const satisfies JsonSchema;
+// Text a route reads as missing when it is empty, such as a filter or a field the page leaves blank.
+const any_text = { type: "string" } as const satisfies JsonSchema;
+const whole = { type: "integer", minimum: 1 } as const satisfies JsonSchema;
+const count = { type: "integer", minimum: 0 } as const satisfies JsonSchema;
+const epoch = { type: "integer", minimum: 0, description: "Unix time in seconds" } as const satisfies JsonSchema;
+const flag = { type: "boolean" } as const satisfies JsonSchema;
+const texts = { type: "array", items: { type: "string" } } as const satisfies JsonSchema;
 
-const one_of = (values: readonly string[]): JsonSchema => ({ type: "string", enum: [...values] });
-const host: ParamSpec = { name: "name", schema: { ...text, description: "The host's name, as list_hosts gives it" } };
-const flake: ParamSpec = { name: "id", schema: { ...text, description: "The flake's id, as list_flakes gives it" } };
-const deployment: ParamSpec = { name: "id", schema: { ...text, description: "The deployment's id, as list_deployments gives it" } };
-const cache: ParamSpec = { name: "id", schema: { ...text, description: "The cache's id, as list_caches gives it" } };
+const one_of = <const Values extends readonly string[]>(values: Values) => ({ type: "string", enum: [...values] }) as const satisfies JsonSchema;
+const host = { name: "name", schema: { ...text, description: "The host's name, as list_hosts gives it" } } as const satisfies ParamSpec;
+const flake = { name: "id", schema: { ...text, description: "The flake's id, as list_flakes gives it" } } as const satisfies ParamSpec;
+const deployment = { name: "id", schema: { ...text, description: "The deployment's id, as list_deployments gives it" } } as const satisfies ParamSpec;
+const cache = { name: "id", schema: { ...text, description: "The cache's id, as list_caches gives it" } } as const satisfies ParamSpec;
+const numbered = { name: "id", schema: whole } as const satisfies ParamSpec;
+
+// The table with each route's literal types kept, checked against X-App's route spec.
+function route_table<const Table extends Record<string, RouteToolSpec>>(table: Table): Table {
+  return table;
+}
 
 // ── Tools ────────────────────────────────────────────────────────────────────
 
-export const nix_api: Record<string, RouteToolSpec> = {
+export const nix_api = route_table({
   get_health: { route: "GET /api/health", description: "Shows the X-Nix version, the server's name and when it started.", params: [] },
   get_me: { route: "GET /api/me", description: "Shows who the caller is signed in as and their role.", params: [] },
   list_agents: { route: "GET /api/agents", description: "Lists each host with an agent key and whether its agent is connected now.", params: [] },
@@ -53,7 +65,7 @@ export const nix_api: Record<string, RouteToolSpec> = {
   set_next_boot: {
     route: "POST /api/hosts/:name/next-boot",
     description: "Sets the boot entry a host starts into once, from the entries get_host lists, and reboots into it now if reboot is true.",
-    params: [host, { name: "entry", schema: text }, { name: "reboot", schema: { type: "boolean" }, optional: true }],
+    params: [host, { name: "entry", schema: text }, { name: "reboot", schema: flag, optional: true }],
   },
 
   list_flakes: { route: "GET /api/flakes", description: "Lists the flakes the deployments build from, with their inputs, last update and why one cannot update.", params: [] },
@@ -80,12 +92,12 @@ export const nix_api: Record<string, RouteToolSpec> = {
   pin_deployment: {
     route: "POST /api/deployments/:id/pin",
     description: "Fixes a deployment at a commit or tag; a null pin follows the branch head, and reset true goes back to the pin its settings give.",
-    params: [deployment, { name: "pin", schema: { type: ["string", "null"] }, optional: true }, { name: "reset", schema: { type: "boolean" }, optional: true }],
+    params: [deployment, { name: "pin", schema: { type: ["string", "null"] }, optional: true }, { name: "reset", schema: flag, optional: true }],
   },
   diff_deployment: {
     route: "POST /api/deployments/:id/diff",
     description: "Lists the packages a switch would add, remove and change; force true compares again even when nothing changed since the last diff.",
-    params: [deployment, { name: "force", schema: { type: "boolean" }, optional: true }],
+    params: [deployment, { name: "force", schema: flag, optional: true }],
   },
   list_generations: { route: "GET /api/deployments/:id/generations", description: "Lists the system generations on a deployment's host, marking the running one.", params: [deployment] },
   list_generation_sizes: { route: "GET /api/deployments/:id/generations/sizes", description: "Gives the closure size of each system generation on a deployment's host.", params: [deployment] },
@@ -114,22 +126,22 @@ export const nix_api: Record<string, RouteToolSpec> = {
     params: [
       { name: "action", schema: one_of(fleet_action_ids) },
       { name: "selector", schema: text, optional: true },
-      { name: "ids", schema: { type: "array", items: { type: "string" } }, optional: true },
-      { name: "staged", schema: { type: "boolean" }, optional: true },
-      { name: "stages", schema: { type: "array", items: { type: "string" } }, optional: true },
-      { name: "parallel", schema: whole, optional: true },
-      { name: "soak", schema: text, optional: true },
-      { name: "approve", schema: { type: "boolean" }, optional: true },
+      { name: "ids", schema: texts, optional: true },
+      { name: "staged", schema: flag, optional: true },
+      { name: "stages", schema: texts, optional: true },
+      { name: "parallel", schema: { type: ["integer", "null"], minimum: 1 }, optional: true },
+      { name: "soak", schema: { type: ["string", "integer"], minimum: 0 }, optional: true },
+      { name: "approve", schema: flag, optional: true },
     ],
   },
-  get_fleet_run: { route: "GET /api/fleet/runs/:id", description: "Shows one fleet run and how far each deployment in it got.", params: [{ name: "id", schema: whole }] },
+  get_fleet_run: { route: "GET /api/fleet/runs/:id", description: "Shows one fleet run and how far each deployment in it got.", params: [numbered] },
   stop_fleet_run: {
     route: "POST /api/fleet/runs/:id/stop",
     description: "Stops a fleet run from starting any more deployments; jobs true also stops the jobs of the deployments still running, as stop_job does.",
-    params: [{ name: "id", schema: whole }, { name: "jobs", schema: { type: "boolean" }, optional: true }],
+    params: [numbered, { name: "jobs", schema: flag, optional: true }],
   },
   approve_fleet_run: {
-    route: "POST /api/fleet/runs/:id/approve", description: "Lets a staged fleet run waiting for approval start its next stage.", params: [{ name: "id", schema: whole }],
+    route: "POST /api/fleet/runs/:id/approve", description: "Lets a staged fleet run waiting for approval start its next stage.", params: [numbered],
   },
 
   get_drift: {
@@ -164,12 +176,12 @@ export const nix_api: Record<string, RouteToolSpec> = {
     description: "Builds install media for a deployment's flake and configuration, or for a flake the config names or provisioning.allowed_flakes allows, and a configuration named.",
     params: [
       { name: "format", schema: one_of(media_formats) },
-      { name: "deployment", schema: text, optional: true },
-      { name: "flake", schema: text, optional: true },
-      { name: "configuration", schema: text, optional: true },
+      { name: "deployment", schema: any_text, optional: true },
+      { name: "flake", schema: any_text, optional: true },
+      { name: "configuration", schema: any_text, optional: true },
     ],
   },
-  remove_media: { route: "POST /api/provisioning/media/:id/remove", description: "Removes built install media, by the id get_provisioning gives.", params: [{ name: "id", schema: whole }] },
+  remove_media: { route: "POST /api/provisioning/media/:id/remove", description: "Removes built install media, by the id get_provisioning gives.", params: [numbered] },
   forget_agent: {
     route: "POST /api/provisioning/agents/:host/forget",
     description: "Stops accepting the agent key X-Nix made for an installed host.",
@@ -180,40 +192,46 @@ export const nix_api: Record<string, RouteToolSpec> = {
     route: "GET /api/jobs",
     description: "Lists jobs, newest first: builds, switches, updates and every other command run, with how each ended. evaluations 1 includes flake evaluations.",
     params: [
-      { name: "deployment", schema: text, optional: true },
-      { name: "kind", schema: text, optional: true },
+      { name: "deployment", schema: any_text, optional: true },
+      { name: "kind", schema: any_text, optional: true },
       { name: "evaluations", schema: one_of(["1"]), optional: true },
       { name: "since", schema: epoch, optional: true },
       { name: "limit", schema: whole, optional: true },
     ],
   },
-  get_job: { route: "GET /api/jobs/:id", description: "Shows one job with its command and output.", params: [{ name: "id", schema: whole }] },
+  get_job: {
+    route: "GET /api/jobs/:id",
+    description:
+      "Shows one job with its command and output; from, a count of characters, gives only the output after them, " +
+      "or all of it again when the output was cut more times than cuts says, and output_from says where the output given starts.",
+    params: [numbered, { name: "from", schema: count, optional: true }, { name: "cuts", schema: count, optional: true }],
+  },
   stop_job: {
     route: "POST /api/jobs/:id/stop",
     description:
       "Stops a running job by ending its processes on its host, and answers once they have ended; the job then fails as stopped. " +
       "A guarded switch whose watchdog has started is not stopped but its watchdog is told to roll back once any activation under way ends, " +
       "and the job ends with its outcome; an unguarded switch stopped during activation can leave the host part-way between systems, so check the deployment afterwards.",
-    params: [{ name: "id", schema: whole }],
+    params: [numbered],
   },
   force_start_job: {
     route: "POST /api/jobs/:id/force-start",
     description:
       "Starts a job that waits for its host now: a held Build, or a switch waiting to build. Every other evaluation, update, check, build or push " +
       "running on that host is frozen, with the Nix daemon processes working for it, and thawed once the forced job ends. Activations are never frozen.",
-    params: [{ name: "id", schema: whole }],
+    params: [numbered],
   },
   list_samples: {
     route: "GET /api/samples",
     description: "Lists readings over time, comma-separated metrics from " + metric_names.join(", ") + ", for one owner or everyone.",
-    params: [{ name: "metrics", schema: text }, { name: "owner", schema: text, optional: true }, { name: "since", schema: epoch, optional: true }],
+    params: [{ name: "metrics", schema: text }, { name: "owner", schema: any_text, optional: true }, { name: "since", schema: epoch, optional: true }],
   },
   list_builds: {
     route: "GET /api/builds",
     description: "Lists finished builds, newest first, with their products, and every target built so far.",
-    params: [{ name: "owner", schema: text, optional: true }, { name: "target", schema: text, optional: true }, { name: "limit", schema: whole, optional: true }],
+    params: [{ name: "owner", schema: any_text, optional: true }, { name: "target", schema: any_text, optional: true }, { name: "limit", schema: whole, optional: true }],
   },
-};
+});
 
 export const instructions =
   "X-Nix watches NixOS machines. A host is a machine; a deployment is one NixOS configuration on a host, built from a flake; " +

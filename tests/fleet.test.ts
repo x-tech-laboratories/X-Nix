@@ -199,9 +199,8 @@ describe("a fleet run", () => {
     expect(states((await starting).run)).toEqual({ "web-1": "running", "web-2": "running", "web-3": "queued" });
   });
 
-  it("refuses an unknown action, an empty selection or an unknown id", async () => {
+  it("refuses an empty selection or an unknown id", async () => {
     const { fleet } = make_fleet([{ id: "web-1" }]);
-    expect((await fleet.start({ action: "explode", selector: "*" })).ok).toBe(false);
     expect((await fleet.start({ action: "build", selector: "db-*" })).message).toContain("No deployment matches");
     expect((await fleet.start({ action: "build", ids: ["nowhere"] })).message).toContain("nowhere");
     expect((await fleet.start({ action: "build" })).ok).toBe(false);

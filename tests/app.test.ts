@@ -154,11 +154,41 @@ describe("/api/deployments", () => {
     expect((await inject("GET", "/api/jobs?kind=collect")).json()).toEqual([]);
   });
 
-  it("answers 404 for an unknown deployment or action", async () => {
+  it("answers 404 for an unknown deployment, and 400 for an unknown action", async () => {
     const { inject } = await start_app();
 
     expect((await inject("GET", "/api/deployments/nowhere")).statusCode).toBe(404);
-    expect((await inject("POST", "/api/deployments/host-deploy/actions/explode")).statusCode).toBe(404);
+    expect((await inject("POST", "/api/deployments/host-deploy/actions/explode")).statusCode).toBe(400);
+  });
+});
+
+describe("request validation", () => {
+  it("refuses a path, query or body that does not fit the route table's schemas before the route runs, saying what is wrong", async () => {
+    const harness = make_deployment();
+    const { inject } = await start_app(harness);
+    const refused = async (method: "GET" | "POST", url: string, payload?: object) => {
+      const response = await inject(method, url, payload);
+      expect(response.statusCode).toBe(400);
+      return response.json<{ error: string }>().error;
+    };
+
+    expect(await refused("POST", "/api/deployments/host-deploy/actions/explode")).toBe("The path's action must be equal to one of the allowed values");
+    expect(await refused("POST", "/api/hosts/host/next-boot", {})).toBe("The body's entry is missing");
+    expect(await refused("POST", "/api/deployments/host-deploy/rollback", { generation: 1.5 })).toBe("The body's generation must be integer");
+    expect(await refused("POST", "/api/fleet/runs", { action: "explode", selector: "*" })).toBe("The body's action must be equal to one of the allowed values");
+    expect(await refused("POST", "/api/fleet/runs", { action: "build", ids: ["host-deploy", { id: 3 }] })).toBe("The body's ids.1 must be string");
+    expect(await refused("GET", "/api/deployments/host-deploy/closure?generation=latest")).toBe("The query's generation must be integer");
+    expect(await refused("GET", "/api/jobs/first")).toBe("The path's id must be integer");
+    expect(await refused("GET", "/api/samples")).toBe("The query's metrics is missing");
+    expect(harness.agent.operations).toEqual([]);
+  });
+
+  it("takes a POST with no body as an empty one, and numbers in the path and query as numbers", async () => {
+    const { inject } = await start_app();
+
+    expect((await inject("POST", "/api/fleet/runs/7/stop")).statusCode).toBe(404);
+    expect((await inject("GET", "/api/jobs?limit=2&since=0")).statusCode).toBe(200);
+    expect((await inject("POST", "/api/deployments/host-deploy/pin")).json()).toEqual({ error: "Give the pin as `pin`, null to follow the branch head, or `reset`" });
   });
 });
 
@@ -351,7 +381,7 @@ describe("/api/hosts/:name/runs", () => {
     expect((await inject("POST", "/api/hosts/host/runs/left-behind/stop")).json()).toMatchObject({ ok: true, job_id: null });
     expect((await inject("POST", "/api/hosts/host/runs/left-behind/forget")).statusCode).toBe(200);
     expect((await harness.agent.runs()).map((run) => run.run_id)).toEqual([followed.run_id]);
-    expect((await inject("POST", "/api/hosts/host/runs/left-behind/explode")).statusCode).toBe(404);
+    expect((await inject("POST", "/api/hosts/host/runs/left-behind/explode")).statusCode).toBe(400);
   });
 
   it("says why the runs could not be read or acted on", async () => {
@@ -716,7 +746,7 @@ describe("/api/caches", () => {
     expect(started.statusCode).toBe(200);
     expect((await inject("POST", "/api/caches/fleet/build-all")).statusCode).toBe(409);
     expect((await inject("POST", "/api/caches/fleet/targets/Gamma/build")).statusCode).toBe(409);
-    expect((await inject("POST", "/api/caches/fleet/targets/Alpha/delete")).statusCode).toBe(404);
+    expect((await inject("POST", "/api/caches/fleet/targets/Alpha/delete")).statusCode).toBe(400);
     expect((await inject("GET", "/api/caches/nope")).statusCode).toBe(404);
   });
 });

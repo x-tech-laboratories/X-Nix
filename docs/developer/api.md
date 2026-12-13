@@ -10,6 +10,19 @@ sign-in, account, user, settings and backup routes, the change feed at `/api/eve
 page, MCP and OpenAPI reach each as a call, such as `POST /api/nix/get_deployment` running `GET /api/deployments/:id`
 as the caller. X-Nix's own routes answer JSON; errors answer `{ error }` with a 4xx or 5xx status.
 
+## Checked at the edge
+
+Each route in the table is served with `serve(app, "<call>", handler)` (`src/server/route_schema.ts`), which registers
+it at the table's verb and path with JSON Schemas built from the same arguments MCP and OpenAPI offer: the path's
+`:name` parts, and the rest in the query of a `GET` or the body of a `POST`, as X-App's `route_openapi_document`
+places them. Fastify checks every request against them before the handler runs, turning a number in a path or query
+into a number, and answers a request that does not fit with 400 and what is wrong, such as
+`{ "error": "The body's generation must be integer" }`; a `POST` with no body is checked as an empty one, and a name the
+table does not list is let through unread. The handler's request is typed from the schemas
+(`src/shared/route_types.ts`), so a route reads `request.body.generation` as the number its schema promises, and a
+change to an argument's schema changes what MCP offers, what OpenAPI says, what the server lets through and what the
+handler sees at once. The routes outside the table (installing, downloads) check their own arguments.
+
 ## Who may call what
 
 `auth.ts` decides, for every route under `/api`:

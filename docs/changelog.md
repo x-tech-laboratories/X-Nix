@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- feat(server): check each route's path, query and body against JSON Schemas built from the route table before it runs, answering 400 with what is wrong, and type its handler's request from them
 - refactor: type-check every index and lookup as X-App's presets do (noUncheckedIndexedAccess), guarding each that can be missing
 - test: raise the coverage floor to 80% of lines
 - ci: have Dependabot update the documentation site's packages, and open a pull request each week that updates the flake's inputs in nix/flake.lock
