@@ -100,6 +100,7 @@ scrape_configs:
 | `x_nix_job_duration_seconds` (summary: `_count`, `_sum`) | `kind`, `outcome` | Finished jobs and the seconds they took together. |
 | `x_nix_rollbacks` | `deployment`, `how` (`manual`, `automatic`), `outcome` | Rollbacks someone started, and guarded switches that rolled themselves back. |
 | `x_nix_fleet_runs` | `state` | Fleet runs in each state (`running`, `succeeded`, `failed`, `stopped`). |
+| `x_nix_fleet_frozen` | | 1 while an admin has [frozen the fleet](/user/fleet/#freezing-the-fleet), else 0. |
 | `x_nix_last_successful_poll_timestamp_seconds` | `owner`, `kind` | When each host's, flake's, deployment's and cache's last cycle ended without an error. |
 | `x_nix_poller_last_tick_timestamp_seconds` | | When the poller last began a cycle. |
 

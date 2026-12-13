@@ -223,7 +223,7 @@ export async function nix_services(
   const webhook = settings.webhook_secret_file ? new Webhook({
     secret: load_webhook_secret(settings.webhook_secret_file), debounce_in_seconds: settings.webhook_debounce_seconds, deployments: poller.deployments, store,
     evaluate: (deployment) => void poller.refresh(deployment), flakes: poller.flakes, read: (flake) => void poller.refresh(flake),
-    update: (flake, inputs) => void flake.update(`push to ${inputs}`).then((outcome) => outcome.ok && poller.soon(flake)),
+    update: (flake, inputs) => void flake.update(`push to ${inputs}`, true).then((outcome) => outcome.ok && poller.soon(flake)),
   }) : undefined;
 
   // Every page hears of what changed, at most once a second.

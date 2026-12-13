@@ -762,6 +762,22 @@ describe("automatic switch", () => {
     expect(inside.deployment.running_job()?.trigger).toBe("automatic");
   });
 
+  it("holds while the fleet is frozen, starting no switch found due before the freeze, and goes on once thawed", async () => {
+    const harness = await drift_long_enough();
+    harness.store.set_fleet_freeze({ reason: "release week", by: "ada", since_epoch: 1_799_000_000 });
+
+    await cycle(harness);
+    expect(harness.deployment.running_job()).toBeNull();
+    await collect(harness);
+    expect(messages_of(harness)).toContain("Not switching automatically: the fleet is frozen by ada: release week");
+    expect(status_of(harness)).toBe("warning");
+
+    harness.store.set_fleet_freeze(null);
+    await collect(harness);
+    await cycle(harness);
+    expect(harness.deployment.running_job()?.trigger).toBe("automatic");
+  });
+
   it("starts no switch found due once its window has closed", async () => {
     const harness = await windowed(-30);
     harness.deployment.settings = { ...harness.deployment.settings, time_zone: "Etc/GMT-12" };
@@ -952,6 +968,19 @@ describe("daily jobs", () => {
     const job = harness.deployment.running_job()!;
     expect([job.kind, job.trigger]).toEqual(["build", "schedule"]);
     expect(JSON.parse(job.command)).toMatchObject({ kind: "build", root_link: null });
+  });
+
+  it("skip a slot while the fleet is frozen, noting it in the history", async () => {
+    const harness = make_deployment({ build_at: "02:30" });
+    await collect(harness);
+    rewind_schedule(harness, "build");
+    harness.store.set_fleet_freeze({ reason: "release week", by: "ada", since_epoch: 1_799_000_000 });
+
+    await cycle(harness);
+
+    expect(harness.deployment.running_job()).toBeNull();
+    expect(harness.deployment.scheduled_due()).toBeNull();
+    expect(harness.store.events(harness.deployment.id).map((event) => event.message)).toContain("Scheduled build skipped: the fleet is frozen by ada: release week");
   });
 
   it("run several missed slots once, and not again after a restart", async () => {

@@ -24,6 +24,7 @@ import { StatusBadge } from "../ui.tsx";
 import { BootTab, load_boot } from "./boot.tsx";
 import { load_samples, points_of } from "./charts.tsx";
 import { action_labels, RunsTable } from "./fleet.tsx";
+import { FreezeButton } from "./freeze.tsx";
 import { ActionButton, error_toast, live, short_revision, TagChips, WaitingOn, run_action, good_toast, plain_toast } from "./shared.tsx";
 import { last_collection_tone, load_store, store_used_color, StoreTab } from "./store.tsx";
 import { GenerationsSection, load_system, SystemTab, type SystemData } from "./system.tsx";
@@ -122,7 +123,7 @@ export function HostsView() {
           ))}
         </SelectionBar>
       )}
-      <Section title="Fleet runs">
+      <Section title="Fleet runs" tools={fleet && <FreezeButton freeze={fleet.freeze} />}>
         <Stack>
           <Loaded resource={loaded}>
             {({ fleet: found }) => (found.runs.length === 0 ? <Empty title="No fleet runs yet." /> : <RunsTable runs={found.runs} />)}

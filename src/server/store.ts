@@ -24,7 +24,7 @@ import { is_build_product } from "../shared/facts.ts";
 import { array_of } from "../shared/guards.ts";
 import {
   event_levels, job_kinds, job_states, type EventLevel, type JobKind, type JobState, type Job, type JobWithOutput, type JobWithOutputFrom, type BuildRecord, type Metric,
-  type Sample, type EventRow, type ProvisionedAgent,
+  type Sample, type EventRow, type ProvisionedAgent, type FleetFreeze,
 } from "../shared/api_types.ts";
 import { flag, integer, json, nullable, one_of, parse_json, real, row_decoder, stored_document, text as words } from "./rows.ts";
 export type { EventLevel, JobKind, JobState, Job, JobWithOutput, JobWithOutputFrom, BuildRecord, Metric, Sample, EventRow, ProvisionedAgent } from "../shared/api_types.ts";
@@ -204,6 +204,8 @@ const migrations: MigrationStep[] = [
   },
   // The force started job a running job is frozen for, so it is thawed once that job ends, even across a restart.
   "ALTER TABLE jobs ADD COLUMN frozen_by INTEGER",
+  // The server's own state that belongs to no one owner, such as the fleet's freeze, as JSON documents by name.
+  "CREATE TABLE IF NOT EXISTS server_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
 ];
 
 // How a guarded switch that rolled itself back, or failed to, starts its job's error, which the metrics count.
@@ -348,6 +350,19 @@ export class Store {
 
   save_cache_server_reading(cache_id: string, reading: unknown): void {
     this.save_document("cache_server_state", "cache_id", cache_id, "reading", reading);
+  }
+
+  // ── Fleet freeze ─────────────────────────────────────────────────────────
+
+  // The fleet's freeze, or null while automatic work runs.
+  fleet_freeze(): FleetFreeze | null {
+    return stored_document<FleetFreeze>(value_row.one(this.statement("SELECT value FROM server_state WHERE key = 'fleet_freeze'").get())?.value);
+  }
+
+  // Freezes the fleet, or thaws it with null.
+  set_fleet_freeze(freeze: FleetFreeze | null): void {
+    if (freeze !== null) return this.save_document("server_state", "key", "fleet_freeze", "value", freeze);
+    if (Number(this.statement("DELETE FROM server_state WHERE key = 'fleet_freeze'").run().changes) > 0) this.notify();
   }
 
   // Keeps a JSON document unless it is the one kept already, and tells the listeners only when more changed than when it

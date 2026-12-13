@@ -134,6 +134,13 @@ export const nix_api = route_table({
       { name: "approve", schema: flag, optional: true },
     ],
   },
+  set_fleet_freeze: {
+    route: "POST /api/fleet/freeze",
+    description:
+      "Freezes the fleet, with frozen true and a reason, so no automatic switch, scheduled Build, Build all or flake update starts until it is thawed with frozen false; " +
+      "people, fleet runs and running jobs carry on.",
+    params: [{ name: "frozen", schema: flag }, { name: "reason", schema: { type: "string", maxLength: 200 }, optional: true }],
+  },
   get_fleet_run: { route: "GET /api/fleet/runs/:id", description: "Shows one fleet run and how far each deployment in it got.", params: [numbered] },
   stop_fleet_run: {
     route: "POST /api/fleet/runs/:id/stop",

@@ -203,6 +203,26 @@ describe("/api/fleet/select", () => {
   });
 });
 
+describe("/api/fleet/freeze", () => {
+  it("lets an admin freeze the fleet with a reason, shown on the fleet and in each deployment's history, and thaw it", async () => {
+    const harness = make_deployment();
+    const { inject } = await start_app(harness);
+
+    const frozen = await inject("POST", "/api/fleet/freeze", { frozen: true, reason: " release week " });
+    expect(frozen.statusCode).toBe(200);
+    expect((await inject("GET", "/api/fleet")).json().freeze).toMatchObject({ reason: "release week", by: "admin" });
+    // Freezing again keeps when it began and notes nothing new.
+    const since = harness.store.fleet_freeze()!.since_epoch;
+    await inject("POST", "/api/fleet/freeze", { frozen: true, reason: "still release week" });
+    expect(harness.store.fleet_freeze()).toMatchObject({ reason: "still release week", since_epoch: since });
+
+    await inject("POST", "/api/fleet/freeze", { frozen: false });
+    expect((await inject("GET", "/api/fleet")).json().freeze).toBeNull();
+    expect(harness.store.events("host-deploy").map((event) => event.message)).toEqual(["Fleet thawed by admin", "Fleet frozen by admin: release week"]);
+    expect((await inject("POST", "/api/fleet/freeze", { reason: "no flag" })).statusCode).toBe(400);
+  });
+});
+
 // ── Jobs ─────────────────────────────────────────────────────────────────────
 
 describe("/api/jobs/:id", () => {
@@ -497,6 +517,7 @@ describe("logging in", () => {
     expect((await server.inject({ method: "POST", url: "/api/users", headers, payload: { name: "eve", role: "admin", access: null, password: "a long other password" } })).statusCode).toBe(403);
     expect((await server.inject({ method: "GET", url: "/api/users", headers })).statusCode).toBe(403);
     expect((await server.inject({ method: "GET", url: "/api/builds/1/products/0", headers })).statusCode).toBe(403);
+    expect((await server.inject({ method: "POST", url: "/api/fleet/freeze", headers, payload: { frozen: true } })).statusCode).toBe(403);
   });
 
   it("ends the session on signing out", async () => {

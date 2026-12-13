@@ -81,6 +81,8 @@ agent performs operations exactly as a remote agent does.
 | `live_builds.ts`   | Turns a running build's structured log into live counts and the build tree.                 |
 | `runs.ts`          | Starts a long run (waking and keeping awake when needed) and follows its output into a job. |
 | `fleet.ts`         | Fleet runs: selection, parallelism, stages, sync verification.                              |
+| `fleet_freeze.ts`  | The fleet's freeze: why automatic switches, scheduled builds and flake updates hold while an admin has frozen the fleet. |
+| `windows.ts`       | Maintenance windows: whether an automatic switch may start now, and when the next window opens. |
 | `overdue.ts`       | Spots jobs running far past their usual time; warns and notifies once.                      |
 | `provisioning.ts`  | nixos-anywhere installs, agent keys it made, install media.                                 |
 | `pull_reports.ts`  | Takes an agent's pull-mode switches into the job history.                                   |
@@ -138,6 +140,7 @@ agent performs operations exactly as a remote agent does.
 | `boot.tsx`       | `#/hosts/<name>/boot`               | Loader, entries, Set next boot.                          |
 | `closure.tsx`    | `#/hosts/<name>/closure`            | The closure browser.                                     |
 | `fleet.tsx`      | `#/fleet/<id>`                      | One fleet run.                                           |
+| `freeze.tsx`     | every page                          | The frozen fleet's banner, and Freeze the fleet or Thaw the fleet on the Hosts page. |
 | `flakes.tsx`     | `#/flakes`, `#/flakes/<id>`         | Flakes and one flake.                                    |
 | `cache.tsx`      | `#/cache`, `#/cache/<id>`           | Caches and one cache.                                    |
 | `jobs.tsx`       | `#/jobs`, `#/jobs/<id>`             | The job list, one job with live output and build tree.   |

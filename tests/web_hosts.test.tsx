@@ -34,7 +34,7 @@ const fleet_run: FleetRun = {
   ],
 };
 
-const fleet = (runs: FleetRun[] = []): Fleet => ({ parallel: 2, stages: ["@canary"], sync_timeout: 600, soak: 0, approve_stages: false, tags: ["canary", "lab"], runs });
+const fleet = (runs: FleetRun[] = []): Fleet => ({ parallel: 2, stages: ["@canary"], sync_timeout: 600, soak: 0, approve_stages: false, freeze: null, tags: ["canary", "lab"], runs });
 
 describe("the Hosts list", () => {
   it("lists each host with its deployment's state, store use and running job, and the fleet runs", async () => {

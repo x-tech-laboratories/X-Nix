@@ -77,6 +77,7 @@ export function metric_families(world: MetricsWorld): MetricFamily[] {
     gauge("rollbacks", "Rollbacks in the kept history by deployment: started by someone (manual) or by a guarded switch's checks (automatic), and whether they worked.",
       store.rollback_totals().map((row) => ({ labels: { deployment: row.owner_id, how: row.how, outcome: row.state }, value: row.count }))),
     gauge("fleet_runs", "How many kept fleet runs are in each state.", fleet_run_states.map((state) => ({ labels: { state }, value: fleet_runs.get(state) ?? 0 }))),
+    gauge("fleet_frozen", "1 while an admin has frozen every automatic switch, scheduled Build, Build all and flake update.", [{ labels: {}, value: store.fleet_freeze() === null ? 0 : 1 }]),
     gauge("last_successful_poll_timestamp_seconds", "When each host's, flake's, deployment's and cache's last cycle ended without an error.",
       polls.filter((poll) => poll.epoch !== null).map((poll) => ({ labels: { owner: poll.id, kind: poll.kind }, value: poll.epoch! }))),
     gauge("poller_last_tick_timestamp_seconds", "When the poller last began a cycle.", tick === null ? [] : [{ value: tick }]),

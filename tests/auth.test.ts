@@ -20,6 +20,7 @@ describe("needed", () => {
     ["POST", "/api/provisioning/media", "/api/provisioning/media", "admin"],
     ["POST", "/api/provisioning/media/1/remove", "/api/provisioning/media/:id/remove", "admin"],
     ["POST", "/api/provisioning/agents/h/forget", "/api/provisioning/agents/:host/forget", "admin"],
+    ["POST", "/api/fleet/freeze", "/api/fleet/freeze", "admin"],
     ["GET", "/api/builds/1/products/0", "/api/builds/:id/products/:index", "admin"],
     ["HEAD", "/api/builds/1/products/0", "/api/builds/:id/products/:index", "admin"],
     ["GET", "/api/builds/1/products/0%2F", "/api/builds/:id/products/:index", "admin"],

@@ -263,6 +263,23 @@ describe("the daily update", () => {
     expect(flake.update_due()).toBeNull();
   });
 
+  it("is skipped while the fleet is frozen, and so are input checks and push updates, but not a person's", async () => {
+    const { flake, store, agent } = make_flake({ update_at: "02:00" });
+    await flake.cycle();
+    store.set_fleet_freeze({ reason: "", by: "ada", since_epoch: 1_799_000_000 });
+    rewind_update(flake, store);
+    const asked = agent.operations.length;
+
+    await flake.cycle();
+
+    expect(flake.running_job()).toBeNull();
+    expect(flake.update_due()).toBeNull();
+    expect(agent.operations.slice(asked).some((operation) => operation.kind === "remote_heads")).toBe(false);
+    expect(store.events("config").map((event) => event.message)).toContain("Scheduled update skipped: the fleet is frozen by ada");
+    expect(await flake.update("push to nixpkgs", true)).toEqual({ ok: false, message: "Not updating: the fleet is frozen by ada", job_id: null });
+    expect((await flake.update("ada")).ok).toBe(true);
+  });
+
   it("never runs on a flake X-Nix cannot write, and says so", async () => {
     const { flake } = make_flake({ url: "github:owner/config", update_at: "02:00" });
 

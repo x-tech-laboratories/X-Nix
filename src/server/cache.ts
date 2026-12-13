@@ -22,6 +22,7 @@ import {
 } from "./nixos/attic.ts";
 import { command_marker_token, innermost, operation_of, type Operation } from "../shared/operations.ts";
 import { parse_metadata } from "./nixos/flake.ts";
+import { fleet_frozen } from "./fleet_freeze.ts";
 import { due_slot } from "./schedule.ts";
 import { build_translation, tend_build } from "./live_builds.ts";
 import { note_kept, stop_superseded, Supersessions } from "./supersede.ts";
@@ -141,6 +142,12 @@ export class Cache {
   }
 
   private async launch_scheduled(slot: number): Promise<void> {
+    const frozen = fleet_frozen(this.store);
+    if (frozen !== null) {
+      this.store.save_evaluation(this.id, { scheduled_build: slot });
+      this.store.add_event(this.id, this.now(), "info", `Scheduled Build all skipped: ${frozen}`);
+      return;
+    }
     const launched = await this.launch("build-all", build_all_operation(this.settings), "schedule");
     // A host that never answered started nothing, so a later cycle may try again.
     if (launched.unreachable) {
