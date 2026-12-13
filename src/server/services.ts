@@ -29,7 +29,7 @@ import { target_attributes } from "./nixos/attic.ts";
 import { OverdueJobs } from "./overdue.ts";
 import { Poller } from "./poller.ts";
 import { Provisioner } from "./provisioning.ts";
-import { record_pulls } from "./pull_reports.ts";
+import { deploys_to, record_pulls } from "./pull_reports.ts";
 import { keep_pruning } from "./retention.ts";
 import { stop_job } from "./runs.ts";
 import { Store } from "./store.ts";
@@ -119,8 +119,8 @@ export async function nix_services(context: HostContext, settings: NixSettings =
     server_key,
     // Switches an agent ran on its own while the server was away join its deployments' job history once it reconnects.
     on_pulls: (host, pulls) => {
-      const kept = record_pulls(store, poller.deployments.values(), host, pulls, Math.floor(Date.now() / 1000));
-      for (const deployment of poller.deployments.values()) if (deployment.settings.host === host) poller.soon(deployment);
+      const kept = record_pulls(store, poller.deployments.values(), host, server_name, pulls, Math.floor(Date.now() / 1000));
+      for (const deployment of poller.deployments.values()) if (deploys_to(deployment, host, server_name)) poller.soon(deployment);
       return kept;
     },
   });
