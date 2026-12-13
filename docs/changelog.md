@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- build(deps): X-App 0.145.1 and its agent package 0.136.1, which follow a run whose output was deleted or cut short to its end; MCP keeps listing every call as its own tool
 - test: raise the coverage floor to 77% lines
 - fix(jobs): finish a job whose run has ended once its output stays unreadable, instead of leaving it running
 - fix(agent): clear stale Nix fetcher locks, collapse repeated output lines, cap a run's output, and time out updates and builds
