@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- perf(store): index jobs by run id, with the schema brought up to date by X-App's counted migrations
 - fix(host): hold a deployment's switch off after a reboot was issued, until the host's agent dials in again or ten minutes pass
 - fix(provisioning): keep install jobs and events under an install: owner, apart from a deployment, flake or cache of the host's name
 - test: raise the coverage floor to 63% of functions and 69% of branches

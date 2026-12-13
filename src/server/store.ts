@@ -7,6 +7,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue, type StatementResultingChanges } from "node:sqlite";
+import { migrate, type MigrationStep, type SqlDatabase } from "@x-tech-laboratories/x-app/sql";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -210,6 +211,19 @@ const schema = `
   );
 `;
 
+// The schema's steps, each run once in order on a database, which keeps how far it got under the owner "x-nix". The first
+// is the schema as it stood before steps were counted, so a database made then takes it as a no-op.
+const migrations: MigrationStep[] = [
+  [schema],
+  (database: SqlDatabase) => {
+    // A database made before builds kept their live progress gains the column.
+    const columns = database.prepare("PRAGMA table_info(jobs)").all() as { name: string }[];
+    if (!columns.some((column) => column.name === "live")) database.exec("ALTER TABLE jobs ADD COLUMN live TEXT");
+  },
+  // Finds a run's job without reading every job, as a host's runs page does for each run.
+  "CREATE INDEX IF NOT EXISTS jobs_by_run ON jobs (run_id)",
+];
+
 const job_columns = "id, deployment_id, kind, command, agent, run_id, state, exit_code, error, progress, live, output_offset, trigger, started_epoch, finished_epoch";
 
 // The agent key of a host X-Nix installed, accepted beside the keys the config declares.
@@ -245,10 +259,7 @@ export class Store {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.database = new DatabaseSync(path);
     this.database.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
-    this.database.exec(schema);
-    // A database made before builds kept their live progress gains the column.
-    const columns = this.database.prepare("PRAGMA table_info(jobs)").all() as { name: string }[];
-    if (!columns.some((column) => column.name === "live")) this.database.exec("ALTER TABLE jobs ADD COLUMN live TEXT");
+    migrate(this.database as unknown as SqlDatabase, migrations, { owner: "x-nix" });
   }
 
   close(): void {

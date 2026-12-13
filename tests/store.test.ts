@@ -1,3 +1,8 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
 import { describe, expect, it } from "vitest";
 
 import { switch_verdict } from "../src/server/nixos/switch.ts";
@@ -105,5 +110,35 @@ describe("pruning the history", () => {
     const ids = new Set<number>();
     collect_job_ids({ a: { job_id: 1, step_job_id: 2, held_build: 3, epoch: 4 }, hosts: [{ job_id: 5 }], stopped_jobs: [6, 7], note: "job" }, ids);
     expect([...ids].sort()).toEqual([1, 2, 3, 5, 6, 7]);
+  });
+});
+
+// ── Migrations ───────────────────────────────────────────────────────────────
+
+describe("an existing database", () => {
+  // A database as X-Nix made it before its schema steps were counted, without the live column, with one job.
+  function old_database(): string {
+    const path = join(mkdtempSync(join(tmpdir(), "x-nix-store-")), "x-nix.db");
+    const database = new DatabaseSync(path);
+    database.exec(`CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, deployment_id TEXT NOT NULL, kind TEXT NOT NULL, command TEXT NOT NULL,
+      agent TEXT, run_id TEXT, state TEXT NOT NULL, exit_code INTEGER, error TEXT, progress TEXT, output_offset INTEGER NOT NULL DEFAULT 0,
+      output TEXT NOT NULL DEFAULT '', trigger TEXT NOT NULL, started_epoch INTEGER NOT NULL, finished_epoch INTEGER)`);
+    database.exec(`INSERT INTO jobs (deployment_id, kind, command, run_id, state, output, trigger, started_epoch) VALUES ('web', 'switch', '{}', 'run-1', 'succeeded', 'done\n', 'manual', ${now})`);
+    database.close();
+    return path;
+  }
+
+  it("is brought up to the current schema, keeping its jobs, and finds a run's job by index", () => {
+    const path = old_database();
+    const store = new Store(path);
+    try {
+      expect(store.job_by_run("run-1")).toMatchObject({ deployment_id: "web", live: null });
+      const plan = store.sql.prepare("EXPLAIN QUERY PLAN SELECT id FROM jobs WHERE run_id = ? ORDER BY id DESC LIMIT 1").all("run-1") as { detail: string }[];
+      expect(plan.map((row) => row.detail).join(" ")).toContain("jobs_by_run");
+    } finally {
+      store.close();
+    }
+    // Opening it again runs no step twice.
+    new Store(path).close();
   });
 });
