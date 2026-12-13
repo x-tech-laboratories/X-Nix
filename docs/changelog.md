@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-12
 
+- test: raise the coverage floor to 63% of functions and 69% of branches
 - fix(overdue): forget jobs that ended, and log a look for overdue jobs that fails rather than ending the server
 - fix(provisioning): keep media built for no deployment under a media: owner, apart from a deployment, flake or cache of the configuration's name
 - fix(config): fall back to the default status for a status named like an object property, such as constructor
