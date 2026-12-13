@@ -1,0 +1,104 @@
+// Starting and following a deployment's jobs: what each job runs, launching it on the host agent_for names, keeping one
+// that could not start in the history, following its run, and noting how a switch ended.
+
+import { randomBytes } from "node:crypto";
+
+import { built_store_path } from "../builds.ts";
+import { busy_deployment_kinds } from "../host.ts";
+import { build_translation } from "../live_builds.ts";
+import { build_operation as cache_build_operation, parse_report } from "../nixos/attic.ts";
+import { build_operation, switch_modes, type SwitchMode } from "../nixos/commands.ts";
+import { switch_job_operation } from "../nixos/switch.ts";
+import { follow_job, launch_job, record_failed_job, type Followed, type Launched } from "../runs.ts";
+import type { Job, JobKind, JobWithOutput } from "../store.ts";
+import type { ActionId } from "../../shared/action_ids.ts";
+import { command_marker_token, type Operation } from "../../shared/operations.ts";
+import { build_host_gate } from "./build_gate.ts";
+import type { DeploymentCore } from "./core.ts";
+
+// The actions that run as a job of their own kind.
+export type JobAction = Exclude<ActionId, "reboot">;
+
+export async function launch(
+  d: DeploymentCore, kind: JobKind, operation: Operation, trigger: string, announce: boolean, wake = kind !== "eval",
+): Promise<Launched> {
+  // A job the host's collection and reboot wait for holds them off from before its run starts until its job is kept.
+  const release = busy_deployment_kinds.includes(kind) ? d.host?.hold_for_deployment() ?? null : null;
+  let launched: Launched;
+  try {
+    // A sleeping host is woken for any job but the periodic evaluation, which would keep it from ever sleeping.
+    launched = await launch_job(d.store, d.agents, d.now, { owner: d.id, kind, noun: job_noun(kind), agent: d.agent_for(kind), operation, trigger, wake });
+  } finally {
+    release?.();
+  }
+  if (announce && launched.job_id !== null) d.store.add_event(d.id, d.now(), "info", `${capitalise(job_noun(kind))} started`);
+  return launched;
+}
+
+// Launches a job, holding a build's host from other builds until its job names the run.
+export function launch_guarded(
+  d: DeploymentCore, kind: JobKind, operation: Operation, trigger: string, announce: boolean,
+): Promise<{ job_id: number | null; error: string; unreachable: boolean }> {
+  if (kind !== "build") return launch(d, kind, operation, trigger, announce);
+  return build_host_gate.hold(d.host_name(d.agent_for("build")), () => launch(d, kind, operation, trigger, announce));
+}
+
+// Keeps a job that could not start in the history, with why.
+export function record_failed_launch(d: DeploymentCore, kind: JobKind, operation: Operation, trigger: string, error: string): number {
+  const job_id = record_failed_job(d.store, d.now, { owner: d.id, kind, noun: job_noun(kind), agent: d.agent_for(kind), operation, trigger }, error);
+  note_switch_end(d, kind, `Could not start the ${job_noun(kind)}: ${error}`);
+  return job_id;
+}
+
+// Keeps the revision a switch or test failed at, with why, or forgets the last failure once one succeeds.
+export function note_switch_end(d: DeploymentCore, kind: JobKind, failure: string | null): void {
+  if (kind !== "switch" && kind !== "test") return;
+  const evaluation = d.evaluation();
+  if (failure === null) delete evaluation.switch_failure;
+  // The system a succeeded switch runs is the next reading's, built from the revision it was evaluated at.
+  if (failure === null && kind === "switch") evaluation.flake_system = { system: null, revision: evaluation.flake_revision };
+  if (failure !== null) evaluation.switch_failure = { revision: evaluation.flake_revision, reason: failure };
+  d.store.save_evaluation(d.id, evaluation);
+}
+
+// Follows the job's run; one whose noun is given notes in the history when it could not be read.
+export function follow(d: DeploymentCore, job: Job, noun: string | null): Promise<Followed> {
+  const timeout_in_seconds = job.kind === "eval" ? d.settings.eval_timeout : null;
+  return follow_job(d.store, d.agents, job, d.now, { noun, timeout_in_seconds, translate: build_translation(d.store, job, d.now) });
+}
+
+export function operation_for(d: DeploymentCore, kind: JobAction): Operation {
+  if (kind === "build") return deployment_build_operation(d);
+  // Each switch has its own token, naming the folder its watchdog and X-Nix share on the host.
+  return switch_job_operation(d.evaluated_settings(), kind, randomBytes(8).toString("hex"));
+}
+
+// What a build runs: its cache's build, which pushes what it built, at the commit last evaluated, else at the deployment's pin.
+export function deployment_build_operation(d: DeploymentCore): Operation {
+  const building = d.building_cache();
+  const settings = d.evaluated_settings();
+  if (building === null) return build_operation(settings, d.attribute());
+  return cache_build_operation({ ...building.cache.settings, flake: settings.flake }, building.name);
+}
+
+// The store path a build job made, read from a cache's build report or from what nix printed.
+export function built_by(d: DeploymentCore, job: JobWithOutput): string | null {
+  return parse_report(job.output, command_marker_token(job.command)).targets.get(d.attribute() ?? "")?.target ?? built_store_path(job.output);
+}
+
+export function is_switch_kind(kind: JobKind): kind is SwitchMode {
+  return (switch_modes as string[]).includes(kind);
+}
+
+// What the history and events call a job of this kind.
+export function job_noun(kind: JobKind): string {
+  const nouns: Partial<Record<JobKind, string>> = {
+    collect: "collection", "next-boot": "next boot", boot: "switch for the next boot", test: "test switch", "dry-activate": "dry activation",
+    diff: "closure diff",
+  };
+  return nouns[kind] ?? kind;
+}
+
+export function capitalise(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
