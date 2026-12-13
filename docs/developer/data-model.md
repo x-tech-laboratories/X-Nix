@@ -4,9 +4,11 @@ sidebar:
   order: 3
 ---
 
-X-Nix keeps everything it learns in one SQLite file, `<X_NIX_STATE_DIR>/x-nix.sqlite`, opened by `Store`
-(`src/server/store.ts`) through `node:sqlite` in WAL mode. The X-App accounts keep their tables in the same file,
-through the same connection (`store.sql`).
+X-Nix keeps everything it learns in one SQLite file, the one the config's `database` names (`x-nix.sqlite` in the
+module's `/var/lib/x-nix`). X-App's base server opens it first, for its backups and the change feed; `Store`
+(`src/server/store.ts`) opens it again on a connection of its own through `node:sqlite` in WAL mode, and brings its
+tables up to date with X-App's counted migrations (owner `x-nix`). The accounts live in a file of their own,
+`accounts.db` beside it, which the base app opens, so restoring a backup of the data never changes who can sign in.
 
 What *exists* (hosts, flakes, deployments, caches) is never in the database: it comes from the config file at start.
 Rows refer to those things by their config id, which is why the diagram below draws them as one conceptual entity.
@@ -27,7 +29,7 @@ Despite its name, this is the state of **every owner**: deployments (by id), fla
 
 | Owner        | `evaluation` holds                                            | `reading` holds                     |
 | ------------ | ------------------------------------------------------------- | ----------------------------------- |
-| Deployment   | `Evaluation`: the target store path, eval and metadata errors, flake revision, the host that read it (`evaluated_on`) and ages, drift start, the auto-switch target, handled schedule slots, a pin override, the last package diff, a waiting switch (`switch_wait`), the revision it has run in sync with since when (`in_sync`), the revision its last switch failed at (`switch_failure`), the target an automatic switch was last held for (`auto_switch_held`), and the operation it last evaluated with (`evaluated_operation`). | `Reading`: status, messages, running/booted system, generation, version, last switch, in sync, reboot required. |
+| Deployment   | `Evaluation`: the target store path and the derivation that builds it (`target_drv`), eval and metadata errors and whether the evaluating host never answered (`eval_unreachable`), flake revision, the host that read it (`evaluated_on`) and ages, drift start, the auto-switch target, handled schedule slots, a pin override, the last package diff, a waiting switch (`switch_wait`), a Build held while its host builds another system (`held_build`), a Build a newer revision stopped (`superseded_build`), a switch set for the next boot (`deferred_switch`), units that failed in the kept system (`units_failed`), the revision it has run in sync with since when (`in_sync`), the revision its last switch failed at (`switch_failure`), the target an automatic switch was last held for (`auto_switch_held`), the system the flake was last seen to build (`flake_system`), and the operation it last evaluated with (`evaluated_operation`). | `Reading`: status, messages, running/booted system, generation, version, last switch, in sync, reboot required. |
 | Host         | `HostState`: the last collection seen, the last daily collection slot. | `HostReading`: status, the store reading, the boot entries. |
 | Flake        | `FlakeState`: the last update's outcome, the daily slot, the input heads already tried, the last input check error. | `FlakeReading`: status, messages, revision, ages, locked inputs, the host that read it. |
 | Cache        | What the cache remembers between cycles, such as handled slots. | (unused; see `cache_state`)         |
@@ -96,13 +98,15 @@ to by `add_sample` and kept as long as the samples, so a long period is averaged
 
 ### `provisioned_agents`
 
-Agent keys X-Nix made during installs. `main.ts` passes them to the hub beside the config's own keys, which win for
+Agent keys X-Nix made during installs. `nix_services` passes them to the hub beside the config's own keys, which win for
 the same host.
 
 ### Account tables
 
-`account_users`, `account_sessions` and `account_tokens` belong to X-App' `AccountStore`. Admins declared in the
-password file are not rows; they are merged in at start. Sessions and tokens store only hashes.
+`account_users`, `account_sessions` and `account_tokens` belong to X-App's `AccountStore`, in `accounts.db` rather
+than X-Nix's file; an older X-Nix kept them in its own file, and the base app moves them out once, after a backup.
+Admins declared in the password file and tokens declared in the config are not rows; they are merged in at start.
+Sessions and tokens store only hashes.
 
 ## Reading rows
 
@@ -116,7 +120,7 @@ build's `products` that do not read as a list of products read as none.
 
 ## Retention
 
-`keep_pruning` in `src/server/retention.ts`, started by `main.ts`, runs `prune_history` a minute after the start and every
+`keep_pruning` in `src/server/retention.ts`, started by `nix_services`, runs `prune_history` a minute after the start and every
 six hours, in one transaction, with the retention `X_NIX_HISTORY_RETENTION` (default `180d`, `never` turns it off).
 Older than the retention it deletes finished fleet runs beyond the newest `kept_fleet_runs`, builds beyond the newest
 `kept_per_kind` of each owner's target, finished jobs beyond the newest `kept_per_kind` of each owner's kind, and events
@@ -139,11 +143,11 @@ file when it opens it and once a day: it vacuums once a tenth of the file is fre
 
 ## Files beside the database
 
-| Path under `X_NIX_STATE_DIR` | Holds                                                                 |
+| Path beside the database     | Holds                                                                 |
 | ---------------------------- | --------------------------------------------------------------------- |
-| `x-nix.sqlite` (+ `-wal`, `-shm`) | The database.                                                    |
-| `backups/`                   | Daily and manual copies, `x-nix-<time>.sqlite`.                      |
-| `backup-schedule.json`       | The backup schedule set on the Settings page.                        |
+| `x-nix.sqlite` (+ `-wal`, `-shm`) | The database, as the config's `database` names it.               |
+| `accounts.db`                | Users, sessions and tokens (X-App's `AccountStore`).                  |
+| `backups/`                   | Daily and manual copies, `x-nix-<time>.sqlite`, in the config's `backups_folder`. |
 | `agent/`                     | With `localAgent`, the built-in agent's long runs, one folder each (`operation.json`, `out`, `exit`), and `switches/`. |
 | `media/`                     | Garbage-collector roots of built install media.                       |
 

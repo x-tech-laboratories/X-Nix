@@ -8,32 +8,42 @@ The source lives in four targets under `src/`, each with its own `tsconfig.<targ
 
 ```
 src/
-  server/   the Fastify server: routes, owners, polling, the store
+  app.ts    the app as X-App's base app runs it: id, ports, roles, the route table
+  server/   X-Nix's side of the base server: services, routes, owners, polling, the store
     agents/   the agent pool, the hub, Wake-on-LAN
+    deployment/  the Deployment class's parts
     nixos/    operations the server asks for, and parsers of what they print
   agent/    the agent and its runner, run on every managed machine and inside the server
     operations/  how each operation is carried out
   shared/   types and protocol used by more than one target
   web/      the React page
     views/    one file per page or tab
-nix/        the package, the agent package, both NixOS modules, the sudo rules
+nix/        the flake, app.nix for X-App's Nix lib, the agent package, both NixOS modules, the sudo rules, the VM tests
 tests/      one *.test.ts per behaviour, and fake_agent.ts, the scripted agent the tests drive
 ```
 
 ## Layers
 
 Imports only point down this diagram. `shared` imports nothing of X-Nix's own; `web` never imports `server` or `agent`.
-The one cross-target import is the server's `main.ts` taking `operation_runner` from `agent/tasks.ts`, so the built-in
-agent performs operations exactly as a remote agent does.
+The one cross-target import is the server's `services.ts` taking `operation_runner` from `agent/tasks.ts`, so the
+built-in agent performs operations exactly as a remote agent does. `src/app.ts` sits above them all, imported by the
+server's `main.ts` and the page's `pages.tsx`.
 
-![Module layers: server, web and agent over shared and X-Libs](/assets/diagrams/module-layers.png)
+![Module layers: server, web and agent over shared and X-App](/assets/diagrams/module-layers.png)
 
 ## shared
 
 | Module               | Holds                                                                                     |
 | -------------------- | ----------------------------------------------------------------------------------------- |
 | `operations.ts`      | Every `Operation` type, `innermost()`, output marker lines (`@@x-nix-eval`, `@@x-nix-switch`, `@@x-nix-cache`, `@@x-nix-diff`, `@@x-nix-stall`) and their marker tokens, watch folders. |
-| `agent_protocol.ts`  | The `x_nix_app` description for X-Libs' agent protocol, and the `PullReport` shape.        |
+| `agent_protocol.ts`  | The `x_nix_app` description for X-App's agent protocol, and the `PullReport` shape.        |
+| `nix_api.ts`         | The route table `nix`: each REST route as a call with its description and parameter schemas, which the page, MCP and OpenAPI use. |
+| `route_types.ts`     | The types of a route's arguments, read from the table's JSON Schemas.                      |
+| `api_types.ts`       | The shapes the server answers with, which the page reads.                                  |
+| `action_ids.ts`      | The action ids of deployments, hosts, caches and fleet runs.                               |
+| `agent_presence.ts`  | Whether a host's agent reads as connected, reconnecting, asleep or offline.                |
+| `guards.ts`          | Checks for JSON from elsewhere, such as an agent's answers, read field by field.          |
+| `text.ts`            | Small text helpers: `clip`, `split_once`, `before`, `group`.                               |
 | `facts.ts`           | What the reads answer: `ProbeFields`, `GcFields`, `Boot`, `Generation`, `BuildProduct`.    |
 | `build_plan.ts`      | What a build plans to build and fetch, and the tree the job page draws.                    |
 
@@ -45,12 +55,18 @@ agent performs operations exactly as a remote agent does.
 
 | Module             | Role                                                                                       |
 | ------------------ | ------------------------------------------------------------------------------------------ |
-| `main.ts`          | Reads settings and the config, builds every object, starts the app and the timers.          |
-| `app.ts`           | Every HTTP route, the view shapes the page reads, and the change feed.                      |
-| `auth.ts`          | X-Libs accounts: declared admins from the password file, the `viewer` and `admin` roles, and which routes need which. |
-| `canonical_paths.ts` | Refuses with 400 any request whose path is not spelled canonically, before sign-in or any route sees it. |
+| `main.ts`          | The `x-nix` command: reads X-Nix's settings and server key, and runs X-App's `run_server` with the routes and services. |
+| `services.ts`      | `nix_services`: X-Nix's settings from the environment, and everything it runs beside the base server (owners, agents, poller, fleet, provisioning, webhook, pruning), started once the server listens and stopped before the database closes. |
+| `routes.ts`        | `nix_routes`: registers X-Nix's routes on the base server, lazily reaching the services, with the open paths and `auth.ts`'s rule. |
+| `app.ts`           | X-Nix's REST routes (`register_nix_routes`) and the view shapes the page reads.             |
+| `route_schema.ts`  | `serve()`: registers a route from the route table with JSON Schemas Fastify checks at the edge. |
+| `auth.ts`          | Who may use X-Nix's own routes: the `viewer` and `admin` roles and which routes need which (`needed`). |
 | `hash_password.ts` | The `npm run hash-password` command.                                                        |
-| `mcp.ts`           | Exposes the routes as MCP tools through X-Libs' `api_spec` and MCP server.                  |
+| `rows.ts`          | One decoder per table for the store's rows, and safe parsing of JSON columns.               |
+| `retention.ts`     | Prunes old history (`keep_pruning`, `prune_history`).                                       |
+| `summaries.ts`     | Each deployment's drift and each cache's coverage, for `/api/drift` and `/api/coverage`.    |
+| `supersede.ts`     | Stops an evaluation or build a newer revision made stale; `max_supersede_delay`.            |
+| `force.ts`         | Freezing a host's other runs while a forced job runs, and thawing them after.               |
 | `webhook.ts`       | The push webhook: checks the signature, debounces, evaluates, reads and updates.            |
 | `config.ts`        | Parses and checks the config file into typed settings with defaults; `Status` and `worse()`. |
 | `store.ts`         | The SQLite tables and every query; see [Data model](/developer/data-model/).                |
@@ -84,7 +100,7 @@ agent performs operations exactly as a remote agent does.
 | `provisioning.ts`  | nixos-anywhere installs, agent keys it made, install media.                                 |
 | `pull_reports.ts`  | Takes an agent's pull-mode switches into the job history.                                   |
 | `agents/agent.ts`  | The `Agent` interface and `AgentPool`: picking a host, waking it, waiting for it.          |
-| `agents/hub.ts`    | X-Libs' `AgentHub` for X-Nix: admits agents by key, handles pull reports.                  |
+| `agents/hub.ts`    | X-App's `AgentHub` for X-Nix: admits agents by key, handles pull reports.                  |
 | `agents/wake.ts`   | Magic packets and the keep-awake inhibitor wrapper.                                         |
 | `nixos/commands.ts`| Builds the evaluate, build, update, input check, cache-holds and reboot operations.         |
 | `nixos/switch.ts`  | Builds switch, confirm, rollback-signal, generations and rollback operations; reads a switch's verdict. |
@@ -109,7 +125,7 @@ agent performs operations exactly as a remote agent does.
 | `run.ts`                   | Performs an operation in-process, collecting its output.                          |
 | `runner.ts`                | The long-run process: reads the plan, writes `out`, notes stalls, writes `exit` atomically. |
 | `programs.ts`              | Spawns one program with argv; optional `sudo -n`; echoes `$ argv` lines.         |
-| `stalls.ts`                | X-Libs' `agent/stalls` with the Nix locks named and each note marked: after five quiet minutes, what still runs and which locks it waits on. |
+| `stalls.ts`                | `x-app-agent`'s `stalls` with the Nix locks named and each note marked: after five quiet minutes, what still runs and which locks it waits on. |
 | `watchdog.ts`              | Waits for activation and confirmation; rolls back and writes the outcome.        |
 | `pull.ts`                  | Pull mode: watches Git remotes while the server is away, switches, keeps reports. |
 | `policy.ts`                | The host's `allowedFlakes` / `requireSignedCommits` policy from `X_NIX_AGENT_POLICY_FILE`: checks each operation's flake and each program `spawn_program` runs, verifies commit signatures with Git, and records the systems the agent evaluated itself. `run.ts` and `runner.ts` put it on the context; pull mode runs without it. |
@@ -130,7 +146,7 @@ agent performs operations exactly as a remote agent does.
 | ---------------- | ----------------------------------- | -------------------------------------------------------- |
 | `overview.tsx`   | `#/`                                | Its heading; the page's dashboard, declared in `pages.tsx` from `dashboard_sources.ts`, `overview_cards.tsx` and `default_dashboard.ts`, is drawn by the base app. |
 | `overview_cards.tsx` |                                 | The ready-made cards: needs attention, running now, latest job of each, the job timeline, the flow map. |
-| `map.tsx`        | inside the Overview                 | Flakes → caches → hosts, through X-Libs' `flow_map`.     |
+| `map.tsx`        | inside the Overview                 | Flakes → caches → hosts, through X-App's `flow_map`.     |
 | `hosts.tsx`      | `#/hosts`, `#/hosts/<name>/<tab>`   | The hosts table, fleet selection, one host's header and tabs. |
 | `system.tsx`     | `#/hosts/<name>/system`             | Drift, details, the diff, pin, jobs, events, generations. |
 | `store.tsx`      | `#/hosts/<name>/store`              | Store use, profiles, collections, charts.                |
@@ -143,7 +159,11 @@ agent performs operations exactly as a remote agent does.
 | `builds.tsx`     | `#/builds`                          | The build history and products.                          |
 | `provision.tsx`  | `#/provision`                       | Installs, agent keys, media.                             |
 | `settings.tsx`   | `#/settings` (and the old `#/users`) | Theme, about, MCP address, backups, users and tokens.    |
-| X-Libs views     | `#/account`                         | `AccountView`; Users and Tokens are `users_settings` on Settings. |
+| X-App views      | `#/account`                         | `AccountView`; Users and Tokens are `users_settings` on Settings. |
+
+`views/charts.tsx` and `views/shared.tsx` hold what several views draw. Outside `views/`, `main.tsx` starts the base
+page, `pages.tsx` is the page table, `api.ts` calls the server, `ui.tsx` holds the shared badges, and
+`dashboard_data.ts`, `dashboard_sources.ts` and `default_dashboard.ts` feed the Overview's dashboards.
 
 `pages.tsx` loads every view but the Overview with `React.lazy` the first time its page opens, under a `Suspense`
 skeleton, so the first page waits only for its own code. What page titles and the Overview's cards need from other
@@ -151,21 +171,26 @@ pages lives outside the views, in `host_rows.ts` (hosts with their deployments, 
 (closure titles), so importing it does not pull a view into the first chunk. `config/vite.config.ts` also puts React
 in a chunk of its own, which stays cached across releases.
 
-## What comes from X-Libs
+## What comes from X-App
 
-| X-Libs module                                   | Used for                                                            |
+| X-App module                                    | Used for                                                            |
 | ----------------------------------------------- | ------------------------------------------------------------------- |
-| `server/config`                                 | Reading the server's settings from the environment.                 |
-| `server/account_store`, `account_sign_in`, `passwords`, `hash_password` | Users, sessions, tokens, second factor, the password command. |
+| `app/define`, `app/server`, `app/services`      | The app's description, the base server (`run_server`) and the services it starts. |
+| `app/web/page`, `app/web/app_page`              | The base page: sign-in, the shell, the sidebar from the page table, Settings, the change feed. |
+| `api_spec`                                      | The route table's call and schema types.                            |
+| `server/config`                                 | Reading the server's settings from the environment and flags.       |
+| `server/account_sign_in`, `server/hash_password` | Users, sessions, tokens, second factor, single sign-on, the password command. |
 | `server/agents/hub`, `agents/local`, `agents/agent`, `agents/route` | The agent hub, the built-in agent, the WebSocket route.   |
-| `agent/client`, `agent/session`, `agent/long_runs`, `agent/stalls`, `agent/tasks`, `agent/programs`, `agent/keys`, `agent/wake`, `agent/protocol` | The agent side of the protocol, long runs, key login, magic packets. |
+| `x-app-agent`: `client`, `session`, `long_runs`, `stalls`, `tasks`, `programs`, `keys`, `wake`, `protocol` | The agent side of the protocol, long runs, key login, magic packets. |
 | `server/runs`                                   | `follow_run`: copying a long run's output into a job.               |
 | `server/poller`                                 | `CyclePoller`: one timer per watched thing.                         |
-| `server/events`                                 | The `/api/events` change feed.                                      |
-| `server/mcp`, `api_spec`                        | MCP tools from the routes.                                          |
+| `server/mcp`                                    | MCP tools from the route table.                                     |
+| `server/prometheus`                             | `/api/metrics` in Prometheus' text format.                          |
 | `server/forge_webhook`                          | Checking GitHub, Forgejo and GitLab signatures.                     |
 | `server/notify/channels`                        | The `notifications` list: ntfy, webhook, mail and Apprise channels. |
-| `backups`, `server/sqlite_backups`, `server/backup_routes` | Daily database backups and their routes.                 |
-| `server/replies`, `server/web_folder`           | Error replies and serving the built page.                           |
+| `sql`                                           | The counted migrations of the store's tables.                       |
+| `dashboard`, `web/react/dashboard`              | The Overview's dashboards.                                          |
 | `durations`                                     | Parsing and formatting `30s`, `5m`, `2w`.                           |
-| `web/*`, `web/react/*`                          | The shell, router, accounts client, tables, charts, dialogs, toasts, flow map, tree, badges, theme. |
+| `web/*`, `web/react/*`                          | The router, tables, charts, dialogs, toasts, flow map, tree, badges, prefs. |
+
+The database backups, the change feed, OpenAPI and the account pages are the base app's own and need nothing of X-Nix.

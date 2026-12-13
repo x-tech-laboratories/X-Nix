@@ -9,13 +9,13 @@ to install and use X-Nix is in the [user guide](/user/).
 X-Nix follows the X-Tech [Application Standard](https://x-tech-laboratories.github.io/standards/application/) and the
 [Design Guidelines](https://x-tech-laboratories.github.io/standards/design/): TypeScript run directly by Node 24,
 Fastify on the server, React on the page, SQLite through `node:sqlite`, shared server pieces, agent plumbing and widgets
-from [X-Libs](https://github.com/x-tech-laboratories/X-Libs), and styling from Halon. Read both standards before changing
+from [X-App](https://github.com/x-tech-laboratories/X-App), and styling from Halon. Read both standards before changing
 anything.
 
 | Page                                         | What it covers                                                        |
 | -------------------------------------------- | --------------------------------------------------------------------- |
 | [Architecture](/developer/architecture/)     | The processes, the components inside the server, and the design rules. |
-| [Module hierarchy](/developer/modules/)      | Every source module, its layer, what it imports, and what comes from X-Libs. |
+| [Module hierarchy](/developer/modules/)      | Every source module, its layer, what it imports, and what comes from X-App. |
 | [Data model](/developer/data-model/)         | The SQLite tables as an ERD, and the JSON documents stored in them.   |
 | [Flows](/developer/flows/)                   | Flow charts, sequence diagrams and state machines for every long process. |
 | [Agent protocol](/developer/agent-protocol/) | How agents connect and log in, long runs, and every operation.        |
