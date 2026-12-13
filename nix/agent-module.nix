@@ -95,6 +95,8 @@ let
   credentials_directory = "/run/credentials/x-nix-agent.service";
 in
 {
+  imports = [ ./watch-store.nix ];
+
   options.services.x-nix-agent = {
     enable = mkEnableOption "the X-Nix agent, which reads, builds and switches this host for an X-Nix server";
 

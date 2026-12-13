@@ -166,6 +166,7 @@ let
 in
 {
   imports = [
+    ./watch-store.nix
     (lib.mkRenamedOptionModule [ "services" "x-nix" "passwordHashFile" ] [ "services" "x-nix" "adminsFile" ])
     (lib.mkRemovedOptionModule [ "services" "x-nix" "agents" ] "Set each host's agent_key under services.x-nix.hosts.")
     (lib.mkRemovedOptionModule [ "services" "x-nix" "wakeOnLan" ] "Set each host's wake_on_lan under services.x-nix.hosts.")
