@@ -3,9 +3,10 @@ import { describe, expect, it } from "vitest";
 import { AgentError, AgentPool } from "../src/server/agents/agent.ts";
 import { flake_settings } from "../src/server/config.ts";
 import type { CandidateBuilder } from "../src/server/deployment/jobs.ts";
-import { Flake, type FlakeGithub, type WatchedHeads } from "../src/server/flake.ts";
+import { Flake, pending_retry_cap_in_seconds, type FlakeGithub, type WatchedHeads } from "../src/server/flake.ts";
 import type { JobToken } from "../src/server/github_app.ts";
 import type { Operation } from "../src/shared/operations.ts";
+import { stop_job } from "../src/server/runs.ts";
 import { Store } from "../src/server/store.ts";
 import type { RunResult } from "../src/server/agents/agent.ts";
 import { clock, collect, FakeAgent, make_deployment, metadata, result, shown_command } from "./fake_agent.ts";
@@ -616,6 +617,199 @@ describe("the head watcher's heads", () => {
   });
 });
 
+// ── Pending moves ────────────────────────────────────────────────────────────
+
+// The inputs an update's run names, sorted, wherever its operation keeps them.
+function carried_inputs(run: { command: string }): string[] {
+  const listed = /"inputs":\[([^\]]*)\]/.exec(run.command)?.[1];
+  if (listed !== undefined) return (JSON.parse(`[${listed}]`) as string[]).toSorted();
+  const argv = /"argv":\[([^\]]*)\]/.exec(run.command)?.[1];
+  const words = argv === undefined ? [] : (JSON.parse(`[${argv}]`) as string[]);
+  return words.slice(words.indexOf("update") + 1, words.indexOf("--flake")).toSorted();
+}
+
+// Has the agent answer operations holding the needle with this answer only, replacing any it had.
+function answer_only(agent: FakeAgent, needle: string, answer: RunResult | null): void {
+  for (let index = agent.answers.findIndex(([held]) => held === needle); index !== -1; index = agent.answers.findIndex(([held]) => held === needle)) agent.answers.splice(index, 1);
+  if (answer !== null) agent.answers.unshift([needle, answer]);
+}
+
+describe("a watched input's move", () => {
+  const a1 = "a".repeat(40);
+  const h1 = "1".repeat(40);
+  const current = "0".repeat(40);
+  const messages = (store: Store) => store.events("config").map((event) => event.message);
+
+  it("stays pending through a closed pull request, goes with the next move's update, and clears once that merges", async () => {
+    const values = { url: "github:owner/config", push_ssh_key: "/var/lib/x-nix/deploy_key", land_update: "pull_request", access_tokens_file: "/etc/x-nix/tokens.conf", merge_pull_request: "squash" };
+    const tended = (action: string) => result(0, `${JSON.stringify({ action, number: 9, url: "https://github.com/owner/config/pull/9", reason: "its checks failed" })}\n`);
+    const { flake, agent, store } = make_flake(values);
+    await flake.cycle();
+
+    // nixpkgs moves: its update opens a pull request, whose checks fail, so X-Nix closes it.
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(carried_inputs(agent.last_run('"kind":"github_update"')!)).toEqual(["nixpkgs"]);
+    agent.end(agent.last_run('"kind":"github_update"')!, "Opened pull request https://github.com/owner/config/pull/9\n", 0);
+    await flake.cycle();
+    answer_only(agent, "tend_pull_request", tended("closed"));
+    await flake.cycle();
+    expect(flake.pending_moves()).toEqual([{ name: "nixpkgs", revision: a1 }]);
+    expect(flake.state().pending_retry).toEqual({ failures: 1, epoch: clock.now + 3600 });
+    expect(messages(store)).toContain("nixpkgs still pending, as X-Nix closed pull request #9; trying again in 1 hour");
+    answer_only(agent, "tend_pull_request", null);
+
+    // home moves: its update carries nixpkgs too.
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: h1 }));
+    expect(flake.running_job()).toMatchObject({ trigger: "input home" });
+    expect(carried_inputs(agent.last_run('"kind":"github_update"')!)).toEqual(["home", "nixpkgs"]);
+    expect(messages(store)).toContain("The update also carries nixpkgs, still pending");
+    expect(flake.state().pending_retry).toEqual({ failures: 1, epoch: null });
+
+    // Its pull request merges: the read finds both locked at their heads, and nothing is pending.
+    agent.end(agent.last_run('"kind":"github_update"')!, "Opened pull request https://github.com/owner/config/pull/9\n", 0);
+    await flake.cycle();
+    answer_only(agent, "tend_pull_request", tended("merged"));
+    agent.answers.unshift(["flake metadata", metadata({ revision: "e".repeat(40), inputs: { nixpkgs: clock.now, home: clock.now }, originals, locked: { nixpkgs: a1, home: h1 } })]);
+    await flake.cycle();
+    expect(flake.pending_moves()).toEqual([]);
+    expect(flake.state().pending_retry).toBeNull();
+    answer_only(agent, "tend_pull_request", null);
+    const runs = agent.long_runs.length;
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: h1 }));
+    expect(agent.long_runs).toHaveLength(runs);
+  });
+
+  it("is tried again after interval once its update failed, doubling the wait with each failure, never in a loop", async () => {
+    const { flake, agent, store, pass } = make_flake({ watch_inputs: ["nixpkgs"] });
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    agent.end(agent.last_run()!, "error: cannot write lock\n", 1);
+    await flake.cycle();
+    expect(flake.state().pending_retry).toEqual({ failures: 1, epoch: clock.now + 3600 });
+    expect(messages(store)).toContain("nixpkgs still pending, as update #1 failed; trying again in 1 hour");
+
+    for (let poll = 0; poll < 10; poll += 1) {
+      await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+      await flake.cycle();
+    }
+    expect(agent.long_runs).toHaveLength(1);
+    pass(3590);
+    expect(flake.idle_interval()).toBe(10);
+
+    pass(10);
+    await flake.cycle();
+    expect(flake.running_job()).toMatchObject({ trigger: "retry of nixpkgs" });
+    expect(carried_inputs(agent.last_run()!)).toEqual(["nixpkgs"]);
+    agent.end(agent.last_run()!, "error: cannot write lock\n", 1);
+    await flake.cycle();
+    expect(flake.state().pending_retry).toEqual({ failures: 2, epoch: clock.now + 3600 + 7200 });
+
+    pass(3600);
+    await flake.cycle();
+    expect(agent.long_runs).toHaveLength(2);
+    pass(3600);
+    await flake.cycle();
+    expect(agent.long_runs).toHaveLength(3);
+
+    // The wait stops growing at a day.
+    store.save_evaluation(flake.id, { ...flake.state(), pending_retry: { failures: 9, epoch: null } });
+    agent.end(agent.last_run()!, "error: cannot write lock\n", 1);
+    await flake.cycle();
+    expect(flake.state().pending_retry).toEqual({ failures: 10, epoch: clock.now + 3600 * 3 + pending_retry_cap_in_seconds });
+  });
+
+  it("is not retried while the fleet is frozen, and is once it thaws", async () => {
+    const { flake, agent, store, pass } = make_flake({ watch_inputs: ["nixpkgs"] });
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    agent.end(agent.last_run()!, "error: cannot write lock\n", 1);
+    await flake.cycle();
+    store.set_fleet_freeze({ reason: "", by: "ada", since_epoch: 1_799_000_000 });
+    pass(3600);
+    await flake.cycle();
+    expect(agent.long_runs).toHaveLength(1);
+    store.set_fleet_freeze(null);
+    await flake.cycle();
+    expect(agent.long_runs).toHaveLength(2);
+  });
+
+  it("is kept across a restart of the server, and goes with the next move's update", async () => {
+    const { flake, agent, store } = make_flake({ watch_inputs: ["nixpkgs", "home"] });
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    agent.end(agent.last_run()!, "error: cannot write lock\n", 1);
+    await flake.cycle();
+
+    const restarted = new Flake(flake.settings, { store, agents: new AgentPool("host", agent), now: () => clock.now });
+    expect(restarted.pending_moves()).toEqual([{ name: "nixpkgs", revision: a1 }]);
+    expect(restarted.state().pending_retry).toEqual({ failures: 1, epoch: clock.now + 3600 });
+    await restarted.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(agent.long_runs).toHaveLength(1);
+
+    await restarted.take_watched_heads(watched({ nixpkgs: a1, home: h1 }));
+    expect(carried_inputs(agent.last_run()!)).toEqual(["home", "nixpkgs"]);
+    agent.answers.unshift(["flake metadata", metadata({ inputs: { nixpkgs: clock.now, home: clock.now }, originals, locked: { nixpkgs: a1, home: h1 } })]);
+    agent.end(agent.last_run()!, "", 0);
+    await restarted.cycle();
+    expect(restarted.pending_moves()).toEqual([]);
+    expect(restarted.state().pending_retry).toBeNull();
+  });
+
+  it("waits for the next move or update once a person stopped its update or closed its pull request", async () => {
+    let pool: AgentPool | undefined;
+    const { flake, agent, store } = make_flake({ watch_inputs: ["nixpkgs", "home"] }, [], () => {}, undefined, undefined, (made) => void (pool = made));
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    await stop_job(store, pool!, flake.running_job()!.id, "ada", () => clock.now);
+    await flake.cycle();
+    expect(flake.state().pending_retry).toEqual({ failures: 0, epoch: null });
+    expect(messages(store)).toContain("nixpkgs still pending, as update #1 was stopped; they go with the next update");
+
+    await flake.update();
+    expect(carried_inputs(agent.last_run()!)).toEqual([]);
+    expect(flake.state().input_heads_tried).toEqual({ nixpkgs: a1 });
+  });
+
+  it("stays pending when the update's pull request is closed by a person", async () => {
+    const values = { url: "github:owner/config", push_ssh_key: "/var/lib/x-nix/deploy_key", land_update: "pull_request", access_tokens_file: "/etc/x-nix/tokens.conf", merge_pull_request: "squash" };
+    const { flake, agent, store } = make_flake(values);
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    agent.end(agent.last_run('"kind":"github_update"')!, "Opened pull request https://github.com/owner/config/pull/9\n", 0);
+    await flake.cycle();
+    answer_only(agent, "tend_pull_request", result(0, `${JSON.stringify({ action: "unmerged", number: 9, url: "https://github.com/owner/config/pull/9", reason: null })}\n`));
+    await flake.cycle();
+    expect(flake.pending_moves()).toEqual([{ name: "nixpkgs", revision: a1 }]);
+    expect(flake.state().pending_retry).toEqual({ failures: 0, epoch: null });
+    expect(messages(store)).toContain("nixpkgs still pending, as pull request #9 was closed without merging; they go with the next update");
+  });
+
+  it("stays pending when its update could not start, and is tried again after interval", async () => {
+    const { flake, agent } = make_flake({ watch_inputs: ["nixpkgs"] });
+    await flake.cycle();
+    agent.start_error = new AgentError("no space left");
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(flake.state().pending_retry).toEqual({ failures: 1, epoch: clock.now + 3600 });
+  });
+
+  it("forgets its failures once an update lands, while a move noted since stays pending", async () => {
+    const { flake, agent, store } = make_flake({ watch_inputs: ["nixpkgs", "home"] });
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    agent.end(agent.last_run()!, "error: cannot write lock\n", 1);
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: h1 }));
+    // home moves again while the update runs, so it stays pending once nixpkgs and its first head landed.
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: "2".repeat(40) }));
+    agent.answers.unshift(["flake metadata", metadata({ inputs: { nixpkgs: clock.now, home: clock.now }, originals, locked: { nixpkgs: a1, home: h1 } })]);
+    agent.end(agent.last_run()!, "", 0);
+    await flake.cycle();
+    expect(flake.pending_moves()).toEqual([{ name: "home", revision: "2".repeat(40) }]);
+    expect(flake.state().pending_retry).toEqual({ failures: 0, epoch: null });
+    expect(messages(store).filter((message) => message.includes("still pending, as"))).toHaveLength(1);
+  });
+});
+
 // ── Daily update ─────────────────────────────────────────────────────────────
 
 describe("the daily update", () => {
@@ -863,6 +1057,25 @@ describe("an update with check_update build", () => {
       agent.answers.unshift(["tend_pull_request", tended("waiting")]);
       await flake.cycle();
       expect(agent.operations.filter((operation) => operation.kind === "tend_pull_request").at(-1)).toMatchObject({ pull_request: { merge: null }, watched: 9 });
+    });
+
+    it("leaves the moves it carried pending once a Build failed, and tries them again after interval", async () => {
+      const ended: string[] = [];
+      const other = new FakeAgent();
+      const values = { ...merging, input_check_interval: "1m", watch_inputs: ["nixpkgs"] };
+      const { flake, store, agent } = make_flake(values, [], () => {}, undefined, () => [builder("web-1", null, ended), builder("tide", "tide", ended)], (pool) => pool.add("tide", other));
+      await flake.cycle();
+      await flake.take_watched_heads(watched({ nixpkgs: "a".repeat(40), home: "0".repeat(40) }));
+      const update = agent.last_run('"kind":"github_update"')!;
+      agent.end(update, `Opened pull request https://github.com/owner/config/pull/9\nCandidate ${commit} on x-nix/flake-update\n`, 0);
+      await flake.cycle();
+      agent.end(agent.last_run("#web-1")!, "", 1);
+      other.end(other.last_run("#tide")!, "", 0);
+      await flake.cycle();
+
+      expect(flake.state().watched_pull_request).toMatchObject({ number: 9, held: true });
+      expect(flake.state().pending_retry).toEqual({ failures: 1, epoch: clock.now + 3600 });
+      expect(store.events("config").map((event) => event.message)).toContain("nixpkgs still pending, as the candidate of update #1 did not build; trying again in 1 hour");
     });
   });
 });

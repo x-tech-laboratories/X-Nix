@@ -15,8 +15,9 @@
 //
 // With the server's GitHub App connected, the head watcher (head_watch.ts) asks GitHub for the head of the flake's own
 // branch and of every input's branch every few seconds and hands them to the flake: a move of its own branch reads the
-// flake at once, a move of an input it takes at once updates only the inputs that moved, and a move of any other input
-// is noted and updated with the others every `update_every`. The inputs GitHub answered for are no longer asked with
+// flake at once, a move of an input it takes at once updates only the inputs that moved, with every move still pending
+// until an update carrying it lands (see Pending moves below), and a move of any other input is noted and updated with
+// the others every `update_every`. The inputs GitHub answered for are no longer asked with
 // `git ls-remote`, and those it refused are asked that way every few minutes instead.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
@@ -50,6 +51,10 @@ export type { FlakeReading, UpdateOutcome } from "../shared/api_types.ts";
 // How often a watched update pull request is looked at, at most.
 const watched_pull_request_interval_in_seconds = 60;
 
+// The longest wait before pending moves whose updates keep failing are carried again: the wait starts at the flake's
+// `interval` and doubles with each failure, up to this.
+export const pending_retry_cap_in_seconds = 86400;
+
 // How often the inputs GitHub would not answer for are asked with `git ls-remote` instead.
 export const refused_check_interval_in_seconds = 300;
 
@@ -58,8 +63,12 @@ export interface FlakeState {
   // The last daily update slot handled.
   scheduled_update?: number;
   last_update?: UpdateOutcome;
-  // The commit each input's remote was at when it last started an update, so a failing update is not retried every check.
+  // The commit each input's remote was at when an update last carried it, so a move starts an update once, and an
+  // update that fails is tried again only by a later move or a retry, not by every check.
   input_heads_tried?: Record<string, string>;
+  // How many updates carrying the pending moves failed or were closed since one last landed, and when to carry them again
+  // (null while an update carries them, or when only a later move or update does); null or absent when none failed.
+  pending_retry?: PendingRetry | null;
   // The latest head seen on each input's branch, by input name.
   input_heads?: Record<string, InputHead>;
   // The head of the flake's own branch the head watcher last read the flake for, so a read that finds another revision
@@ -83,6 +92,12 @@ export interface FlakeState {
   watched_pull_request?: { number: number | null; update_job_id: number; held?: boolean } | null;
   // The running update whose candidate its Builds build, kept so a restart of the server carries it on.
   update_builds?: UpdateBuildsMemory | null;
+}
+
+// When the pending moves are carried again after an update carrying them did not land.
+interface PendingRetry {
+  failures: number;
+  epoch: number | null;
 }
 
 // What an update building its candidate keeps between cycles: its job, the candidate commit and the branch it was left
@@ -234,6 +249,8 @@ export class Flake {
     // A scheduled update of the inputs not taken at once is started by a cycle, so one comes soon after it is due.
     const due = this.inputs_update_due_epoch();
     if (due !== null) interval = Math.max(1, Math.min(interval, due - this.now()));
+    const retry = this.pending_retry_epoch();
+    if (retry !== null) interval = Math.max(1, Math.min(interval, retry - this.now()));
     const watching = tends_pull_request(this.settings, this.app()) && (this.state().watched_pull_request ?? null) !== null;
     return watching ? Math.min(interval, watched_pull_request_interval_in_seconds) : interval;
   }
@@ -279,6 +296,7 @@ export class Flake {
       const slot = this.update_due();
       if (slot !== null) return this.launch_scheduled(slot);
       if (this.retry_due()) return this.retry_update();
+      if (this.pending_retry_due()) return this.retry_pending();
       if (options.force_eval || this.read_due()) {
         const by: RevisionSource = this.pushed ? "push" : "read";
         this.pushed = false;
@@ -449,8 +467,8 @@ export class Flake {
   }
 
   // Notes each input's head, and updates at once the inputs taken at once that moved past their locked revision and
-  // were not tried at that head already, updating only those. Nothing starts while an update runs or the fleet is
-  // frozen, so a later poll or check takes the move once it can.
+  // were not carried at that head already, with every other move still pending (start_update). Nothing starts while an
+  // update runs or the fleet is frozen, so a later poll or check takes the move once it can.
   private async take_input_heads(found: FoundHead[]): Promise<void> {
     const locked = new Map((this.reading()?.inputs ?? []).map((input) => [input.name, input.revision]));
     this.note_input_heads(found, locked);
@@ -458,7 +476,6 @@ export class Flake {
     const tried = this.state().input_heads_tried ?? {};
     const moved = found.filter((head) => locked.has(head.name) && head.revision !== locked.get(head.name) && head.revision !== tried[head.name] && this.takes_at_once(head.name));
     if (moved.length === 0) return;
-    this.store.save_evaluation(this.id, { ...this.state(), input_heads_tried: { ...tried, ...Object.fromEntries(moved.map((head) => [head.name, head.revision])) } });
     const names = moved.map((head) => head.name);
     this.store.add_event(this.id, this.now(), "info", `${names.join(", ")} moved upstream; updating`);
     await this.start_update(`input ${names.join(", ")}`, false, names);
@@ -545,6 +562,71 @@ export class Flake {
     await this.start_update(`schedule of ${names.join(", ")}`, false, names);
   }
 
+  // ── Pending moves ────────────────────────────────────────────────────────
+  //
+  // A move of an input taken at once stays pending until an update carrying it lands: its lock written or pushed, or its
+  // pull request merged, after which the read finds the input locked at the head and nothing is pending. The move is
+  // derived from the noted head and the lock, both kept, so a restart of the server keeps it. Every update that starts
+  // carries every pending move, whatever started it. One that fails, is stopped, leaves a candidate whose Builds fail,
+  // or whose pull request closes unmerged leaves its moves pending; they go with the next update, started by any later
+  // move or by a retry: after a failure the retry comes `interval` later, doubling with each failure in a row up to a
+  // day, while a person's stop or close waits for the next move or update. A carried head is never started for again
+  // by the head watch or input check alone, so nothing loops.
+
+  // The inputs taken at once whose noted head is past their locked revision, with that head.
+  pending_moves(): { name: string; revision: string }[] {
+    const heads = this.state().input_heads ?? {};
+    return (this.reading()?.inputs ?? []).flatMap((input) => {
+      const head = heads[input.name];
+      return head !== undefined && head.revision !== input.revision && this.takes_at_once(input.name) ? [{ name: input.name, revision: head.revision }] : [];
+    });
+  }
+
+  // When the pending moves are next carried by a retry, or null when no retry is due.
+  private pending_retry_epoch(): number | null {
+    const epoch = this.state().pending_retry?.epoch ?? null;
+    return epoch !== null && this.pending_moves().length > 0 ? epoch : null;
+  }
+
+  private pending_retry_due(): boolean {
+    const epoch = this.pending_retry_epoch();
+    return epoch !== null && this.now() >= epoch && fleet_frozen(this.store) === null;
+  }
+
+  private async retry_pending(): Promise<void> {
+    const names = this.pending_moves().map((move) => move.name);
+    this.store.add_event(this.id, this.now(), "info", `Trying ${names.join(", ")} again, still pending`);
+    await this.start_update(`retry of ${names.join(", ")}`, true, names);
+  }
+
+  // Notes that an update now carries the pending moves, so the head watch and input check do not start for them again.
+  private carry(moves: { name: string; revision: string }[]): void {
+    const state = this.state();
+    const tried = { ...state.input_heads_tried, ...Object.fromEntries(moves.map((move) => [move.name, move.revision])) };
+    const retry = state.pending_retry ?? null;
+    this.store.save_evaluation(this.id, { ...state, input_heads_tried: tried, pending_retry: retry === null ? null : { ...retry, epoch: null } });
+  }
+
+  // Leaves the moves an update carried pending after it did not land, trying them again after a back-off when it failed,
+  // and with the next update only when a person stopped or closed it.
+  private put_back(why: string, retry: boolean): void {
+    const pending = this.pending_moves();
+    if (pending.length === 0) return this.store.save_evaluation(this.id, { ...this.state(), pending_retry: null });
+    const failures = (this.state().pending_retry?.failures ?? 0) + (retry ? 1 : 0);
+    const wait = Math.min(this.settings.interval * 2 ** Math.max(0, failures - 1), pending_retry_cap_in_seconds);
+    this.store.save_evaluation(this.id, { ...this.state(), pending_retry: { failures, epoch: retry ? this.now() + wait : null } });
+    const names = pending.map((move) => move.name).join(", ");
+    const next = retry ? `trying again in ${format_duration(wait)}` : "they go with the next update";
+    this.store.add_event(this.id, this.now(), "info", `${names} still pending, as ${why}; ${next}`);
+  }
+
+  // Forgets the failures once an update landed; a move noted since stays pending with any retry it had.
+  private landed(): void {
+    const retry = this.state().pending_retry ?? null;
+    if (retry === null) return;
+    this.store.save_evaluation(this.id, { ...this.state(), pending_retry: this.pending_moves().length === 0 ? null : { failures: 0, epoch: retry.epoch } });
+  }
+
   // Each input's latest head and when its move is taken, for the flake's page.
   input_heads(): InputHeadView[] {
     const heads = this.state().input_heads ?? {};
@@ -591,12 +673,13 @@ export class Flake {
     if (tended.action === "unmerged") {
       this.store.save_evaluation(this.id, { ...this.state(), watched_pull_request: null });
       this.store.add_event(this.id, this.now(), "info", `${capitalise(pull)} was closed without merging`);
-      return;
+      return this.put_back(`${pull} was closed without merging`, false);
     }
     if (tended.action !== "closed") return;
     const retry = this.now() + this.settings.interval;
     this.store.save_evaluation(this.id, { ...this.state(), retry_update_epoch: retry, watched_pull_request: null });
     this.store.add_event(this.id, this.now(), "warning", `Closed ${pull} because ${tended.reason}; updating again in ${format_duration(this.settings.interval)}`);
+    this.put_back(`X-Nix closed ${pull}`, true);
   }
 
   // Keeps the number of the pull request the last update opened, once a look finds it open.
@@ -612,6 +695,7 @@ export class Flake {
     this.store.save_evaluation(this.id, { ...this.state(), watched_pull_request: null });
     this.store.add_event(this.id, this.now(), "info", `${capitalise(pull)} merged; reading the flake`);
     const read = await this.read("update", update_job_id);
+    this.landed();
     if (!read.changed) return;
     // The merged pull request landed the revision its update made.
     if (update_job_id !== null && read.revision !== null) this.store.set_job_revision(update_job_id, read.revision.id);
@@ -672,8 +756,8 @@ export class Flake {
     return this.serial(() => this.start_update(trigger, automatic));
   }
 
-  // Starts an update of the inputs named, or of every input when none is.
-  private async start_update(trigger: string, automatic = false, inputs: string[] = []): Promise<FlakeActionOutcome> {
+  // Starts an update of the inputs named, with every move still pending, or of every input when none is named.
+  private async start_update(trigger: string, automatic = false, named: string[] = []): Promise<FlakeActionOutcome> {
     const frozen = automatic ? fleet_frozen(this.store) : null;
     if (frozen !== null) {
       this.store.add_event(this.id, this.now(), "info", `Update on ${trigger} skipped: ${frozen}`);
@@ -681,6 +765,9 @@ export class Flake {
     }
     const refusal = this.update_refusal();
     if (refusal !== null) return { ok: false, message: refusal, job_id: null };
+    const inputs = named.length === 0 ? [] : [...new Set([...named, ...this.pending_moves().map((move) => move.name)])];
+    const also = inputs.filter((name) => !named.includes(name));
+    if (also.length > 0) this.store.add_event(this.id, this.now(), "info", `The update also carries ${also.join(", ")}, still pending`);
     const launched = await this.launch(trigger, inputs);
     if (launched.job_id === null) {
       const job_id = this.record_failed_launch(trigger, launched.error, inputs);
@@ -700,10 +787,16 @@ export class Flake {
     this.launch_access = access;
     const repository = github_repository(this.settings.url);
     if (pushes_to_github(this.settings, this.app()) && !pushes_to_github(this.settings, access?.repository === true)) {
+      this.put_back("the update could not start", true);
       return { job_id: null, error: `The server's GitHub App is not installed on ${repository?.name ?? this.settings.url}, and the flake names no push_ssh_key`, unreachable: false };
     }
     const stdin = token !== null && wants_run_token(this.settings, access) ? token.token : null;
-    return launch_job(this.store, this.agents, this.now, { ...this.update_request(trigger, inputs, access), stdin });
+    const pending = this.pending_moves();
+    const launched = await launch_job(this.store, this.agents, this.now, { ...this.update_request(trigger, inputs, access), stdin });
+    // Every update carries the pending moves: one naming inputs names them all (start_update), and one naming none updates every input.
+    if (launched.job_id !== null) this.carry(pending);
+    else if (!launched.unreachable) this.put_back("the update could not start", true);
+    return launched;
   }
 
   // Keeps an update that could not start in the history, with why.
@@ -748,6 +841,12 @@ export class Flake {
     // An update that moved the flake made the revision the read finds.
     if (succeeded && read.changed && read.revision !== null) this.store.set_job_revision(job.id, read.revision.id);
     if (succeeded || read.changed) this.on_updated(this, job.id);
+    // A direct push or write landed what the update carried; one that opened a pull request lands as that merges.
+    if (succeeded && opened === undefined) this.landed();
+    else if (!succeeded) {
+      const stopped = (finished.error ?? "").startsWith("Stopped by");
+      this.put_back(stopped ? `update #${job.id} was stopped` : held ? `the candidate of update #${job.id} did not build` : `update #${job.id} failed`, !stopped);
+    }
     // A pull request whose candidate's Builds passed is set to merge now rather than on the next cycle.
     if (succeeded && opened !== undefined && candidate_of(finished) !== null && tends_pull_request(this.settings, this.app())) await this.tend_pull_request();
   }

@@ -17,7 +17,7 @@ export default mergeConfig(
           lines: 94,
           statements: 91,
           functions: 90,
-          branches: 86,
+          branches: 87,
         },
       },
     },

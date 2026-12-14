@@ -293,6 +293,17 @@ The watchdog's own states:
    once (`takes_at_once`) that moved and are not in `input_heads_tried`, unless an update runs or the fleet is
    frozen. `update_operation(settings, attributes, inputs)` passes the names as `inputs`, which the agent appends to
    `nix flake update` after checking each is an input's name.
+
+   Pending moves: `pending_moves()` is every input taken at once whose noted head in `input_heads` is past its locked
+   revision, so it clears only once a read finds the lock at the head, after a landed update. `start_update` adds
+   every pending move to the inputs it names (one naming none updates every input), and `launch` records the heads
+   it carried in `input_heads_tried` (`carry`), so the head watch and input check start for a head once. `ended`
+   calls `landed` after a direct push or write, and `read_merged` after the pull request merges, which resets
+   `pending_retry.failures`. A failed, stopped or held update, an update that could not start, and a pull request
+   closed by X-Nix or a person call `put_back`, which sets `pending_retry`: after a failure `epoch` is now plus
+   `interval × 2^(failures − 1)`, at most `pending_retry_cap_in_seconds` (a day), and the cycle's `retry_pending`
+   starts an update of the pending moves once it is due and the fleet is not frozen; after a person's stop or close
+   `epoch` is null and the moves wait for the next update. `idle_interval` wakes the flake for the retry.
 7. The cycle's `check_inputs` asks with `git ls-remote` the watched inputs GitHub did not cover, every
    `input_check_interval`, and the refused ones every five minutes (`refused_checked_epoch`).
 8. Inputs not taken at once wait: `inputs_update_due_epoch` is `inputs_updated_epoch` (or the earliest `moved_epoch`)

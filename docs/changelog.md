@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-14
 
+- fix(flakes): keep a watched input's move pending until an update carrying it lands, its push succeeding or its pull request merging, carry every pending move with each update that starts, and try a failed, held or closed one again after interval, doubling to a day, instead of counting it handled once an update started with it
 - refactor(github): the GitHub App client and its Settings section come from X-App 0.170's server/github_app and web/react/github_app_settings, X-Nix keeping its routes, environment names, job tokens and commit comparison
 - test(agent): give each test file its own temporary folder and switches' folder, so a switch's gate no longer sweeps the shared /tmp, which took up to seconds per sweep under the full suite and ran the switch tests past their time, leave nothing in /tmp, and have Nix parse the media expressions side by side
 - feat(flakes): land an update once it evaluates by default, and with check_update build leave its commit as a candidate built by one Build per deployment as children of the update, on each deployment's build host and in parallel across hosts, landing it through its pull request or a Land job only once every Build passed
