@@ -21,7 +21,7 @@
 // The absence switches once R's system is available where the switch takes it from: built on a host the deployment
 // builds on, or held by a cache serving it (a deployment that does not evaluate per revision builds as part of its
 // switch, as before). Every hold is read at this last step: the evaluation's revision disagreeing with the pin or the
-// flake's own read, the back-off after an automatic switch to this system failed or was undone, or the latch after the
+// flake's own read, the back-off after an automatic switch to this system failed or was undone, or the lock after the
 // third such attempt (switch_retries.ts), old inputs, auto_switch_after counted from when
 // the system became available, the fleet's freeze, the maintenance windows, an earlier fleet stage, an agent that is
 // away, another job of the deployment, and a collection on the host. A held switch is the deployment's one `waiting`
@@ -139,10 +139,10 @@ export function judge_switch(d: DeploymentCore, current: string, evaluation: Eva
   }
   const attempts = switch_attempts(d, evaluation, target.out_path);
   const last = attempts.rows[0];
-  if (last !== undefined && attempts.latched) {
-    const note = `latched after ${attempts.rows.length} automatic switches to this system (the last, #${last.job_id ?? "?"}, ${attempt_ending(last)}); `
+  if (last !== undefined && attempts.locked) {
+    const note = `locked after ${attempts.rows.length} automatic switches to this system (the last, #${last.job_id ?? "?"}, ${attempt_ending(last)}); `
       + "switch by hand, clear its attempts, or wait for a revision with another system";
-    if (learn) note_latched(d, evaluation, last, note);
+    if (learn) note_locked(d, evaluation, last, note);
     return hold(note, { level: "warning", text: `Not switching automatically: ${note}` });
   }
   if (last !== undefined && attempts.retry_epoch !== null && now < attempts.retry_epoch) {
@@ -209,12 +209,12 @@ function keep_waiting(d: DeploymentCore, target: SwitchTarget, now: number): Hos
   return d.store.host_deployment(id)!;
 }
 
-// Notes once that the switch latched, as an event, and keeps it as the switch's failure at the target revision, which an
+// Notes once that the switch locked, as an event, and keeps it as the switch's failure at the target revision, which an
 // earlier fleet stage holds the later ones on as it does a failed switch.
-function note_latched(d: DeploymentCore, evaluation: Evaluation, last: HostDeployment, note: string): void {
+function note_locked(d: DeploymentCore, evaluation: Evaluation, last: HostDeployment, note: string): void {
   const from = evaluation.switch_attempts_from;
-  if (from === undefined || from.latched_at === last.id) return;
-  from.latched_at = last.id;
+  if (from === undefined || from.locked_at === last.id) return;
+  from.locked_at = last.id;
   d.store.add_event(d.id, d.now(), "warning", `Automatic switch ${note}`);
   if (evaluation.switch_failure?.revision !== evaluation.flake_revision) evaluation.switch_failure = { revision: evaluation.flake_revision, reason: `Automatic switch ${note}` };
 }

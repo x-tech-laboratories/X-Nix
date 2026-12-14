@@ -286,15 +286,15 @@ export interface HostPlaceView {
 // target last changed, a person last switched the host or someone cleared them.
 export interface SwitchAttemptsView {
   count: number;
-  // How many attempts are made before the switch latches.
+  // How many attempts are made before the switch locks.
   limit: number;
   // The attempts reached the limit: no automatic switch to this system until a person acts or the target changes.
-  latched: boolean;
+  locked: boolean;
   last_job_id: number | null;
   // How the last attempt ended: failed, rolled_back, or confirmed when the host was switched away from it afterwards.
   last_state: HostDeploymentState;
   last_reason: string | null;
-  // When the next attempt is due, while not latched.
+  // When the next attempt is due, while not locked.
   retry_epoch: number | null;
 }
 
@@ -412,9 +412,9 @@ export interface Evaluation {
   auto_switch_held?: string;
   // Where the automatic switch's attempts at a system are counted from: the host deployments after the row after_id, of
   // those to out_path (a target that changes starts afresh, and so does Clear on the page), and the host deployment
-  // whose attempt latched the switch once that was noted; absent until the first switch absence after it was kept, which
+  // whose attempt locked the switch once that was noted; absent until the first switch absence after it was kept, which
   // counts every row.
-  switch_attempts_from?: { out_path: string; after_id: number; latched_at?: number };
+  switch_attempts_from?: { out_path: string; after_id: number; locked_at?: number };
   // The system the flake was last seen to build, at the revision it was evaluated at: recorded when the host runs the
   // evaluated target or a switch succeeds, the system then filled in from the next reading. Absent when never seen.
   flake_system?: { system: string | null; revision: string | null };

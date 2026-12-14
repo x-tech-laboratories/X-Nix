@@ -406,7 +406,7 @@ above:
   found, as the drift's start was before. The default stays 30 minutes.
 - **Once per system.** An automatic switch is not run again to a system it already ran to (any end but being
   superseded), which `auto_switch_target` did before; a switch someone asks for resets nothing, and a newer revision
-  with another system starts afresh. *Replaced by retries and a latch, below.*
+  with another system starts afresh. *Replaced by retries and a lock, below.*
 - **Same cycle.** The switch starts in the cycle that finds it due, after the build absence (which goes first), rather
   than being armed for the next cycle; the holds are read once, there.
 - **What stayed.** `drift_target` and `drift_since_epoch` are still written for the page and the metrics, `in_sync`
@@ -494,11 +494,11 @@ The answers to what the steps left open (in [decisions](/decisions/#a-host-ahead
   with no change of their own. Its `flake_system` is left alone, as it does not run the target's system. A pinned
   deployment never reads `ahead`, and a host on an abandoned revision before the target stays `behind`: neither
   changed.
-- **Retries and a latch** replace once per system, in `deployment/switch_retries.ts`. The attempts are derived
+- **Retries and a lock** replace once per system, in `deployment/switch_retries.ts`. The attempts are derived
   from `host_deployments` rather than kept in a table of their own: the automatic rows to the system after
   `Evaluation.switch_attempts_from.after_id` and after the last switch a person or a fleet run started, so a pruned
   history can only forget attempts, never invent one. `retry_at` and its limit of 3 are the builds' own
-  (`store_paths.ts`); `deadlines.ts` wakes the deployment when a retry is due. A latch is a `switch_failure` at the
+  (`store_paths.ts`); `deadlines.ts` wakes the deployment when a retry is due. A lock is a `switch_failure` at the
   target revision for the fleet stages, and Clear (`POST /api/deployments/:id/switch-attempts/clear`, admin) moves
   `after_id` to the last row. A host switched away by hand is found by the next probe; its back-off counts from the
   waiting row that probe makes, so a hand rollback found a day later still waits `retry_interval`.

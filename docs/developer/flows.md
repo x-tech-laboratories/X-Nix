@@ -150,7 +150,7 @@ for the page and the metrics.
    `Evaluation.switch_attempts_from.after_id` (moved to the last row when the target's system changes, which
    `note_attempts_target` notes before anything else is judged, and by Clear) and `Store.last_asked_switch_id` (the last
    switch a person or a fleet run started); with some, the switch waits `retry_at(attempts, since, retry_interval)` (as
-   builds do, `since` the later of the last attempt's end and the waiting row's start), and after the third it latches,
+   builds do, `since` the later of the last attempt's end and the waiting row's start), and after the third it locks,
    noting an event and `switch_failure` at the target revision once; inputs older
    than `auto_switch_max_input_age`; the system not yet available (`built_where` on a build host, or `held_by_cache`;
    always available without revisions, where the switch builds); `auto_switch_after` counted from the row's
@@ -345,7 +345,7 @@ read from the `evaluations` table each time. When an update or a read moves a fl
    chain reached it runs to its end, noted in the history, and is kept as the chain's `kept_job_id` with its revision.
    A kept Build, build-target or Build all makes its revision the target of every deployment with `auto_switch` whose
    evaluation of it names a system the kept job builds, until the host runs that revision or a later one, the build
-   fails or the automatic switch to it latches (`landing_revision` in `deployment/targets.ts`); then the deployment
+   fails or the automatic switch to it locks (`landing_revision` in `deployment/targets.ts`); then the deployment
    catches up with the newest.
 7. **Stopping** (`stop_superseded`, `end_superseded`): the run is stopped and the job ends `failed` with "Superseded by
    revision …", naming the revision in `jobs.superseded_by_revision_id`; a job whose run is still starting, or ended

@@ -393,24 +393,24 @@ function HostLine({ host }: { host: HostPlaceView }) {
 
 const attempt_endings: Partial<Record<HostDeploymentView["state"], string>> = { failed: "failed", rolled_back: "rolled back", confirmed: "was switched away from by hand" };
 
-// Forgets the automatic switch's attempts at the target's system, lifting its latch.
+// Forgets the automatic switch's attempts at the target's system, lifting its lock.
 export async function clear_attempts(deployment_id: string, done: () => void): Promise<void> {
   await run_action(`/api/deployments/${encodeURIComponent(deployment_id)}/switch-attempts/clear`, { body: {}, done, tell: good_toast });
 }
 
-// The automatic switch's attempts at the target's system, and once they latched it, the button that clears them.
+// The automatic switch's attempts at the target's system, and once they locked it, the button that clears them.
 function AttemptsLine({ attempts, deployment_id, done }: { attempts: SwitchAttemptsView; deployment_id: string | null; done: () => void }) {
   const job = attempts.last_job_id === null ? <>the last</> : <>the last, <a href={link(["jobs", String(attempts.last_job_id)])}>job #{attempts.last_job_id}</a>,</>;
   return (
     <div className="toolbar">
       <p>
-        <Badge tone={attempts.latched ? "bad" : "warn"}>{attempts.latched ? "Latched" : "Retrying"}</Badge>{" "}
+        <Badge tone={attempts.locked ? "bad" : "warn"}>{attempts.locked ? "Locked" : "Retrying"}</Badge>{" "}
         {attempts.count} of {attempts.limit} automatic attempts at this system; {job} {attempt_endings[attempts.last_state] ?? attempts.last_state}
         {attempts.last_reason !== null && <>: {attempts.last_reason}</>}.
-        {attempts.latched ? <> No automatic switch to it until it is cleared, the host is switched by hand, or a revision gives another system.</>
+        {attempts.locked ? <> No automatic switch to it until it is cleared, the host is switched by hand, or a revision gives another system.</>
           : attempts.retry_epoch !== null && <> Tried again {until(attempts.retry_epoch)}.</>}
       </p>
-      {attempts.latched && deployment_id !== null && (
+      {attempts.locked && deployment_id !== null && (
         <button type="button" title="Forget the attempts, so X-Nix switches the host to this system automatically again" onClick={() => void clear_attempts(deployment_id, done)}>Clear</button>
       )}
     </div>

@@ -3,7 +3,7 @@
 // when the host has since been switched away from that system by hand, as the switch absence only counts while the host
 // does not run it. A switch a newer revision superseded is none. X-Nix tries again after retry_interval, doubling after
 // each attempt as builds do (store_paths.ts), counted from the later of the attempt's end and when the absence found the
-// host off the system again (its waiting row). After the third attempt the switch latches: no automatic switch to that
+// host off the system again (its waiting row). After the third attempt the switch locks: no automatic switch to that
 // system until its target changes to another system, a person or a fleet run switches the host, or someone clears the
 // attempts on the page.
 //
@@ -16,14 +16,14 @@ import type { HostDeployment } from "../store.ts";
 import type { Evaluation, SwitchAttemptsView } from "../../shared/api_types.ts";
 import type { DeploymentCore } from "./core.ts";
 
-// How many automatic switches to one system are made before the switch latches.
+// How many automatic switches to one system are made before the switch locks.
 export const switch_attempts_limit = store_path_attempts;
 
 export interface SwitchAttempts {
   // The attempts counted, the latest first.
   rows: HostDeployment[];
-  latched: boolean;
-  // When the next attempt is due, while some were made and the switch is not latched.
+  locked: boolean;
+  // When the next attempt is due, while some were made and the switch is not locked.
   retry_epoch: number | null;
 }
 
@@ -42,11 +42,11 @@ export function switch_attempts(d: DeploymentCore, evaluation: Evaluation, out_p
   const from = kept === undefined ? 0 : kept.out_path === out_path ? kept.after_id : d.store.last_host_deployment_id(d.id);
   const rows = d.store.automatic_switch_attempts(d.id, out_path, Math.max(from, d.store.last_asked_switch_id(d.id)));
   const last = rows[0];
-  if (last === undefined) return { rows, latched: false, retry_epoch: null };
+  if (last === undefined) return { rows, locked: false, retry_epoch: null };
   const waiting = d.store.waiting_host_deployment(d.id);
   const since = Math.max(last.finished_epoch ?? last.started_epoch, waiting?.out_path === out_path ? waiting.started_epoch : 0);
   const retry_epoch = retry_at(rows.length, since, d.settings.retry_interval);
-  return { rows, latched: retry_epoch === null, retry_epoch };
+  return { rows, locked: retry_epoch === null, retry_epoch };
 }
 
 // Starts the count at `out_path` afresh, as Clear on the page does.
@@ -63,7 +63,7 @@ export function attempts_view(attempts: SwitchAttempts): SwitchAttemptsView | nu
   const last = attempts.rows[0];
   if (last === undefined) return null;
   return {
-    count: attempts.rows.length, limit: switch_attempts_limit, latched: attempts.latched, last_job_id: last.job_id, last_state: last.state,
+    count: attempts.rows.length, limit: switch_attempts_limit, locked: attempts.locked, last_job_id: last.job_id, last_state: last.state,
     last_reason: last.state === "confirmed" ? null : last.reason, retry_epoch: attempts.retry_epoch,
   };
 }

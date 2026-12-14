@@ -454,7 +454,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
   });
 
-  // Forgets the automatic switch's attempts at the target's system, lifting its latch.
+  // Forgets the automatic switch's attempts at the target's system, lifting its lock.
   serve(app, "clear_switch_attempts", async (request, reply) => {
     const deployment = find(request.params.id, reply);
     if (deployment === null) return reply;
