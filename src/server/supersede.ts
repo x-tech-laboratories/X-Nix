@@ -12,9 +12,9 @@
 //      the build that is not itself stopped.
 //   3. A switch of an older revision still waiting on its build or its push (one an automatic switch or a fleet run
 //      started) is stopped once R2's evaluation for its deployment names another system, and so is one whose own run
-//      is still in its build phase (building on the host itself, its pre-switch checks, its fetch): its agent is asked
-//      to stop it through the switch's gate, which the switch takes before it begins to change the host, so the stop
-//      either comes first or is refused. A run that has said nothing of a build phase (an older agent) or has gone past
+//      is still in its build phase (its pre-switch checks, building on the host itself or its fetch, and its pre-switch
+//      checks again after that): its agent is asked to stop it through the switch's gate, which the switch takes
+//      before it begins to change the host, so the stop either comes first or is refused. A run that has said nothing of a build phase (an older agent) or has gone past
 //      it is never stopped, and neither is a switch a person asked for.
 //   4. A stopped job ends "Superseded by revision …", naming the revision on the job, which nothing reads as a failure;
 //      what it was doing is absent again, at R2, and the owners' absences start it from there.

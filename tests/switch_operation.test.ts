@@ -113,6 +113,86 @@ describe("a switch's gate", () => {
   });
 });
 
+describe("a switch's pre-switch checks", () => {
+  const fetch = { argv: ["nix", "build", "--no-link", "/nix/store/bbbb-system"] };
+  const check = "test -d /boot";
+
+  // A gated switch with one pre-switch check and a build, whose programs answer `answer`, given which pass of the check
+  // runs (1 or 2) and the switch's marker token.
+  function checked(answer: (argv: string[], pass: number, token: string) => { exit_code?: number } = () => ({})) {
+    const marker_token = randomBytes(16).toString("hex");
+    folders.push(switch_gate(marker_token));
+    let pass = 0;
+    const { context, ran, output } = fake_context((argv) => {
+      if (argv[2] === check) pass += 1;
+      return answer(argv, pass, marker_token);
+    });
+    context.marker_token = marker_token;
+    return { context, ran, output, marker_token, operation: plain_switch({ pre_switch_checks: [check], fetch_steps: [fetch] }) };
+  }
+  const labels = (ran: string[][]) => ran.map((argv) => (argv[2] === check ? "check" : argv[0]));
+
+  it("run before the build and again after it, right before the activation, which takes the gate only after the second pass", async () => {
+    const gate_at: Record<string, boolean> = {};
+    const { context, ran, output, marker_token, operation } = checked((argv, pass, token) => {
+      gate_at[argv[2] === check ? `check ${pass}` : argv[0]!] = existsSync(switch_gate(token));
+      return {};
+    });
+
+    expect(await fast_switch(context, operation)).toBe(0);
+
+    expect(labels(ran)).toEqual(["check", "nix", "check", "nixos-rebuild"]);
+    expect(gate_at).toEqual({ "check 1": false, nix: false, "check 2": false, "nixos-rebuild": true });
+    expect(readFileSync(switch_gate(marker_token), "utf8")).toBe("committed\n");
+    const mark = `@@x-nix-switch ${marker_token}`;
+    expect(output()).toContain(`${mark} phase build\n${mark} phase pre-switch-checks\n`);
+    expect(output()).toContain([
+      `$ ${check}`, "Every pre-switch check passed", `${mark} phase fetch`, `$ nix build --no-link /nix/store/bbbb-system`,
+      `${mark} phase pre-switch-checks`, "Running the pre-switch checks again after the build", `$ ${check}`, "Every pre-switch check passed after the build", `${mark} phase switch`,
+    ].join("\n"));
+  });
+
+  it("refuse the switch before it changes the host when the second pass fails, saying it ran after the build", async () => {
+    const { context, ran, output, marker_token, operation } = checked((argv, pass) => (argv[2] === check && pass === 2 ? { exit_code: 4 } : {}));
+
+    expect(await fast_switch(context, operation)).toBe(3);
+
+    expect(labels(ran)).toEqual(["check", "nix", "check"]);
+    expect(existsSync(switch_gate(marker_token))).toBe(false);
+    expect(switch_verdict(`@@x-nix-markers ${marker_token}\n${output()}`, marker_token).refused).toBe("Pre-switch check 1 (test -d /boot) failed after the build with status 4");
+  });
+
+  it("keep the switch stoppable through the second pass, so a stop that comes then ends it before it changes the host", async () => {
+    let stopped: number | null = null;
+    const { context, ran, output, marker_token, operation } = checked((argv, pass, token) => {
+      if (argv[2] === check && pass === 2) void stop_switch(fake_context().context, { kind: "stop_switch", token, reason: "Superseded by revision cccccccccccc" }).then((status) => (stopped = status));
+      return {};
+    });
+    // The server still reads a switch in its second pass as building, so it asks for the stop.
+    const building: boolean[] = [];
+    const answer = context.program;
+    context.program = async (inner, argv, options) => {
+      if (argv[2] === check) building.push(switch_verdict(`@@x-nix-markers ${marker_token}\n${output()}`, marker_token).building);
+      return answer(inner, argv, options);
+    };
+
+    expect(await fast_switch(context, operation)).toBe(3);
+
+    expect(stopped).toBe(0);
+    expect(building).toEqual([true, true]);
+    expect(labels(ran)).toEqual(["check", "nix", "check"]);
+    expect(switch_verdict(`@@x-nix-markers ${marker_token}\n${output()}`, marker_token).refused).toBe("Superseded by revision cccccccccccc");
+  });
+
+  it("run once when nothing is fetched or built, the first pass being right before the activation already", async () => {
+    const { context, ran, operation } = checked();
+
+    expect(await fast_switch(context, { ...operation, fetch_steps: [] })).toBe(0);
+
+    expect(labels(ran)).toEqual(["check", "nixos-rebuild"]);
+  });
+});
+
 describe("a switch on the agent", () => {
   it("puts its run's marker token in every marker line, so lines the activation forges are never read", async () => {
     const marker_token = randomBytes(16).toString("hex");

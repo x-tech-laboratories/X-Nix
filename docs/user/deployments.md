@@ -147,8 +147,8 @@ still running at an older one, so the new revision lands without waiting for it:
   new evaluation failed. Nothing starts the stopped Build again; the deployment builds the new revision's system as
   soon as that revision is evaluated, as it always does.
 - a switch an automatic switch or a fleet run started, while it is still building elsewhere, waiting for its system
-  to reach the cache, or, on the host itself, still in its build phase (its policy and pre-switch checks and its fetch
-  or build), is stopped once the new revision's evaluation names another system. A fleet run counts its host as
+  to reach the cache, or, on the host itself, still in its build phase (its policy and pre-switch checks, its fetch
+  or build, and the pre-switch checks again after it), is stopped once the new revision's evaluation names another system. A fleet run counts its host as
   skipped, not failed.
 
 A switch on the host is stopped through the host's agent: before it changes anything on the host (sets the next boot,
@@ -292,7 +292,11 @@ A switch is **guarded** when any of `host_pre_switch_checks`, `host_health_comma
 `health_commands`, `health_urls` or `magic_rollback` is set.
 A guarded switch runs on the switching host itself, so it takes no `target_host`.
 
-1. **Pre-switch checks** run first. The first to fail refuses the switch before anything changes.
+1. **Pre-switch checks** run first. The first to fail refuses the switch before anything changes. Once the system is
+   fetched or built, they run again right before the activation, so a check that fails only after a long build (a
+   `/boot` that filled up meanwhile) still refuses the switch, its reason saying `failed after the build`. A
+   `nixos-rebuild` switch with pre-switch checks builds the system first for this; one that builds on a `build_host`
+   or names no `configuration` builds and activates in one command, so its checks run once, before it.
 2. For `switch` and `test`, a **watchdog** starts on the host in a systemd unit of its own (`x-nix-watchdog-<token>.service`,
    or a session of its own when `runUnits` is off), so it outlives the job, a stop of the job, the agent and a lost
    connection. When the running system could not be read as the switch began, the watchdog has nothing to roll back

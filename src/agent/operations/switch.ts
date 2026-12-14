@@ -1,13 +1,15 @@
-// A switch: its pre-switch checks, the fetch of a closure from the cache, its watchdog, the activation, post_switch and
-// its health checks, printing marker lines that tell the server how it went; and the files X-Nix writes to confirm a
-// switch or to have it rolled back. A guarded switch ends once its watchdog gives an outcome, even while the activation
-// hangs, and with close_nix_lock_holders it stops what keeps the activation from the Nix store database. A switch whose
-// new system changes a part that cannot be swapped while running sets it for the next boot instead.
+// A switch: its pre-switch checks, the fetch of a closure from the cache or the build, the pre-switch checks again, its
+// watchdog, the activation, post_switch and its health checks, printing marker lines that tell the server how it went;
+// and the files X-Nix writes to confirm a switch or to have it rolled back. A guarded switch ends once its watchdog
+// gives an outcome, even while the activation hangs, and with close_nix_lock_holders it stops what keeps the activation
+// from the Nix store database. A switch whose new system changes a part that cannot be swapped while running sets it
+// for the next boot instead.
 //
-// A switch whose run has a marker token first says it is in its build phase, then, once its checks and its fetch or
-// build are done and before it changes anything on the host, takes its gate: a file made with O_EXCL. X-Nix stops a
-// switch a newer revision superseded by taking the gate first (stop_switch), which only works while the switch has not
-// taken it, so a stop either comes before the switch begins to change the host or is refused; it never lands halfway.
+// A switch whose run has a marker token first says it is in its build phase, then, once its checks, its fetch or build
+// and its checks' second pass are done and before it changes anything on the host, takes its gate: a file made with
+// O_EXCL. X-Nix stops a switch a newer revision superseded by taking the gate first (stop_switch), which only works
+// while the switch has not taken it, so a stop either comes before the switch begins to change the host or is refused;
+// it never lands halfway.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -75,8 +77,8 @@ export async function switch_system(
   const say = (line: string) => context.out.write(`${line}\n`);
 
   // Until the switch takes its gate, just before it begins to change the host, X-Nix may stop it (stop_switch): the
-  // build phase covers the policy's checks, the pre-switch checks and the fetch or build, which change nothing the host
-  // runs. Only a run with a marker token has a gate, and says so with this first phase.
+  // build phase covers the policy's checks, the pre-switch checks, the fetch or build and the pre-switch checks' second
+  // pass, which change nothing the host runs. Only a run with a marker token has a gate, and says so with this first phase.
   const gate = context.marker_token ? switch_gate(context.marker_token) : null;
   if (gate !== null) mark("phase build");
 
@@ -97,16 +99,10 @@ export async function switch_system(
     mark(`refused This host declares no pre-switch check named ${pre.missing.join(", ")}`);
     return 3;
   }
-  if (pre.commands.length > 0) {
-    for (const [index, check] of pre.commands.entries()) {
-      say(`$ ${check.label}`);
-      const result = await context.program(context, check.argv);
-      if (result.exit_code !== 0) {
-        mark(`refused Pre-switch check ${index + 1} (${clip_line(check.label)}) failed with status ${result.exit_code}`);
-        return 3;
-      }
-    }
-    say("Every pre-switch check passed");
+  const first_pass = await pre_switch_checks(context, pre.commands, "");
+  if (first_pass !== null) {
+    mark(`refused ${first_pass}`);
+    return 3;
   }
 
   // Fetched or built before the watchdog starts, so a slow download or build never uses up the time the activation has.
@@ -122,6 +118,18 @@ export async function switch_system(
 
   const defer = operation.defer ?? null;
   const changed = defer === null ? [] : await changed_parts(context, defer);
+
+  // The same checks run again once the fetch or build is done, right before the activation side, so what changed
+  // while it ran (a /boot that filled up, a service that went down) still refuses the switch before it changes the
+  // host. With nothing fetched or built in between, the first pass was already right before it.
+  if (fetch_steps.length > 0 && pre.commands.length > 0) {
+    mark("phase pre-switch-checks");
+    const second_pass = await pre_switch_checks(context, pre.commands, " after the build");
+    if (second_pass !== null) {
+      mark(`refused ${second_pass}`);
+      return 3;
+    }
+  }
 
   // From here on the switch changes the host, so it takes its gate first; a stop that took it before ends it here.
   const stopped_before = gate === null ? null : take_gate(gate, "committed");
@@ -213,6 +221,24 @@ export async function switch_system(
   // An unchanged outcome means the checks failed or no confirmation came, with nothing to roll back, so the switch failed.
   if (/^(confirmed|kept)\b/.test(outcome)) return status;
   return status !== 0 ? status : 1;
+}
+
+// ── Pre-switch checks ────────────────────────────────────────────────────────
+
+// Runs the pre-switch checks in order, answering why the first that fails refuses the switch, or null when they all
+// pass. `when` names the pass in what it prints: empty for the first, before the fetch or build, and " after the build"
+// for the second, right before the activation side. The caller marks each pass with its own pre-switch-checks phase,
+// which the server counts as part of the build phase.
+async function pre_switch_checks(context: Context, checks: ChosenCommand[], when: string): Promise<string | null> {
+  if (checks.length === 0) return null;
+  if (when !== "") context.out.write(`Running the pre-switch checks again${when}\n`);
+  for (const [index, check] of checks.entries()) {
+    context.out.write(`$ ${check.label}\n`);
+    const result = await context.program(context, check.argv);
+    if (result.exit_code !== 0) return `Pre-switch check ${index + 1} (${clip_line(check.label)}) failed${when} with status ${result.exit_code}`;
+  }
+  context.out.write(`Every pre-switch check passed${when}\n`);
+  return null;
 }
 
 // ── Policy ───────────────────────────────────────────────────────────────────

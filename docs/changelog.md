@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-14
 
+- feat(agent): run a switch's pre-switch checks again once its fetch or build is done, right before it begins to change the host, refusing the switch when one fails after the build and keeping it stoppable through that second pass, and build a checked nixos-rebuild switch first so its checks have a build to follow
 - feat(fleet): wake an automatic switch held by an earlier fleet stage exactly when it can go, at the moment the earlier stage's soak runs out and as soon as an earlier stage's switch reaches the revision or its failed switch is set or cleared, instead of at the deployment's next probe
 - feat(revisions): drive every link from flake revision to host by events, keeping each owner's timer only as the slow resync of what nothing announces, waking an owner when a hold on it runs out, and superseding an automatic or fleet switch while it still builds on its host, through a gate its agent takes before it changes the host
 - feat(revisions): supersede by revision with one rule set, stopping a stale evaluation at once, a build or push only once none of its systems is still a target after the new revision's evaluations, and a waiting automatic or fleet switch only when its system changed, keeping max_supersede_delay's chain in the store

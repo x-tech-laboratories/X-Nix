@@ -2,18 +2,19 @@
 // back, plus the system profile's generations and a rollback to any of them.
 //
 // A switch activates either with nixos-rebuild or, when another host built the system, by fetching the store path it
-// pushed from the cache and running its switch-to-configuration, as one `switch` operation the switch agent performs (see
-// agent/operations/switch.ts). A guarded switch activates on the switch agent's own host, so it takes no target_host. It
-// runs the pre-switch checks and refuses on the first that fails, before anything changes. When the mode activates the
-// new system and magic_rollback or a health check is set, it starts a watchdog in a session of its own, so it outlives
-// the run, the agent and any lost connection, and activates. Once activated it runs the health commands every
-// health_period until they all pass or health_timeout passes, then prints a line asking X-Nix to confirm. X-Nix runs the
-// HTTP checks and confirms through the agent. The watchdog rolls back to the previous system when told to, when the
-// activation outlasts activation_timeout, or, with magic_rollback, when no confirmation arrives within confirm_timeout
-// (plus health_timeout when there are health checks). With defer_switch_on, a switch whose new system changes one of
-// those parts sets it for the next boot instead. The run ends by printing the watchdog's outcome on a marker line,
-// which the server reads to say why a switch was refused or rolled back. With inhibit_sleep, a sleep inhibitor on the
-// activated host lasts exactly as long as the run.
+// pushed from the cache and running its switch-to-configuration, as one `switch` operation the switch agent performs
+// (see agent/operations/switch.ts). A guarded switch activates on the switch agent's own host, so it takes no
+// target_host. It runs the pre-switch checks and refuses on the first that fails, before anything changes, and once the
+// fetch or build is done runs them again right before the activation. When the mode activates the new system and
+// magic_rollback or a health check is set, it starts a watchdog in a session of its own, so it outlives the run, the
+// agent and any lost connection, and activates. Once activated it runs the health commands every health_period until
+// they all pass or health_timeout passes, then prints a line asking X-Nix to confirm. X-Nix runs the HTTP checks and
+// confirms through the agent. The watchdog rolls back to the previous system when told to, when the activation outlasts
+// activation_timeout, or, with magic_rollback, when no confirmation arrives within confirm_timeout (plus health_timeout
+// when there are health checks). With defer_switch_on, a switch whose new system changes one of those parts sets it for
+// the next boot instead. The run ends by printing the watchdog's outcome on a marker line, which the server reads to
+// say why a switch was refused or rolled back. With inhibit_sleep, a sleep inhibitor on the activated host lasts
+// exactly as long as the run.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -94,8 +95,10 @@ export function switch_job_operation(
   const guarded = mode !== "dry-activate";
   const watch = guarded && watches(settings, mode) ? switch_watch(settings, mode, token) : null;
   const defer = mode === "switch" ? switch_defer(settings, store_path) : null;
-  // A watched or deferrable nixos-rebuild builds first, so the build never uses up the activation's time and the new system can be compared.
-  const build_first = watch === null && defer === null ? [] : rebuild_build_steps(settings);
+  const checked = guarded && settings.pre_switch_checks.length + settings.host_pre_switch_checks.length > 0;
+  // A watched, deferrable or checked nixos-rebuild builds first, so the build never uses up the activation's time, the
+  // new system can be compared, and the pre-switch checks run again between the build and the activation.
+  const build_first = watch === null && defer === null && !checked ? [] : rebuild_build_steps(settings);
   const operation: SwitchOperation = {
     kind: "switch",
     mode,
