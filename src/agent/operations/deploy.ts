@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 
 import {
   diff_mark, eval_mark, fresh_lookup, input_names, is_derivation, is_store_path, show_argv, toplevel, unfetchable_exit_code, type BuildOperation, type CacheHoldsOperation,
-  type ClosureDiffOperation, type EvaluateOperation, type GithubUpdateOperation, type GithubApp, type LocalUpdateOperation, type MergeMethod, type TendedPullRequest, type TendPullRequestOperation, type UpdateCheck, type UpdatePullRequest,
+  type ClosureDiffOperation, type EvaluateOperation, type GithubLandOperation, type GithubUpdateOperation, type GithubApp, type LocalUpdateOperation, type MergeMethod, type TendedPullRequest, type TendPullRequestOperation, type UpdateCandidate, type UpdateCheck, type UpdatePullRequest,
 } from "../../shared/operations.ts";
 import { marker, on_path, type Context } from "../programs.ts";
 import { checked_derivation, flake_refusal, is_active, no_policy, policy_refused_exit_code, record_system, signature_refusal } from "../policy.ts";
@@ -202,9 +202,13 @@ export async function closure_diff(context: Context, operation: ClosureDiffOpera
 
 // ── Update ───────────────────────────────────────────────────────────────────
 
-// Clones the flake's repository, updates its lock and pushes a commit back once the check passes, as the agent's user rather than root.
+// Clones the flake's repository, updates its lock and pushes a commit back once the check passes, as the agent's user
+// rather than root. With a candidate branch the check only evaluates, and the commit is left on that branch for the
+// server to build before it lands (see leave_candidate).
 export async function github_update(context: Context, operation: GithubUpdateOperation, fetcher: typeof fetch = fetch): Promise<number> {
   const remote = git_remote(context, operation);
+  const candidate = operation.candidate ?? null;
+  const check = operation.check == null ? null : candidate === null ? operation.check : { ...operation.check, build: false };
   if (remote === null) return 1;
   const folder = mkdtempSync(join(tmpdir(), "x-nix-update-"));
   const repository = join(folder, "repo");
@@ -226,7 +230,7 @@ export async function github_update(context: Context, operation: GithubUpdateOpe
         context.out.write("Every input is already current\n");
         return "current";
       }
-      if (operation.check != null && !(await check_lock(context, operation.nix, repository, [], operation.check))) {
+      if (check !== null && !(await check_lock(context, operation.nix, repository, [], check))) {
         context.out.write("The new lock was not pushed\n");
         return 1;
       }
@@ -236,6 +240,7 @@ export async function github_update(context: Context, operation: GithubUpdateOpe
     const base = (await git(["-C", repository, "rev-parse", "HEAD"], { stdout: "keep" })).stdout.trim();
     const first = await update();
     if (first !== 0) return first === "current" ? 0 : first;
+    if (candidate !== null) return await leave_candidate(context, operation.pull_request ?? null, candidate, repository, git, message, fetcher);
     if (operation.pull_request != null) return await land_as_pull_request(context, operation.pull_request, repository, git, message, fetcher);
     return await push_onto_tip(context, repository, git, base, commit, update);
   } finally {
@@ -245,7 +250,7 @@ export async function github_update(context: Context, operation: GithubUpdateOpe
 
 // Where the update clones from and pushes to, and the environment git reaches it with: over HTTPS with the run's GitHub
 // token, or over SSH with the flake's key; null, said why, when the run lacks what it needs.
-function git_remote(context: Context, operation: GithubUpdateOperation): { url: string; env: NodeJS.ProcessEnv } | null {
+function git_remote(context: Context, operation: Pick<GithubUpdateOperation, "https_url" | "ssh_key" | "ssh_url">): { url: string; env: NodeJS.ProcessEnv } | null {
   if (operation.https_url != null) {
     if (context.github_token === undefined) {
       context.out.write("The update pushes with the server's GitHub token, but the run was handed none\n");
@@ -315,18 +320,83 @@ async function push_onto_tip(
   return 0;
 }
 
+// Lands the candidate commit an update left on a branch, once the server's Builds of it passed: it is pushed onto the
+// branch the flake follows when that branch has not moved since, else its lock is committed onto the branch's tip when
+// that branch's own lock is still the one the candidate started from. Refused when the branch's lock changed, or when
+// the candidate branch moved on to another commit. The candidate branch is deleted once the lock landed.
+export async function github_land(context: Context, operation: GithubLandOperation): Promise<number> {
+  const remote = git_remote(context, operation);
+  if (remote === null) return 1;
+  const say = (line: string) => context.out.write(`${line}\n`);
+  const folder = mkdtempSync(join(tmpdir(), "x-nix-land-"));
+  const repository = join(folder, "repo");
+  const git: Git = (args, options = {}) => context.program(context, ["git", ...args], { echo: true, env: remote.env, ...options });
+  const { branch: from, commit: candidate } = operation.candidate;
+  try {
+    const branch = operation.branch === null ? [] : ["--branch", operation.branch];
+    const cloned = await git(["clone", "--quiet", "--depth", "1", ...branch, remote.url, repository]);
+    if (cloned.exit_code !== 0) return cloned.exit_code;
+    // The candidate and the commit it was made on, whose lock tells whether the branch's lock moved since.
+    const fetched = await git(["-C", repository, "fetch", "--quiet", "--depth", "2", "origin", from]);
+    if (fetched.exit_code !== 0) return fetched.exit_code;
+    const held = (await git(["-C", repository, "rev-parse", "FETCH_HEAD", `${candidate}^`], { stdout: "keep" })).stdout.trim().split("\n");
+    if (held[0] !== candidate || held[1] === undefined || !/^[0-9a-f]{40}$/.test(held[1])) {
+      say(`${from} holds ${held[0] || "nothing"} now rather than the candidate ${candidate} whose Builds passed, so it does not land`);
+      return 1;
+    }
+    const message = (await git(["-C", repository, "log", "-1", "--format=%B", candidate], { stdout: "keep" })).stdout.trim();
+    const reset = await git(["-C", repository, "reset", "--quiet", "--hard", candidate]);
+    if (reset.exit_code !== 0) return reset.exit_code;
+    const identity = ["-c", `user.name=${operation.author_name}`, "-c", `user.email=${operation.author_email}`];
+    const signing = operation.signing_key == null ? [] : ["-c", "gpg.format=ssh", "-c", `user.signingkey=${operation.signing_key}`, "-c", "commit.gpgsign=true"];
+    const commit = () => git(["-C", repository, ...identity, ...signing, "commit", "--quiet", "-m", message, "--", "flake.lock"]);
+    const moved = async () => {
+      say("The branch changed its lock since the update, so the candidate does not land; the next update starts from the new lock");
+      return 1;
+    };
+    const landed = await push_onto_tip(context, repository, git, held[1], commit, moved);
+    if (landed !== 0) return landed;
+    // A candidate branch left behind does no harm; the next update replaces it.
+    const deleted = await git(["-C", repository, "push", "--quiet", "origin", "--delete", from]);
+    say(`Landed the candidate's lock${deleted.exit_code === 0 ? `; deleted ${from}` : ""}`);
+    return 0;
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+type Git = (args: string[], options?: { stdout?: "show" | "keep" }) => Promise<{ exit_code: number; stdout: string }>;
+
+// Leaves the checked commit on the candidate branch for the server to build, naming it on its own line, without landing
+// it: with a pull request, the pull request is opened or brought up to date from that branch but not set to merge, and
+// an auto-merge left on it is turned off, so nothing merges before the server's Builds pass.
+async function leave_candidate(
+  context: Context, request: UpdatePullRequest | null, candidate: UpdateCandidate, repository: string, git: Git, message: string, fetcher: typeof fetch,
+): Promise<number> {
+  if (request !== null) return land_as_pull_request(context, { ...request, head: candidate.branch }, repository, git, message, fetcher, true);
+  const pushed = await git(["-C", repository, "push", "--force", "origin", `HEAD:refs/heads/${candidate.branch}`]);
+  if (pushed.exit_code !== 0) return pushed.exit_code;
+  return name_candidate(context, repository, git, candidate.branch);
+}
+
+// Prints the line naming the candidate commit and the branch it was left on.
+async function name_candidate(context: Context, repository: string, git: Git, branch: string): Promise<number> {
+  const head = await git(["-C", repository, "rev-parse", "HEAD"], { stdout: "keep" });
+  if (head.exit_code !== 0) return head.exit_code;
+  context.out.write(`Candidate ${head.stdout.trim()} on ${branch}\n`);
+  return 0;
+}
+
 // Pushes the update's commit to its own branch, replacing the last update there, and opens a pull request from it to
-// the branch the flake follows, or brings the one already open up to date.
+// the branch the flake follows, or brings the one already open up to date. A candidate (`hold`) is not set to merge,
+// and an auto-merge already set on the open pull request is turned off before the new commit is pushed to it.
 async function land_as_pull_request(
-  context: Context, request: UpdatePullRequest, repository: string, git: (args: string[], options?: { stdout?: "show" | "keep" }) => Promise<{ exit_code: number; stdout: string }>,
-  message: string, fetcher: typeof fetch,
+  context: Context, request: UpdatePullRequest, repository: string, git: Git, message: string, fetcher: typeof fetch, hold = false,
 ): Promise<number> {
   const say = (line: string) => context.out.write(`${line}\n`);
   const token = await pull_request_token(context, request, fetcher, say);
   if (token === null) return 1;
   const base = (await git(["-C", repository, "rev-parse", "--abbrev-ref", "HEAD"], { stdout: "keep" })).stdout.trim();
-  const pushed = await git(["-C", repository, "push", "--force", "origin", `HEAD:refs/heads/${request.head}`]);
-  if (pushed.exit_code !== 0) return pushed.exit_code;
 
   const api = (path: string, init: { method?: string; body?: unknown } = {}) => fetcher(`https://api.github.com/repos/${request.repository}${path}`, {
     method: init.method ?? "GET",
@@ -343,6 +413,9 @@ async function land_as_pull_request(
   const open = await api(`/pulls?state=open&head=${encodeURIComponent(`${owner}:${request.head}`)}&base=${encodeURIComponent(base)}`);
   if (!open.ok) return refused(open, "list its pull requests");
   const [existing] = (await open.json()) as PullRequest[];
+  if (hold && existing?.auto_merge != null && !(await stop_auto_merge(github_api(token, request.repository, fetcher), existing, say))) return 1;
+  const pushed = await git(["-C", repository, "push", "--force", "origin", `HEAD:refs/heads/${request.head}`]);
+  if (pushed.exit_code !== 0) return pushed.exit_code;
   let pull: PullRequest;
   if (existing !== undefined) {
     const edited = await api(`/pulls/${existing.number}`, { method: "PATCH", body: words });
@@ -355,6 +428,7 @@ async function land_as_pull_request(
     pull = (await created.json()) as PullRequest;
     say(`Opened pull request ${pull.html_url}`);
   }
+  if (hold) return name_candidate(context, repository, git, request.head);
   if (request.merge == null) return 0;
   const set = await set_to_merge(github_api(token, request.repository, fetcher), pull.node_id, pull.number, request.merge, say);
   return set === "refused" ? 1 : 0;
@@ -520,6 +594,22 @@ interface PullRequest {
   number: number;
   node_id: string;
   html_url: string;
+  // The auto-merge set on it, or null when none is.
+  auto_merge?: unknown;
+}
+
+// Turns off the auto-merge set on the pull request, so a candidate pushed to it waits for the server's Builds.
+async function stop_auto_merge(api: GithubApi, pull: PullRequest, say: (line: string) => void): Promise<boolean> {
+  const answer = await api.graphql(
+    "mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }", { id: pull.node_id },
+  );
+  const errors = answer.ok ? ((await answer.json()) as { errors?: { message: string }[] }).errors ?? [] : [{ message: `${answer.status} ${(await answer.text()).slice(0, 300)}` }];
+  if (errors.length > 0) {
+    say(`GitHub refused to turn off the auto-merge of pull request #${pull.number}: ${errors.map((error) => error.message).join("; ").slice(0, 300)}`);
+    return false;
+  }
+  say(`Turned off the auto-merge of pull request #${pull.number} until the new lock's Builds pass`);
+  return true;
 }
 
 // A token of the App's installation on the repository, good for an hour and for that repository alone: a JWT the App

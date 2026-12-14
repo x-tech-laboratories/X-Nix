@@ -5,13 +5,13 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { build, cache_holds, evaluate, github_update, https_token_env, local_update, tend_pull_request } from "../src/agent/operations/deploy.ts";
+import { build, cache_holds, evaluate, github_land, github_update, https_token_env, local_update, tend_pull_request } from "../src/agent/operations/deploy.ts";
 import { is_github_token, perform } from "../src/agent/operations/index.ts";
 import { announce_marker_token, type ProgramResult } from "../src/agent/programs.ts";
 import { ConfigError, deployment_settings, flake_settings, parse_config } from "../src/server/config.ts";
 import {
-  build_operation, cache_holds_operation, cache_switch_steps, can_update, eval_operation, metadata_operation, post_switch_argv, rebuild_steps, split_eval_output,
-  tend_pull_request_operation, update_operation, wants_run_token,
+  build_operation, builds_candidate, cache_holds_operation, cache_switch_steps, can_update, eval_operation, metadata_operation, post_switch_argv, rebuild_steps, split_eval_output,
+  land_operation, tend_pull_request_operation, update_operation, update_branch, wants_run_token,
 } from "../src/server/nixos/commands.ts";
 import { github_repository, local_path, short_revision } from "../src/server/nixos/flake.ts";
 import { generation_of, parse_probe, reboot_required } from "../src/server/nixos/probe.ts";
@@ -357,12 +357,14 @@ describe("the update", () => {
     expect(update_operation(flake({ check_update: "none" }), attributes).operation).toEqual(in_place);
   });
 
-  it("checks a local flake's new lock before writing it, building by default and only evaluating with check_update evaluate", () => {
+  it("checks a local flake's new lock before writing it, evaluating by default and building itself with check_update build", () => {
     expect(update_operation(flake(), attributes).operation).toEqual({
-      kind: "local_update", nix, path: "/etc/nixos", sudo: true, keep_nix_config: false, check: { attributes, build: true },
+      kind: "local_update", nix, path: "/etc/nixos", sudo: true, keep_nix_config: false, check: { attributes, build: false },
     });
-    expect((update_operation(flake({ check_update: "evaluate" }), attributes).operation as LocalUpdateOperation).check.build).toBe(false);
-    expect(flake().check_update).toBe("build");
+    // A local checkout has no commit the deployments' hosts could fetch, so its update builds what it checks itself.
+    expect(update_operation(flake({ check_update: "build" }), attributes, [], null, true).operation).toMatchObject({ kind: "local_update", check: { attributes, build: true } });
+    expect(builds_candidate(flake({ check_update: "build" }))).toBe(false);
+    expect(flake().check_update).toBe("evaluate");
     expect(() => flake({ check_update: "sometimes" })).toThrow(ConfigError);
   });
 
@@ -406,7 +408,7 @@ describe("the update", () => {
   });
 
   it("does not push a github: flake's lock that fails its check", async () => {
-    const operation = update_operation(flake(github), attributes).operation as GithubUpdateOperation;
+    const operation = update_operation(flake({ ...github, check_update: "build" }), attributes).operation as GithubUpdateOperation;
     const { context, ran, output } = fake_context((argv) => (argv.includes("diff") ? { exit_code: 1 } : argv.includes("build") ? { exit_code: 1 } : {}));
 
     expect(await github_update(context, operation)).toBe(1);
@@ -672,6 +674,166 @@ describe("the update", () => {
 
       expect(await github_update(context, operation, fake_github({ errors: [{ message: "Resource not accessible by integration" }] }).fetcher)).toBe(1);
       expect(output()).toContain("GitHub refused to set pull request #8 to merge: Resource not accessible by integration");
+    });
+  });
+
+  describe("left as a candidate for the deployments' Builds", () => {
+    const commit = "c".repeat(40);
+    const building = { ...github, check_update: "build" };
+    const changed_lock = (argv: string[]) => {
+      if (argv.includes("--abbrev-ref")) return { stdout: "main\n" };
+      if (argv.includes("rev-parse")) return { stdout: `${commit}\n` };
+      if (argv.includes("update")) return { stderr: "• Updated input 'nixpkgs':\n" };
+      return argv.includes("diff") ? { exit_code: 1 } : {};
+    };
+
+    it("is asked for only with check_update build on a github: flake, and keeps the build an older agent does", () => {
+      expect(builds_candidate(flake(building))).toBe(true);
+      expect(builds_candidate(flake(github))).toBe(false);
+      const operation = update_operation(flake(building), attributes, [], null, true).operation as GithubUpdateOperation;
+      expect(operation).toMatchObject({ check: { attributes, build: true }, candidate: { branch: update_branch } });
+      expect("candidate" in (update_operation(flake(building), attributes).operation as GithubUpdateOperation)).toBe(false);
+      // With nothing to check there is nothing to build.
+      expect("candidate" in (update_operation(flake(building), [], [], null, true).operation as GithubUpdateOperation)).toBe(false);
+    });
+
+    it("evaluates the new lock and pushes the commit to the candidate branch rather than the flake's own", async () => {
+      const operation = update_operation(flake(building), attributes, [], null, true).operation as GithubUpdateOperation;
+      const { context, ran, output } = fake_context(changed_lock);
+
+      expect(await github_update(context, operation)).toBe(0);
+      expect(ran.some((argv) => argv.includes("build"))).toBe(false);
+      expect(ran.some((argv) => argv.includes("eval"))).toBe(true);
+      expect(ran.filter((argv) => argv.includes("push"))).toEqual([["git", "-C", expect.any(String), "push", "--force", "origin", "HEAD:refs/heads/x-nix/flake-update"]]);
+      expect(output().trim().split("\n").at(-1)).toBe(`Candidate ${commit} on x-nix/flake-update`);
+    });
+
+    it("fails when the candidate branch refuses the push", async () => {
+      const operation = update_operation(flake(building), attributes, [], null, true).operation as GithubUpdateOperation;
+      const { context, output } = fake_context((argv) => (argv.includes("push") ? { exit_code: 1 } : changed_lock(argv)));
+      expect(await github_update(context, operation)).toBe(1);
+      expect(output()).not.toContain("Candidate");
+    });
+
+    describe("in a pull request", () => {
+      const folder = mkdtempSync(join(tmpdir(), "x-nix-candidate-"));
+      const token_file = join(folder, "nix-access-tokens.conf");
+      writeFileSync(token_file, "access-tokens = github.com=test-token\n");
+      const as_pull_request = { ...building, land_update: "pull_request", access_tokens_file: token_file, merge_pull_request: "squash" };
+
+      function fake_github(open: unknown[], graphql: unknown = { data: {} }) {
+        const requests: { url: string; method: string; body: unknown }[] = [];
+        const fetcher = (async (url: string, init: RequestInit) => {
+          requests.push({ url, method: init.method!, body: init.body === undefined ? undefined : JSON.parse(String(init.body)) });
+          const answer = url.endsWith("/graphql") ? graphql : init.method === "GET" ? open : { number: 8, node_id: "PR_node8", html_url: "https://github.com/owner/config/pull/8" };
+          return new Response(JSON.stringify(answer), { status: init.method === "POST" && !url.endsWith("/graphql") ? 201 : 200 });
+        }) as typeof fetch;
+        return { fetcher, requests };
+      }
+
+      it("opens the pull request from the candidate but does not set it to merge", async () => {
+        const operation = inner_config(update_operation(flake(as_pull_request), attributes, [], null, true).operation) as GithubUpdateOperation;
+        const { context, output } = fake_context(changed_lock);
+        const github_api = fake_github([]);
+
+        expect(await github_update(context, operation, github_api.fetcher)).toBe(0);
+        expect(github_api.requests.some((request) => request.url.endsWith("/graphql"))).toBe(false);
+        expect(output()).toContain("Opened pull request https://github.com/owner/config/pull/8");
+        expect(output().trim().split("\n").at(-1)).toBe(`Candidate ${commit} on x-nix/flake-update`);
+      });
+
+      it("turns off an auto-merge left on the open pull request before pushing the candidate to it", async () => {
+        const operation = inner_config(update_operation(flake(as_pull_request), attributes, [], null, true).operation) as GithubUpdateOperation;
+        const { context, ran, output } = fake_context(changed_lock);
+        const open = [{ number: 7, node_id: "PR_node7", html_url: "https://github.com/owner/config/pull/7", auto_merge: { merge_method: "squash" } }];
+        const github_api = fake_github(open, { data: { disablePullRequestAutoMerge: { clientMutationId: null } } });
+
+        expect(await github_update(context, operation, github_api.fetcher)).toBe(0);
+        expect(github_api.requests.map((request) => `${request.method} ${request.url.replace(/\?.*/, "")}`)).toEqual([
+          "GET https://api.github.com/repos/owner/config/pulls", "POST https://api.github.com/graphql", "PATCH https://api.github.com/repos/owner/config/pulls/7",
+        ]);
+        expect(github_api.requests[1]?.body).toMatchObject({ variables: { id: "PR_node7" } });
+        expect(output()).toContain("Turned off the auto-merge of pull request #7");
+        expect(ran.some((argv) => argv.includes("push"))).toBe(true);
+      });
+
+      it("pushes nothing when GitHub refuses to turn the auto-merge off", async () => {
+        const operation = inner_config(update_operation(flake(as_pull_request), attributes, [], null, true).operation) as GithubUpdateOperation;
+        const { context, ran, output } = fake_context(changed_lock);
+        const open = [{ number: 7, node_id: "PR_node7", html_url: "https://github.com/owner/config/pull/7", auto_merge: {} }];
+
+        expect(await github_update(context, operation, fake_github(open, { errors: [{ message: "Resource not accessible" }] }).fetcher)).toBe(1);
+        expect(ran.some((argv) => argv.includes("push"))).toBe(false);
+        expect(output()).toContain("GitHub refused to turn off the auto-merge of pull request #7: Resource not accessible");
+      });
+    });
+  });
+
+  describe("landing a candidate", () => {
+    const commit = "c".repeat(40);
+    const parent = "p".repeat(40).replace(/p/g, "a");
+    const operation = (values: Record<string, unknown> = {}) => land_operation(flake({ ...github, commit_signing_key: "/k/sign", ...values }), commit).operation;
+
+    // Git answering as a branch whose tip is `tip`, with the candidate branch at `held` and the locks the test names.
+    function git(held: string, locks: string, pushes: number[] = [0]) {
+      let push = 0;
+      return fake_context((argv) => {
+        if (argv.includes("push") && !argv.includes("--delete")) return { exit_code: pushes[push++] ?? 0 };
+        if (argv.includes("--abbrev-ref")) return { stdout: "main\n" };
+        if (argv.includes("FETCH_HEAD") && argv.includes("rev-parse")) return { stdout: `${held}\n${parent}\n` };
+        if (argv.some((word) => word.endsWith(":flake.lock"))) return { stdout: locks };
+        if (argv.includes("--format=%B")) return { stdout: "chore(flake): update inputs\n\n- nixpkgs\n" };
+        if (argv.includes("rev-parse")) return { stdout: `${commit}\n` };
+        return {};
+      });
+    }
+
+    it("is a github_land of the candidate on the update branch, reaching GitHub as the update does", () => {
+      expect(operation()).toMatchObject({ kind: "github_land", ssh_url: "git@github.com:owner/config.git", ssh_key: "/run/secrets/deploy_key", signing_key: "/k/sign", candidate: { branch: update_branch, commit } });
+      const app = land_operation(flake(github), commit, { repository: true, nix: false }).operation;
+      expect(app).toMatchObject({ kind: "github_token", operation: { kind: "github_land", ssh_key: null, https_url: "https://github.com/owner/config.git" } });
+    });
+
+    it("pushes the candidate onto the branch that has not moved, then deletes the candidate branch", async () => {
+      const { context, ran, output } = git(commit, "");
+      expect(await github_land(context, operation() as never)).toBe(0);
+      expect(ran).toContainEqual(expect.arrayContaining(["fetch", "--quiet", "--depth", "2", "origin", "x-nix/flake-update"]));
+      expect(ran).toContainEqual(expect.arrayContaining(["reset", "--quiet", "--hard", commit]));
+      expect(ran).toContainEqual(expect.arrayContaining(["push", "origin", "HEAD"]));
+      expect(ran).toContainEqual(expect.arrayContaining(["push", "--quiet", "origin", "--delete", "x-nix/flake-update"]));
+      expect(output()).toContain("Landed the candidate's lock; deleted x-nix/flake-update");
+    });
+
+    it("puts the candidate's lock on the branch's new tip when the branch moved but kept its lock", async () => {
+      const { context, ran } = git(commit, "aaa\naaa\n", [1, 0]);
+      expect(await github_land(context, operation() as never)).toBe(0);
+      expect(ran).toContainEqual(expect.arrayContaining(["checkout", commit, "--", "flake.lock"]));
+      const recommit = ran.find((argv) => argv.includes("commit"))!;
+      expect(recommit).toEqual(expect.arrayContaining(["commit.gpgsign=true", "-m", "chore(flake): update inputs\n\n- nixpkgs"]));
+    });
+
+    it("does not land when the branch changed its lock since, or the candidate branch moved on", async () => {
+      const moved = git(commit, "aaa\nbbb\n", [1]);
+      expect(await github_land(moved.context, operation() as never)).toBe(1);
+      expect(moved.output()).toContain("The branch changed its lock since the update");
+      expect(moved.ran.some((argv) => argv.includes("--delete"))).toBe(false);
+
+      const replaced = git("d".repeat(40), "");
+      expect(await github_land(replaced.context, operation() as never)).toBe(1);
+      expect(replaced.output()).toContain(`x-nix/flake-update holds ${"d".repeat(40)} now rather than the candidate ${commit}`);
+      expect(replaced.ran.some((argv) => argv.includes("reset"))).toBe(false);
+    });
+
+    it("fails when it cannot reach the repository", async () => {
+      const unreachable = fake_context((argv) => (argv.includes("clone") ? { exit_code: 128 } : {}));
+      expect(await github_land(unreachable.context, operation() as never)).toBe(128);
+      const no_key = fake_context();
+      expect(await github_land(no_key.context, { ...(operation() as object), ssh_key: null } as never)).toBe(1);
+      const no_token = fake_context();
+      expect(await github_land(no_token.context, { ...(operation() as object), ssh_key: null, https_url: "https://github.com/owner/config.git" } as never)).toBe(1);
+      expect(no_token.output()).toContain("handed none");
+      const unfetched = fake_context((argv) => (argv.includes("fetch") ? { exit_code: 1 } : {}));
+      expect(await github_land(unfetched.context, operation() as never)).toBe(1);
     });
   });
 
@@ -1142,8 +1304,9 @@ describe("a flake in the config", () => {
     expect(flake({ input_check_interval: null, watch_inputs: ["nixpkgs"] })).toMatchObject({ input_check_interval: null, watch_inputs: ["nixpkgs"] });
   });
 
-  it("builds every checked system before an update lands, unless check_update says otherwise", () => {
-    expect(flake().check_update).toBe("build");
+  it("evaluates every checked system before an update lands, unless check_update says otherwise", () => {
+    expect(flake().check_update).toBe("evaluate");
+    expect(flake({ check_update: "build" }).check_update).toBe("build");
     expect(flake({ check_update: "evaluate" }).check_update).toBe("evaluate");
     expect(flake({ check_update: "none" }).check_update).toBe("none");
   });

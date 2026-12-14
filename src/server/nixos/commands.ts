@@ -7,7 +7,7 @@ import type { RunResult } from "../agents/agent.ts";
 import type { DeploymentSettings, FlakeSettings } from "../config.ts";
 import type { JobToken } from "../github_app.ts";
 import {
-  accepted_prefix, eval_mark, input_names, is_derivation, is_store_path, marker_words, type Argv, type BuildOperation, type CacheHoldsOperation, type EvaluateOperation, type GithubUpdateOperation, type Operation, type RemoteHeadsOperation,
+  accepted_prefix, eval_mark, input_names, is_derivation, is_store_path, marker_words, type Argv, type BuildOperation, type CacheHoldsOperation, type EvaluateOperation, type GithubLandOperation, type GithubUpdateOperation, type Operation, type RemoteHeadsOperation,
   type Step, type TendPullRequestOperation, type TimedOperation, type UpdateCheck, type UpdatePullRequest,
 } from "../../shared/operations.ts";
 import { github_repository, local_path, refs_to_ask, type InputRemote } from "./flake.ts";
@@ -128,19 +128,31 @@ export function remote_heads_operation(remotes: InputRemote[]): RemoteHeadsOpera
   return { kind: "remote_heads", remotes: remotes.map((remote) => ({ url: remote.url, refs: refs_to_ask(remote.ref) })) };
 }
 
-// The branch a github: flake's update lands on when it opens a pull request; each update replaces it.
-const update_branch = "x-nix/flake-update";
+// The branch a github: flake's update lands on when it opens a pull request, and the branch it leaves a candidate on for
+// the server's Builds; each update replaces it.
+export const update_branch = "x-nix/flake-update";
+
+// Whether a github: flake's update leaves its commit as a candidate for one Build per deployment before it lands, as
+// check_update "build" asks: a local checkout has no commit the deployments' build hosts could fetch, so its update
+// builds what it checks itself.
+export function builds_candidate(settings: FlakeSettings, app = false): boolean {
+  return settings.check_update === "build" && pushes_to_github(settings, app);
+}
 
 // Updates the inputs named, or every input of the lock when none is, refetching each branch it follows rather than
 // trusting nix's cached lookup of it, which may be up to an hour old; with attributes to check, the new lock is written
 // or pushed only once they pass. Stopped once it runs past `update_timeout`. With `access`, the run is handed the server
-// App's token on its stdin.
-export function update_operation(settings: FlakeSettings, attributes: string[] = [], inputs: string[] = [], access: AppAccess | null = null): TimedOperation {
-  const update = untimed_update_operation(settings, attributes, input_names(inputs), access);
+// App's token on its stdin. With `candidate`, a github: flake's update evaluates and leaves its commit on update_branch
+// for the server's Builds rather than landing it; an older agent ignores that, builds as check_update "build" asked
+// before, and lands.
+export function update_operation(
+  settings: FlakeSettings, attributes: string[] = [], inputs: string[] = [], access: AppAccess | null = null, candidate = false,
+): TimedOperation {
+  const update = untimed_update_operation(settings, attributes, input_names(inputs), access, candidate);
   return timed(settings.update_timeout, wants_run_token(settings, access) ? with_run_token(access, update) : update);
 }
 
-function untimed_update_operation(settings: FlakeSettings, attributes: string[], inputs: string[], access: AppAccess | null): Operation {
+function untimed_update_operation(settings: FlakeSettings, attributes: string[], inputs: string[], access: AppAccess | null, candidate: boolean): Operation {
   const only = inputs.length === 0 ? {} : { inputs };
   const check: UpdateCheck | null = settings.check_update === "none" || attributes.length === 0 ? null : { attributes, build: settings.check_update === "build" };
   // sudo keeps NIX_CONFIG only when asked, so the access tokens reach nix running as root.
@@ -153,19 +165,32 @@ function untimed_update_operation(settings: FlakeSettings, attributes: string[],
     const argv = [...sudo(settings), ...(keep_nix_config ? ["--preserve-env=NIX_CONFIG"] : []), ...nix(settings), "flake", "update", ...inputs, "--flake", settings.url, "--refresh"];
     return with_access_tokens(settings, { kind: "programs", steps: [{ argv }] }, access);
   }
-  const repository = github_repository(settings.url)!;
-  const [name, email] = split_once(settings.commit_author, "<");
-  // The server App's installation on the repository pushes over HTTPS in place of the push_ssh_key.
-  const remote: Pick<GithubUpdateOperation, "ssh_key" | "https_url"> = app_pushes
-    ? { ssh_key: null, https_url: `https://github.com/${repository.name}.git` }
-    : { ssh_key: settings.push_ssh_key! };
   return with_access_tokens(settings, {
-    kind: "github_update", nix: nix(settings), ssh_url: repository.ssh_url, branch: repository.branch, ...remote,
-    author_name: name.trim(), author_email: email.replace(/>\s*$/, "").trim(), message: settings.commit_message, check,
+    kind: "github_update", nix: nix(settings), ...github_remote(settings, app_pushes), message: settings.commit_message, check,
     pull_request: settings.land_update === "pull_request" ? update_pull_request(settings, app_pushes) : null,
-    signing_key: settings.commit_signing_key,
+    ...(candidate && check !== null ? { candidate: { branch: update_branch } } : {}),
     ...only,
   }, access);
+}
+
+// Where a github: flake's update or landing clones from and pushes to, and who its commits are by: the server App's
+// installation on the repository pushes over HTTPS in place of the push_ssh_key.
+function github_remote(settings: FlakeSettings, app_pushes: boolean): Pick<GithubUpdateOperation, "ssh_url" | "branch" | "ssh_key" | "https_url" | "author_name" | "author_email" | "signing_key"> {
+  const repository = github_repository(settings.url)!;
+  const [name, email] = split_once(settings.commit_author, "<");
+  const remote = app_pushes ? { ssh_key: null, https_url: `https://github.com/${repository.name}.git` } : { ssh_key: settings.push_ssh_key! };
+  return {
+    ssh_url: repository.ssh_url, branch: repository.branch, ...remote,
+    author_name: name.trim(), author_email: email.replace(/>\s*$/, "").trim(), signing_key: settings.commit_signing_key,
+  };
+}
+
+// Lands the candidate commit an update left on update_branch, once its Builds passed, onto the branch the flake follows,
+// as a github: flake's update with land_update "push" would have; with `access`, the run is handed the server App's token.
+export function land_operation(settings: FlakeSettings, commit: string, access: AppAccess | null = null): TimedOperation {
+  const app_pushes = access?.repository === true;
+  const land: GithubLandOperation = { kind: "github_land", ...github_remote(settings, app_pushes), candidate: { branch: update_branch, commit } };
+  return timed(settings.update_timeout, app_pushes ? with_run_token({ repository: true, nix: false }, land) : land);
 }
 
 // Where a github: flake's update pull request goes and what opens it: the run's token from the server App when
@@ -185,9 +210,11 @@ export function tends_pull_request(settings: FlakeSettings, app = false): boolea
 // Looks after the flake's open update pull request: up to date with its base, set to merge, or closed once it fails;
 // with none open, asks how the one last seen open, `watched`, ended. With the server App's installation on the
 // repository, the run is handed its token on stdin and tends the pull request with it.
-export function tend_pull_request_operation(settings: FlakeSettings, watched: number | null = null, access: AppAccess | null = null): Operation {
+// A pull request held, as one whose candidate's Builds failed is, is looked after but not set to merge.
+export function tend_pull_request_operation(settings: FlakeSettings, watched: number | null = null, access: AppAccess | null = null, held = false): Operation {
   const run_token = access?.repository === true;
-  const tend: TendPullRequestOperation = { kind: "tend_pull_request", pull_request: update_pull_request(settings, run_token), watched };
+  const request = update_pull_request(settings, run_token);
+  const tend: TendPullRequestOperation = { kind: "tend_pull_request", pull_request: held ? { ...request, merge: null } : request, watched };
   return run_token ? with_run_token({ repository: true, nix: false }, tend) : tend;
 }
 

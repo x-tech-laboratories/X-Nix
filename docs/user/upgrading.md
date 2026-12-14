@@ -7,6 +7,16 @@ sidebar:
 What to change when you move to a newer X-Nix, newest first. Each item is a change that needs something of you; the
 [changelog](/changelog/) lists every change. Update the server and every agent together: they share one protocol.
 
+## Updates land once they evaluate (2026-12-14)
+
+- A flake's `check_update` defaults to `evaluate`: an update lands once every system naming the flake evaluates
+  against the new lock, and the landed revision is then built per deployment. Set `"check_update": "build"` to land a
+  `github:` flake's update only once one Build per deployment of the new lock passes; those Builds now run as children
+  of the update, on each deployment's build host, rather than one after another inside it. See
+  [Building before it lands](/user/flakes/#building-before-it-lands).
+- An agent older than the server ignores the candidate and still builds every checked system inside the update before
+  it lands. Update the agent on each flake's host for the Builds per deployment.
+
 ## Running on X-App's base app (2026-11-29)
 
 X-Nix's server now runs on X-App's base server.

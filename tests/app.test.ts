@@ -404,6 +404,23 @@ describe("/api/jobs/:id/stop", () => {
     expect((await inject("POST", "/api/jobs/999/stop")).statusCode).toBe(404);
   });
 
+  it("stops an update building its candidate through its flake, which stops its Builds", async () => {
+    const harness = make_deployment();
+    const flake = new Flake(flake_settings({ id: "config", url: "github:owner/config", push_ssh_key: "/k", check_update: "build", input_check_interval: null }), {
+      store: harness.store, agents: harness.agents, now: () => clock.now, checked_attributes: () => ["host"],
+      candidate_builders: () => [{ id: "host-deploy", agent: () => null, host_name: () => "host", operation: () => ({ kind: "programs", steps: [{ argv: ["nix", "build"] }] }), ended: () => {} }],
+    });
+    harness.agent.answers.push(["flake metadata", metadata()]);
+    const { inject } = await start_app(harness, [], [flake], [], harness.agents);
+    const job_id = (await flake.update()).job_id!;
+    harness.agent.end(harness.agent.last_run('"kind":"github_update"')!, `Candidate ${"c".repeat(40)} on x-nix/flake-update\n`, 0);
+    await flake.cycle();
+
+    const stopped = await inject("POST", `/api/jobs/${job_id}/stop`);
+    expect(stopped.json()).toMatchObject({ ok: true, job_id });
+    expect(harness.agent.last_run("nix build")?.stopped).toBe(true);
+  });
+
   it("stops a Build held behind another system's build before its run starts", async () => {
     const harness = make_deployment();
     harness.store.create_job({ deployment_id: "other", kind: "build", command: "{}", agent: "host", run_id: "other-build", trigger: "automatic", started_epoch: 0 });

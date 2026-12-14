@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { AgentPool } from "../src/server/agents/agent.ts";
+import { AgentError, AgentPool } from "../src/server/agents/agent.ts";
 import { flake_settings } from "../src/server/config.ts";
+import type { CandidateBuilder } from "../src/server/deployment/jobs.ts";
 import { Flake, type FlakeGithub, type WatchedHeads } from "../src/server/flake.ts";
 import type { JobToken } from "../src/server/github_app.ts";
 import type { Operation } from "../src/shared/operations.ts";
@@ -18,17 +19,22 @@ const originals = {
 };
 
 // `also` hears each change too, as the deployments and caches naming the flake do.
-function make_flake(values: Record<string, unknown> = {}, auto_switched_by: string[] = [], also: (flake: Flake, job_id: number | null) => void = () => {}, github?: FlakeGithub) {
+function make_flake(
+  values: Record<string, unknown> = {}, auto_switched_by: string[] = [], also: (flake: Flake, job_id: number | null) => void = () => {}, github?: FlakeGithub,
+  candidate_builders?: () => CandidateBuilder[], agents?: (pool: AgentPool) => void,
+) {
   const store = new Store(":memory:");
   const agent = new FakeAgent();
+  const pool = new AgentPool("host", agent);
+  agents?.(pool);
   agent.answers.push(["flake metadata", metadata({ inputs: { nixpkgs: clock.now - 86400, home: clock.now - 3 * 86400 }, originals })]);
   const updated: string[] = [];
   // The job each change names as having caused it, null for a read.
   const causes: (number | null)[] = [];
   let passed = 0;
   const flake = new Flake(flake_settings({ id: "config", url: "/etc/nixos", ...values }), {
-    store, agents: new AgentPool("host", agent), now: () => clock.now + passed, on_updated: (changed, job_id) => void (updated.push(changed.id), causes.push(job_id), also(changed, job_id)),
-    auto_switched_by: () => auto_switched_by, ...(github === undefined ? {} : { github }),
+    store, agents: pool, now: () => clock.now + passed, on_updated: (changed, job_id) => void (updated.push(changed.id), causes.push(job_id), also(changed, job_id)),
+    auto_switched_by: () => auto_switched_by, ...(github === undefined ? {} : { github }), ...(candidate_builders === undefined ? {} : { candidate_builders, checked_attributes: () => candidate_builders().map((builder) => builder.id) }),
   });
   // Moves this flake's clock on.
   const pass = (seconds: number) => void (passed += seconds);
@@ -79,7 +85,7 @@ describe("a flake", () => {
     const texts = async (flake: Flake) => (await flake.cycle(), flake.reading()!.messages.filter((message) => message.level !== "info"));
 
     const unchecked = make_flake({ check_update: "none" }, ["Web", "Database"]);
-    expect(await texts(unchecked.flake)).toEqual([{ level: "warning", text: "Updates land unchecked, and Web, Database switch to them automatically: set check_update to build" }]);
+    expect(await texts(unchecked.flake)).toEqual([{ level: "warning", text: "Updates land unchecked, and Web, Database switch to them automatically: set check_update to evaluate or build" }]);
     expect(unchecked.flake.reading()!.status).toBe("warning");
 
     for (const [values, switching] of [[{ check_update: "none" }, []], [{ check_update: "evaluate" }, ["Web"]], [{}, ["Web"]], [{ check_update: "none", input_check_interval: null }, ["Web"]]] as const) {
@@ -650,5 +656,213 @@ describe("the daily update", () => {
     expect(flake.update_due()).toBeNull();
     expect(flake.reading()?.status).toBe("warning");
     expect(flake.reading()?.messages.some((message) => message.text.includes("Scheduled update never runs"))).toBe(true);
+  });
+});
+
+// ── The update's Builds ──────────────────────────────────────────────────────
+
+describe("an update with check_update build", () => {
+  const commit = "c".repeat(40);
+  const pushing = { url: "github:owner/config", push_ssh_key: "/var/lib/x-nix/deploy_key", check_update: "build", input_check_interval: null };
+  const merging = { ...pushing, land_update: "pull_request", access_tokens_file: "/etc/x-nix/tokens.conf", merge_pull_request: "squash" };
+  const tended = (action: string) => result(0, `${JSON.stringify({ action, number: 9, url: "https://github.com/owner/config/pull/9", reason: null })}\n`);
+
+  // A deployment's Build of the candidate on the host named, which keeps each Build that ended.
+  function builder(id: string, host: string | null, ended: string[] = [], fixed = true): CandidateBuilder {
+    return {
+      id, agent: () => host, host_name: (agent) => agent ?? "host",
+      operation: (at) => (fixed ? { kind: "programs", steps: [{ argv: ["nix", "build", `github:owner/config?rev=${at}#${id}`] }] } : null),
+      ended: (job) => void ended.push(`${id} ${job.state}`),
+    };
+  }
+
+  // A flake whose update left the candidate, with web-1 built on the host and tide on another.
+  async function candidate(values: Record<string, unknown> = pushing, builders = (ended: string[]) => [builder("web-1", null, ended), builder("tide", "tide", ended)], line = "") {
+    const ended: string[] = [];
+    const other = new FakeAgent();
+    const harness = make_flake(values, [], () => {}, undefined, () => builders(ended), (pool) => pool.add("tide", other));
+    await harness.flake.cycle();
+    const outcome = await harness.flake.update();
+    const update = harness.agent.last_run('"kind":"github_update"')!;
+    harness.agent.end(update, `${line}Candidate ${commit} on x-nix/flake-update\n`, 0);
+    await harness.flake.cycle();
+    return { ...harness, other, ended, update, job_id: outcome.job_id! };
+  }
+
+  it("leaves a candidate, then builds it once per deployment as children of the update, on each one's host at once", async () => {
+    const { flake, store, agent, other, update, job_id } = await candidate();
+
+    expect(update.operation).toMatchObject({ operation: { kind: "github_update", check: { build: true }, candidate: { branch: "x-nix/flake-update" } } });
+    const parent = store.job(job_id)!;
+    expect(parent).toMatchObject({ state: "running", run_id: null });
+    expect(flake.running_job()?.id).toBe(job_id);
+    const children = store.child_jobs(job_id);
+    expect(children.map((child) => [child.kind, child.target, child.agent, child.deployment_id])).toEqual([["build", "web-1", null, "config"], ["build", "tide", "tide", "config"]]);
+    expect(agent.last_run(`rev=${commit}#web-1`)).toBeDefined();
+    expect(other.last_run(`rev=${commit}#tide`)).toBeDefined();
+    expect(parent.output).toContain("The new lock lands once a Build of it passes for each deployment: web-1, tide");
+    expect(parent.progress).toBe("0 of 2 Builds passed; building web-1, tide");
+    expect(store.events("config").map((event) => event.message)).toContain(`Update left candidate ${commit.slice(0, 12)} on x-nix/flake-update; building it for web-1, tide`);
+    // No other update starts while its Builds run.
+    expect((await flake.update()).message).toBe("An update is already running for this flake");
+  });
+
+  it("lands by a Land child once every Build passed, then reads the flake and has everything naming it evaluate", async () => {
+    const { flake, store, agent, other, ended, updated, causes, job_id } = await candidate();
+    agent.end(agent.last_run("#web-1")!, "/nix/store/aaa-web-1\n", 0);
+    other.end(other.last_run("#tide")!, "/nix/store/bbb-tide\n", 0);
+    await flake.cycle();
+
+    expect(ended).toEqual(["web-1 succeeded", "tide succeeded"]);
+    const land = store.child_jobs(job_id).find((child) => child.kind === "land")!;
+    expect(land).toMatchObject({ state: "running", agent: null, target: null });
+    expect(agent.last_run('"kind":"github_land"')?.operation).toMatchObject({ operation: { kind: "github_land", candidate: { branch: "x-nix/flake-update", commit } } });
+    expect(store.job(job_id)?.progress).toBe("Landing the new lock");
+
+    agent.answers.unshift(["flake metadata", metadata({ revision: "a".repeat(40) })]);
+    agent.end(agent.last_run('"kind":"github_land"')!, "Landed the candidate's lock\n", 0);
+    await flake.cycle();
+
+    expect(store.job(job_id)).toMatchObject({ state: "succeeded", error: null });
+    expect(flake.state().last_update).toMatchObject({ succeeded: true, summary: "2 of 2 Builds passed: web-1, tide; landed the new lock" });
+    expect(flake.state().update_builds).toBeNull();
+    expect(updated).toEqual(["config"]);
+    expect(causes).toEqual([job_id]);
+  });
+
+  it("fails without landing when a Build fails, naming the deployment, while the others still build", async () => {
+    const { flake, store, agent, other, updated, job_id } = await candidate();
+    agent.end(agent.last_run("#web-1")!, "error: builder failed\n", 1);
+    await flake.cycle();
+    expect(store.job(job_id)?.state).toBe("running");
+    expect(store.job(job_id)?.output).toContain("web-1: Build");
+    other.end(other.last_run("#tide")!, "/nix/store/bbb-tide\n", 0);
+    await flake.cycle();
+
+    expect(store.child_jobs(job_id).some((child) => child.kind === "land")).toBe(false);
+    expect(store.job(job_id)).toMatchObject({ state: "failed", error: "The new lock does not build for web-1 (failed), so it does not land; it is left on x-nix/flake-update" });
+    expect(flake.state().last_update).toMatchObject({ succeeded: false });
+    expect(updated).toEqual([]);
+  });
+
+  it("fails when the Land does not land, and when it cannot start", async () => {
+    const refused = await candidate(pushing, (ended) => [builder("web-1", null, ended)]);
+    refused.agent.end(refused.agent.last_run("#web-1")!, "", 0);
+    await refused.flake.cycle();
+    refused.agent.end(refused.agent.last_run('"kind":"github_land"')!, "The branch changed its lock since the update\n", 1);
+    await refused.flake.cycle();
+    expect(refused.store.job(refused.job_id)?.error).toBe("1 of 1 Builds passed: web-1, but the new lock could not land: Exited with status 1");
+
+    const unstarted = await candidate(pushing, (ended) => [builder("web-1", null, ended)]);
+    unstarted.agent.start_error = new AgentError("The agent is restarting");
+    unstarted.agent.end(unstarted.agent.last_run("#web-1")!, "", 0);
+    await unstarted.flake.cycle();
+    expect(unstarted.store.job(unstarted.job_id)?.error).toBe("Every Build passed, but the Land could not start: The agent is restarting");
+  });
+
+  it("builds one system at a time on a host, and none while the fleet is frozen", async () => {
+    const { flake, store, agent, job_id } = await candidate(pushing, (ended) => [builder("web-1", null, ended), builder("infra", null, ended)]);
+    expect(store.child_jobs(job_id).map((child) => child.target)).toEqual(["web-1"]);
+    expect(store.job(job_id)?.progress).toBe("0 of 2 Builds passed; building web-1; 1 waiting");
+
+    store.set_fleet_freeze({ reason: "", by: "ada", since_epoch: 1_799_000_000 });
+    agent.end(agent.last_run("#web-1")!, "", 0);
+    await flake.cycle();
+    expect(store.child_jobs(job_id).map((child) => child.target)).toEqual(["web-1"]);
+    expect(store.job(job_id)?.progress).toBe("1 of 2 Builds passed; 1 waiting while the fleet is frozen by ada");
+
+    store.set_fleet_freeze(null);
+    await flake.cycle();
+    expect(store.child_jobs(job_id).map((child) => child.target)).toEqual(["web-1", "infra"]);
+  });
+
+  it("fails the Build of a deployment whose flake cannot be fixed at the commit, or whose Build cannot start", async () => {
+    const { store, job_id } = await candidate(pushing, (ended) => [builder("web-1", null, ended, false)]);
+    expect(store.child_jobs(job_id)).toMatchObject([{ kind: "build", target: "web-1", state: "failed" }]);
+    expect(store.job(job_id)).toMatchObject({ state: "failed", error: expect.stringContaining("does not build for web-1 (failed)") });
+
+    const ended: string[] = [];
+    const harness = make_flake(pushing, [], () => {}, undefined, () => [builder("web-1", null, ended)]);
+    await harness.flake.cycle();
+    const outcome = await harness.flake.update();
+    harness.agent.end(harness.agent.last_run('"kind":"github_update"')!, `Candidate ${commit} on x-nix/flake-update\n`, 0);
+    harness.agent.start_error = new AgentError("No room");
+    await harness.flake.cycle();
+    expect(harness.store.job(outcome.job_id!)?.output).toContain("web-1: could not start its Build: No room");
+  });
+
+  it("goes on from its output when the server lost what it kept, and ends at once with no candidate", async () => {
+    const { flake, store, agent, other, job_id } = await candidate();
+    store.save_evaluation("config", { ...flake.state(), update_builds: null });
+    agent.end(agent.last_run("#web-1")!, "", 0);
+    other.end(other.last_run("#tide")!, "", 0);
+    await flake.cycle();
+    expect(store.child_jobs(job_id).some((child) => child.kind === "land")).toBe(true);
+
+    const lost = make_flake(pushing);
+    const orphan = lost.store.create_job({ deployment_id: "config", kind: "update", command: "{}", agent: null, run_id: null, trigger: "manual", started_epoch: clock.now });
+    await lost.flake.cycle();
+    expect(lost.store.job(orphan)).toMatchObject({ state: "failed", error: "The update's candidate is gone" });
+  });
+
+  it("stops its running Builds and starts no more when a person stops it", async () => {
+    const { flake, store, agent, other, job_id } = await candidate();
+    const child = store.child_jobs(job_id)[0]!;
+    expect(await flake.stop_before_start(child.id, "ada")).toBeNull();
+
+    const stopped = await flake.stop_before_start(job_id, "ada");
+    expect(stopped).toEqual({ ok: true, message: `Stopping update #${job_id}: its running Builds are stopped and no more start`, job_id });
+    expect(agent.last_run("#web-1")?.stopped).toBe(true);
+    expect(other.last_run("#tide")?.stopped).toBe(true);
+    await flake.cycle();
+    expect(store.job(job_id)).toMatchObject({ state: "failed", error: "Stopped by ada: 0 of 2 Builds passed" });
+    expect(await flake.stop_before_start(job_id, "ada")).toBeNull();
+  });
+
+  it("ends as before with an older agent, which built inside the update and landed", async () => {
+    const harness = make_flake(pushing, [], () => {}, undefined, () => [builder("web-1", null)]);
+    await harness.flake.cycle();
+    const outcome = await harness.flake.update();
+    harness.agent.end(harness.agent.last_run('"kind":"github_update"')!, "Pushed the new lock\n", 0);
+    await harness.flake.cycle();
+    expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "succeeded" });
+    expect(harness.store.child_jobs(outcome.job_id!)).toEqual([]);
+  });
+
+  it("leaves no candidate with nothing to build, and with check_update evaluate", async () => {
+    for (const harness of [make_flake(pushing), make_flake({ ...pushing, check_update: "evaluate" }, [], () => {}, undefined, () => [builder("web-1", null)])]) {
+      await harness.flake.cycle();
+      await harness.flake.update();
+      expect("candidate" in (harness.agent.last_run('"kind":"github_update"')!.operation as { operation: object }).operation).toBe(false);
+    }
+  });
+
+  describe("landing as a pull request", () => {
+    it("sets the pull request to merge once every Build passed", async () => {
+      const { flake, store, agent, other, job_id } = await candidate(merging, undefined, "Opened pull request https://github.com/owner/config/pull/9\n");
+      agent.answers.unshift(["tend_pull_request", tended("waiting")]);
+      agent.end(agent.last_run("#web-1")!, "", 0);
+      other.end(other.last_run("#tide")!, "", 0);
+      await flake.cycle();
+
+      expect(store.job(job_id)).toMatchObject({ state: "succeeded" });
+      expect(store.child_jobs(job_id).some((child) => child.kind === "land")).toBe(false);
+      expect(flake.state().last_update?.summary).toBe("2 of 2 Builds passed: web-1, tide; the pull request lands as it merges");
+      expect(flake.state().watched_pull_request).toEqual({ number: 9, update_job_id: job_id });
+      expect(agent.operations.filter((operation) => operation.kind === "tend_pull_request").at(-1)).toMatchObject({ pull_request: { merge: "squash" } });
+    });
+
+    it("keeps the pull request open but never sets it to merge once a Build failed", async () => {
+      const { flake, store, agent, other, job_id } = await candidate(merging, undefined, "Opened pull request https://github.com/owner/config/pull/9\n");
+      agent.end(agent.last_run("#web-1")!, "", 1);
+      other.end(other.last_run("#tide")!, "", 0);
+      await flake.cycle();
+
+      expect(store.job(job_id)?.error).toBe("The new lock does not build for web-1 (failed), so it does not land; it is left in its pull request, which is not set to merge");
+      expect(flake.state().watched_pull_request).toEqual({ number: 9, update_job_id: job_id, held: true });
+      agent.answers.unshift(["tend_pull_request", tended("waiting")]);
+      await flake.cycle();
+      expect(agent.operations.filter((operation) => operation.kind === "tend_pull_request").at(-1)).toMatchObject({ pull_request: { merge: null }, watched: 9 });
+    });
   });
 });

@@ -193,7 +193,7 @@ export interface NixConfigOperation {
 
 // Hands the operation a GitHub token the run reads from its stdin, never from the operation, which the server keeps and
 // shows: a token of the server's GitHub App, taken just before the run starts. With `nix`, every program the operation
-// runs has nix fetch from github.com with it, through NIX_CONFIG; a github_update or tend_pull_request inside pushes
+// runs has nix fetch from github.com with it, through NIX_CONFIG; a github_update, github_land or tend_pull_request inside pushes
 // and calls GitHub's API with it when it asks to.
 export interface GithubTokenOperation {
   kind: "github_token";
@@ -345,7 +345,36 @@ export interface GithubUpdateOperation extends NixSettings {
   signing_key?: string | null;
   // The inputs to update; absent or empty updates every input.
   inputs?: string[];
+  // Leaves the checked commit on this branch as a candidate the server builds before it lands, rather than landing it:
+  // the check only evaluates, whatever `check.build` says, the commit is pushed to the branch and named on a line
+  // "Candidate <commit> on <branch>", and a pull request is opened or updated from it but not set to merge. Absent or
+  // null lands the commit once the check passes; an older agent ignores it, builds as `check.build` says and lands.
+  candidate?: UpdateCandidate | null;
 }
+
+// The branch an update leaves its candidate commit on, replaced by each update.
+export interface UpdateCandidate {
+  branch: string;
+}
+
+// Puts the lock of a candidate commit an update left on a branch onto the branch the flake follows, once the server's
+// Builds of it passed: pushed as it is when the branch has not moved since, else its flake.lock is committed onto the
+// branch's tip when the branch's own lock is still the one the candidate started from; refused when that lock changed
+// or the candidate branch no longer holds the commit. The candidate branch is deleted once it landed.
+export interface GithubLandOperation {
+  kind: "github_land";
+  ssh_url: string;
+  branch: string | null;
+  ssh_key: string | null;
+  https_url?: string | null;
+  author_name: string;
+  author_email: string;
+  signing_key?: string | null;
+  candidate: UpdateCandidate & { commit: string };
+}
+
+// The line an update prints naming the candidate commit it left on a branch.
+export const candidate_line = /^Candidate ([0-9a-f]{40}) on (\S+)$/m;
 
 // Where an update's pull request goes, and what opens it: the run's own GitHub token when it has one, else a GitHub App
 // when one is given, else the github.com access token of a nix.conf.
@@ -528,7 +557,7 @@ export interface Marked {
 export type Operation = (
   | ProbeOperation | StoreProbeOperation | BootProbeOperation | GenerationsOperation | ProductsOperation | LocateOperation | PieceOperation
   | DerivationsOperation | CacheHoldsOperation | FreezeRunsOperation | ClosureDiffOperation | RemoteHeadsOperation | CacheStorageOperation | ProgramsOperation | WakeOperation | KeptAwakeOperation | TimedOperation
-  | NixConfigOperation | GithubTokenOperation | EvaluateOperation | BuildOperation | SwitchOperation | GithubUpdateOperation | LocalUpdateOperation | ConfirmSwitchOperation | SignalRollbackOperation | StopSwitchOperation
+  | NixConfigOperation | GithubTokenOperation | EvaluateOperation | BuildOperation | SwitchOperation | GithubUpdateOperation | GithubLandOperation | LocalUpdateOperation | ConfirmSwitchOperation | SignalRollbackOperation | StopSwitchOperation
   | CacheCheckOperation | CacheBuildOperation | CachePushOperation | CacheBuildAllOperation | InstallOperation | MediaOperation | TendPullRequestOperation
 ) & Marked;
 
@@ -536,7 +565,7 @@ export type OperationKind = Operation["kind"];
 
 const operation_kinds: OperationKind[] = [
   "probe", "store_probe", "boot_probe", "generations", "products", "locate", "piece", "derivations", "cache_holds", "freeze_runs", "closure_diff", "remote_heads", "cache_storage", "programs", "wake",
-  "kept_awake", "timed", "nix_config", "github_token", "evaluate", "build", "switch", "github_update", "local_update", "confirm_switch", "signal_rollback", "stop_switch", "cache_check",
+  "kept_awake", "timed", "nix_config", "github_token", "evaluate", "build", "switch", "github_update", "github_land", "local_update", "confirm_switch", "signal_rollback", "stop_switch", "cache_check",
   "cache_build", "cache_push", "cache_build_all", "install", "media", "tend_pull_request",
 ];
 

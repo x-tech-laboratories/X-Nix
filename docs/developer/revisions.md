@@ -489,6 +489,18 @@ from the design above:
   collected behind X-Nix's back, a deployment naming a plain flake reference, and an automatic switch held by an earlier
   fleet stage, which is judged again on the deployment's next probe once that stage has switched and soaked.
 
+### An update's check, as built
+
+An update's check used to build every checked attribute inside the update job, one after another on the flake's host,
+before it landed. Since the [decision of 2026-12-14](/decisions/#the-update-lands-once-it-evaluates-a-build-check-builds-one-build-per-deployment)
+an update by default only evaluates and lands, and the landed revision is built per deployment by the absences above.
+With `check_update` `build`, a `github:` flake's update leaves its commit as a candidate and becomes the parent of one
+Build per deployment, built where and as that deployment builds (through its cache's build when one builds it), one
+system build per host as the build gate allows; it lands, by its pull request or a `land` job, only once all pass. A
+candidate's Build writes `system_builds` like any Build, so once the lock lands, a deployment whose landed system is the
+one built has its build absence resolved already (`Built on …`). The Builds sit outside superseding: they belong to no
+deployment or cache, and no newer update starts while they run. See the [flows](/developer/flows/#an-update-that-builds-before-it-lands).
+
 ### Decisions after the steps
 
 The answers to what the steps left open (in [decisions](/decisions/#a-host-ahead-of-its-target-counts-as-in-sync) and after) changed these:

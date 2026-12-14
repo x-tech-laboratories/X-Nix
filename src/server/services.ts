@@ -24,6 +24,7 @@ import { host_lookups, parse_config, read_config_file, type Config } from "./con
 import { Deployment } from "./deployment.ts";
 import { Events } from "./events.ts";
 import type { UnknownSystem } from "./deployment/core.ts";
+import { candidate_builder } from "./deployment/jobs.ts";
 import { Fleet } from "./fleet.ts";
 import { Flake } from "./flake.ts";
 import { GithubApp } from "./github_app.ts";
@@ -254,7 +255,11 @@ export async function nix_services(
   ])];
   // A flake warns when the deployments switching to it by themselves would take an update nothing checked.
   const auto_switched_by = (flake: Flake) => deployments.filter((deployment) => deployment.settings.flake_id === flake.id && deployment.settings.auto_switch).map((deployment) => deployment.settings.name);
-  const flakes = config.flakes.map((flake_settings) => new Flake(flake_settings, { store, agents, on_updated, checked_attributes, auto_switched_by, github: github_app, revisions }));
+  // An update with check_update "build" builds the system of every deployment naming the flake whose attribute is known.
+  const candidate_builders = (flake: Flake) => deployments.filter((deployment) => deployment.settings.flake_id === flake.id && deployment.attribute() !== null).map(candidate_builder);
+  const flakes = config.flakes.map((flake_settings) => new Flake(flake_settings, {
+    store, agents, on_updated, checked_attributes, auto_switched_by, candidate_builders, github: github_app, revisions,
+  }));
   const poller = new Poller(deployments, cycle_log, caches, [provisioner], flakes, [...hosts.values()]);
   poller.follow_new_jobs(store);
   // What one owner's work changes for another is passed on as events: a revision, a job's end, an agent connecting.

@@ -180,3 +180,34 @@ running out of memory, which building every system at once did.
 the run is stopped or superseded and cannot spread targets over several hosts. Running every target at once, which
 runs a host out of memory. A setting for how many Builds run at once per host, which can come later if one at a time
 proves too slow.
+
+## The update lands once it evaluates; a build check builds one Build per deployment
+
+Decided 2026-12-14 (the user's choice). Replaces `check_update` defaulting to `build`, where the update job built every
+checked system one after another on the flake's host before it pushed or opened its pull request, failing as a whole
+when any one failed.
+
+An update's check defaults to `evaluate`: it lands (pushes, or opens its pull request) once every checked attribute
+evaluates against the new lock, and the landed revision is then built per deployment by the revision pipeline: an
+evaluation per deployment, a Build where its system is absent, a push to the caches serving it, then the switch. With
+`check_update` set to `build`, a `github:` flake's update evaluates, leaves its commit on the `x-nix/flake-update`
+branch as a candidate, and goes on as the parent of one Build per deployment naming the flake, each built at the
+candidate commit where and as that deployment builds, by its cache's build when one builds it, one system build per
+host at a time as for any Build. It lands only once every Build passed: its pull request is then set to merge, or, for
+`land_update` `push`, a Land job, a child of the update too, puts the candidate's lock on the branch. A failed Build
+fails only itself; the update then fails naming the deployments that did not build, and does not land: the pull
+request stays open but is not set to merge. A local checkout's update still builds inside the update, as it has no
+commit another host could fetch. Nothing supersedes the Builds, since no other update starts while they run; stopping
+the update stops them.
+
+**Why.** Building every host inside one job took as long as all the builds together on one host, ran out of memory on
+a large fleet, and one broken host kept every other host's update from landing without saying which built. Building
+again after landing repeated work the revision pipeline does anyway. Evaluating catches what breaks most updates at a
+fraction of the cost; a fleet that wants a built lock before it lands gets it in parallel across hosts, each Build on
+its own page, and what the Builds built counts as built once the lock lands.
+
+**Ruled out.** Building inside the update but in parallel, which still runs every build on the flake's host. Landing
+after the builds by having the update job wait for them, which holds one agent run open for hours and is lost with it.
+For a push, landing with a second full update after the Builds, which could take inputs that moved since and land a
+lock nothing built. Having a newer revision of the branch supersede the Builds, which would throw away a check of a
+lock that a moved branch does not change.

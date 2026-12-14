@@ -217,12 +217,16 @@ const cache_job_kinds = new Set<Job["kind"]>(["check", "build-target", "build-al
 // The jobs the Provision page starts, whose owner is a host being installed or a configuration's media.
 const provision_job_kinds = new Set<Job["kind"]>(["install", "media"]);
 
-// The page a job's owner is shown on.
-export function job_owner_link(job: Pick<Job, "kind" | "deployment_id">): string {
-  if (provision_job_kinds.has(job.kind)) return link(["provision"]);
-  if (job.kind === "update") return link(["flakes", job.deployment_id]);
+// The jobs only a flake runs: its update, and the Land that puts an update's candidate on its branch.
+const flake_job_kinds = new Set<Job["kind"]>(["update", "land"]);
+
+// The page a job's owner is shown on, by what the server says the job is for, else by its kind.
+export function job_owner_link(job: Pick<Job, "kind" | "deployment_id"> & Partial<Pick<Job, "for">>): string {
+  const owner = job.for?.kind;
+  if (owner === "provision" || provision_job_kinds.has(job.kind)) return link(["provision"]);
+  if (owner === "flake" || flake_job_kinds.has(job.kind)) return link(["flakes", job.deployment_id]);
   if (job.deployment_id.startsWith("host:")) return link(["hosts", job.deployment_id.slice("host:".length)]);
-  return link([cache_job_kinds.has(job.kind) ? "cache" : "deployments", job.deployment_id]);
+  return link([owner === "cache" || (owner === undefined && cache_job_kinds.has(job.kind)) ? "cache" : "deployments", job.deployment_id]);
 }
 
 // A job as far as naming what it is for goes: its owner's id and kind, and the target and owner the server adds.
@@ -236,7 +240,7 @@ export function job_owner(job: OwnedJob): JobFor {
   const id = job.deployment_id;
   if (provision_job_kinds.has(job.kind)) return { kind: "provision", name: id, target_deployment: null };
   if (id.startsWith("host:")) return { kind: "host", name: id.slice("host:".length), target_deployment: null };
-  return { kind: job.kind === "update" ? "flake" : cache_job_kinds.has(job.kind) ? "cache" : "deployment", name: id, target_deployment: null };
+  return { kind: flake_job_kinds.has(job.kind) ? "flake" : cache_job_kinds.has(job.kind) ? "cache" : "deployment", name: id, target_deployment: null };
 }
 
 // What a job is for as one line of text, such as "Cache main › web-1", which its column sorts and filters by.

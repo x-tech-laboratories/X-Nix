@@ -8,12 +8,14 @@ import { busy_deployment_kinds } from "../host.ts";
 import { build_translation } from "../live_builds.ts";
 import { build_operation as cache_build_operation, parse_report } from "../nixos/attic.ts";
 import { build_operation, switch_modes, type SwitchMode } from "../nixos/commands.ts";
+import { pinned_flake } from "../nixos/flake.ts";
 import { switch_job_operation } from "../nixos/switch.ts";
 import { follow_job, launch_job, record_failed_job, type Followed, type Launched } from "../runs.ts";
 import type { Job, JobKind, JobWithOutput } from "../store.ts";
 import type { ActionId } from "../../shared/action_ids.ts";
 import { command_marker_token, type Operation } from "../../shared/operations.ts";
-import { note_builds_started } from "../store_paths.ts";
+import { job_host, learn_from_report, note_builds_ended, note_builds_started } from "../store_paths.ts";
+import { serving_caches } from "./absences.ts";
 import { build_host_gate } from "./build_gate.ts";
 import { begin_host_deployment } from "./host_deployments.ts";
 import type { DeploymentCore } from "./core.ts";
@@ -106,6 +108,58 @@ export function deployment_build_operation(d: DeploymentCore): Operation {
   const settings = d.evaluated_settings();
   if (building === null) return build_operation(settings, d.attribute(), d.evaluated_system());
   return cache_build_operation({ ...building.cache.settings, flake: settings.flake }, building.name);
+}
+
+// ── An update's candidate ────────────────────────────────────────────────────
+
+// What a flake's update with check_update "build" builds the deployment's system with, at the candidate commit the update
+// left on a branch: one Build of it, a child of the update, on the host the deployment builds on (see Flake's Update
+// builds).
+export interface CandidateBuilder {
+  // The deployment's id, the target the Build names.
+  id: string;
+  // The agent the Build runs on now, the server's own for null, and that host's name.
+  agent(): string | null;
+  host_name(agent: string | null): string;
+  // What the Build runs, or null when the deployment's flake cannot be fixed at a commit.
+  operation(commit: string): Operation | null;
+  // Keeps what a finished Build built, as the deployment's own Build does, so the landed revision's build finds it.
+  ended(job: JobWithOutput): void;
+}
+
+export function candidate_builder(d: DeploymentCore): CandidateBuilder {
+  return {
+    id: d.id,
+    agent: () => d.agent_for("build"),
+    host_name: (agent) => d.host_name(agent),
+    operation: (commit) => candidate_build_operation(d, commit),
+    ended: (job) => candidate_build_ended(d, job),
+  };
+}
+
+// The deployment's Build at the commit, as deployment_build_operation builds the commit last evaluated: its cache's build,
+// which pushes what it built, else a build of its own, rooted apart from the deployment's own build so the system it
+// runs or switches to next keeps its garbage-collector root. Null when the flake cannot be fixed at a commit.
+export function candidate_build_operation(d: DeploymentCore, commit: string): Operation | null {
+  const settings = d.effective_settings();
+  const flake = pinned_flake(d.settings.flake, commit);
+  if (flake === null) return null;
+  const building = d.building_cache();
+  if (building !== null) return cache_build_operation({ ...building.cache.settings, flake }, building.name);
+  const operation = build_operation({ ...settings, flake }, d.attribute(), null);
+  return { ...operation, root_link: operation.root_link === null ? null : `${operation.root_link}.update` };
+}
+
+// Keeps how a candidate's Build ended for the system it built on its host in system_builds and, for a cache's build,
+// what it found of the cache; the caches serving the deployment then push what it built.
+function candidate_build_ended(d: DeploymentCore, job: JobWithOutput): void {
+  const report = parse_report(job.output, command_marker_token(job.command));
+  const store_path = report.targets.get(d.attribute() ?? "")?.target ?? built_store_path(job.output);
+  const host = job_host(job, d.agents.own_host);
+  note_builds_ended(d.store, job, host, [{ store_path, succeeded: job.state === "succeeded" }], d.now());
+  const building = d.building_cache();
+  if (building !== null && report.targets.size > 0) learn_from_report(d.store, building.cache.settings, job, host, report, d.now());
+  for (const cache of serving_caches(d)) void cache.reconcile();
 }
 
 // The store path a build job made, read from a cache's build report or from what nix printed.

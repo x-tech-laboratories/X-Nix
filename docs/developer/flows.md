@@ -377,6 +377,46 @@ evaluation never waits on the check it holds up.
 
 ![How the push webhook checks a delivery and what it refreshes](/assets/diagrams/push-webhook.png)
 
+### An update that builds before it lands
+
+`Flake`'s Update builds section in `src/server/flake.ts`, `candidate_builder` in `src/server/deployment/jobs.ts`.
+
+With `check_update` `build` on a flake that pushes to GitHub (`builds_candidate`) and at least one deployment naming it
+(`candidate_builders`, from `services.ts`), `update_request` asks `update_operation(…, candidate = true)`: the
+`github_update` carries `candidate: { branch: "x-nix/flake-update" }` beside a check that still says `build: true`, so
+an older agent, which ignores `candidate`, builds inside the update and lands as before, and its job ends with its run.
+
+1. A newer agent evaluates, commits and force-pushes the commit to the candidate branch (with a pull request, as its
+   head, not set to merge, an auto-merge on it turned off first) and prints `Candidate <commit> on <branch>`.
+2. `poll_job` follows the run with `goes_on`: when the run succeeded and its output names a candidate (`candidate_of`),
+   `follow`'s sink calls `store.detach_run` instead of `finish_job`, so the update job stays running with `run_id` null.
+   `begin_builds` keeps `update_builds` in `FlakeState` (job, commit, branch, deployment ids, `lands` when no pull
+   request was opened); a server that lost it rebuilds it from the output and the children.
+3. While the update runs, `running_job()` answers it, so no other update starts, no input check starts one, and the
+   pull request is not tended. Each cycle `step_builds`:
+   - follows each running child (`follow_job`, a Build with `build_translation` for its live progress); an ended Build
+     calls the builder's `ended`, which notes the built store path in `system_builds` on its host, writes what a cache's
+     build reported into the cache's entries, and has the serving caches reconcile;
+   - unless stopped or the fleet is frozen, starts the Build of each deployment without one (`start_builds`): on the
+     host `d.agent_for("build")` picks, one per host per step and only when `build_host_gate` finds nothing else
+     building there, held through the gate while it launches. The child is a `build` job owned by the flake, with the
+     update as `parent_job_id`, the deployment id as `target`, the update's trigger, and the deployment's build at the
+     candidate (`candidate_build_operation`: its cache's `cache_build` with the flake fixed at the commit, which pushes,
+     else its own `build` with `root_link` suffixed `.update`). A deployment whose flake cannot be fixed at a commit,
+     or whose run could not start, gets a failed child;
+   - once nothing runs and no deployment waits, ends: stopped, or failed naming every deployment whose Build did not
+     pass; or, all passed, with a pull request ends succeeded, and without one starts a `land` child (`land_operation`,
+     the `github_land` on the flake's host, with the App's token on stdin when it pushes through the App) and ends once
+     it does, as it ended.
+4. `end_builds` finishes the job and runs the same end as any update (`ended`): `last_update`, the flake's read, and
+   `on_updated` when it moved. A pull request is watched; once the Builds failed it is watched `held`, and
+   `tend_pull_request_operation(…, held)` sends `merge: null`, so it is looked after but never set to merge. One whose
+   Builds passed is tended at once, which sets it to merge.
+
+`Flake.stop_before_start` (through `POST /api/jobs/:id/stop`) stops such an update: it notes who stopped it, stops its
+running children and starts no more, and the update ends as `Stopped by …` on the step that finds none running.
+Nothing supersedes the Builds: they are not any deployment's or cache's jobs, and no newer update starts while they run.
+
 ## Cache check and Build all
 
 `src/server/cache.ts`, `src/server/nixos/attic.ts`, `src/agent/operations/cache.ts`.

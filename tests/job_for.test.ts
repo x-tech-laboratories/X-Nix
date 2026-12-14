@@ -37,6 +37,13 @@ describe("what a job is for", () => {
     expect(job_for(all, job(3, { deployment_id: "main", kind: "check" })).target_deployment).toBeNull();
   });
 
+  it("links a flake's Build of an update's candidate to the deployment it builds", () => {
+    const all = owners();
+    expect(job_for(all, job(1, { deployment_id: "infra", kind: "build", target: "tide" }))).toEqual({ kind: "flake", name: "Infra", target_deployment: { id: "tide", name: "TIDE" } });
+    expect(job_for(all, job(2, { deployment_id: "infra", kind: "build", target: "gone" })).target_deployment).toBeNull();
+    expect(job_for(all, job(3, { deployment_id: "old", kind: "land" })).kind).toBe("flake");
+  });
+
   it("names an owner the server no longer holds by its id, as its job's kind says", () => {
     const all = owners();
     expect(job_for(all, job(1, { deployment_id: "old", kind: "update" })).kind).toBe("flake");

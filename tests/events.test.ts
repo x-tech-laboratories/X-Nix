@@ -5,6 +5,7 @@ import { Cache } from "../src/server/cache.ts";
 import { cache_settings, flake_settings } from "../src/server/config.ts";
 import type { Deployment } from "../src/server/deployment.ts";
 import { next_deadline } from "../src/server/deployment/deadlines.ts";
+import { candidate_build_operation, candidate_builder } from "../src/server/deployment/jobs.ts";
 import { evaluated_operation, operation_hash } from "../src/server/deployment/targets.ts";
 import { Events } from "../src/server/events.ts";
 import { Flake } from "../src/server/flake.ts";
@@ -431,5 +432,44 @@ describe("an owner's own timer", () => {
     } finally {
       clock.now -= 86_400;
     }
+  });
+});
+
+// ── An update's candidate ────────────────────────────────────────────────────
+
+describe("an update's candidate", () => {
+  it("is built for the deployment by the cache that builds it, which keeps what it built for the landed revision", async () => {
+    const { store, agent, harness } = fleet();
+    const flake = new Flake(flake_settings({ id: "config", url: "github:owner/config", interval: a_week, check_update: "build", push_ssh_key: "/k", input_check_interval: null }), {
+      store, agents: new AgentPool("host", agent), now: () => clock.now,
+      checked_attributes: () => ["nixosConfigurations.host.config.system.build.toplevel"], candidate_builders: () => [candidate_builder(harness.deployment)],
+    });
+    await flake.cycle();
+    const job_id = (await flake.update()).job_id!;
+    agent.end(agent.last_run('"kind":"github_update"')!, `Candidate ${commit("c")} on x-nix/flake-update\n`, 0);
+    await flake.cycle();
+
+    const build = agent.long_runs.find((run) => innermost(run.operation).kind === "cache_build")!;
+    expect(innermost(build.operation)).toMatchObject({ target: { installable: `github:owner/config?rev=${commit("c")}#nixosConfigurations."host".config.system.build.toplevel` } });
+    const token = marker_token_of(build.operation);
+    const report = (key: string, value: string | number) => `${report_mark} ${token}\thost\t${key}\t${value}\n`;
+    agent.end(build, announcement(build.operation) + report("target", target_closure) + report("built", 1) + report("own", 3), 0);
+    await flake.cycle();
+
+    expect(store.system_build(target_closure, "host")).toMatchObject({ state: "succeeded" });
+    expect(store.child_jobs(job_id).map((child) => [child.kind, child.target, child.state])).toEqual([["build", harness.deployment.id, "succeeded"], ["land", null, "running"]]);
+  });
+
+  it("is built by the deployment's own build, rooted apart, or not at all from a local checkout", () => {
+    const own = make_deployment({ flake: "github:owner/config", configuration: "host", build_root_dir: "/var/lib/x-nix/roots" });
+    expect(candidate_build_operation(own.deployment, commit("c"))).toMatchObject({
+      kind: "build", flake: `github:owner/config?rev=${commit("c")}`, root_link: "/var/lib/x-nix/roots/host-deploy.update", attribute: "host",
+    });
+    const unrooted = make_deployment({ flake: "github:owner/config" });
+    expect(candidate_build_operation(unrooted.deployment, commit("c"))).toMatchObject({ root_link: null });
+    const local = make_deployment({ flake: "path:/etc/nixos" });
+    expect(candidate_build_operation(local.deployment, commit("c"))).toBeNull();
+    const builder = candidate_builder(own.deployment);
+    expect([builder.id, builder.agent(), builder.host_name(null)]).toEqual(["host-deploy", null, "host"]);
   });
 });

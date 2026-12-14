@@ -12,8 +12,10 @@ evaluation, build and switch, but the flake gets no page and no Update.
 
 Defaults that changed, and the line that keeps the earlier behaviour:
 
-- `check_update` is `build`, so an update lands only once every system naming the flake builds against the new lock,
-  on the flake's own host. Keep the cheaper check with `"check_update": "evaluate"`.
+- `check_update` is `evaluate`, so an update lands once every system naming the flake evaluates against the new lock,
+  and the landed revision is then built per deployment as any new revision is. With `"check_update": "build"` a
+  `github:` flake's update lands only once one Build per deployment of its new lock passes (see
+  [Building before it lands](#building-before-it-lands)).
 
 ![The Flakes page, with a flake's revision and its locked inputs](/assets/screenshots/flake.png)
 
@@ -85,12 +87,38 @@ that opened the pull request. One closed elsewhere without merging is noted and 
 a few times, well within an App's or a token's hourly allowance.
 
 Before either writes or pushes the new lock, it is checked: the system of every deployment naming the flake, and every
-target of a cache naming the flake, is built against it, one after another on the flake's host, which takes as long as
-the builds do and has no time limit of its own. A target that fails to build keeps the lock from landing; the others are
-still built, so the job names every one that broke. With `check_update` set to `evaluate` they are only evaluated, and
-with `none` the lock is written unchecked. A check that fails keeps the old lock, pushes nothing, and fails
-the update with the attributes that broke. A deployment is checked once its host's name is known, which its first read
-supplies when it sets no `configuration`.
+target of a cache naming the flake, is evaluated against it on the flake's host. A target that fails to evaluate keeps
+the lock from landing; the others are still evaluated, so the job names every one that broke. Once the lock lands, its
+revision is built as any new revision is: each deployment's system is built on its build host where it is absent and
+pushed to the caches serving it (see [Jobs and builds](/user/jobs-and-builds/)). With `check_update` set to `none` the
+lock is written unchecked. A check that fails keeps the old lock, pushes nothing, and fails the update with the
+attributes that broke. A deployment is checked once its host's name is known, which its first read supplies when it
+sets no `configuration`.
+
+### Building before it lands
+
+With `check_update` set to `build`, a `github:` flake's update lands only once the new lock builds for every deployment
+naming the flake. The update evaluates the new lock as above, then leaves its commit on the `x-nix/flake-update`
+branch as a candidate instead of landing it (with `land_update` set to `pull_request`, that is the pull request's head:
+the pull request is opened or brought up to date but not set to merge, and an auto-merge left on it is turned off). The
+update job then goes on as the parent of one Build per deployment, each built at the candidate commit the way that
+deployment builds: on its build host, by the cache that builds it when one does (which also pushes it), one system build
+at a time on each host, so deployments on different hosts build at once. Its page lists every Build under **Led to**,
+each named by the deployment it builds and linking to it, and its output says how each ended.
+
+- When every Build passes, the update lands: with `land_update` set to `push`, a **Land** job, also a child of the
+  update, puts the candidate's lock on the flake's branch, on its new tip when the branch moved but kept its lock, and
+  deletes the candidate branch; with `pull_request`, the pull request is set to merge (with `merge_pull_request`) and
+  lands as it merges. What the Builds built counts as built on their hosts, so the landed revision does not build the
+  same systems again.
+- When a Build fails, only that Build fails; the others go on. The update then fails naming the deployments whose Build
+  did not pass, and the lock does not land: it stays on `x-nix/flake-update`, and an open pull request stays open but is
+  never set to merge. The next update replaces it.
+
+No other update starts while the Builds run, so nothing supersedes them; stopping the update stops its running Builds
+and starts no more. While the fleet is frozen, no further Build starts. A cache's own targets that no deployment builds
+are only evaluated. A local checkout has no commit the deployments' build hosts could fetch, so its update builds every
+checked system itself, one after another on the flake's host, before it writes the lock.
 
 Any other flake cannot be updated by X-Nix, and the page says so. Once an update ends well, every deployment and cache
 naming the flake evaluates afresh, so drift shows at once.
@@ -242,7 +270,7 @@ services.x-nix.flakes.fleet = {
 | `commit_signing_key`   | none                          | An SSH private key file a `github:` flake's update commit is signed with, so an agent's pull mode with `allowedSignersFile` can deploy it. |
 | `commit_author`        | `X-Nix <x-nix@localhost>`     | The update commit's author.                                |
 | `commit_message`       | `chore(flake): update inputs` | The update commit's message.                               |
-| `check_update`         | `build`                       | What an update does to everything naming the flake before it writes the lock: `evaluate`, `build` or `none`. |
+| `check_update`         | `evaluate`                    | What an update does to everything naming the flake before it lands: `evaluate`, `build` (one Build per deployment before it lands) or `none`. |
 | `land_update`          | `push`                        | How a `github:` flake's update lands: `push` to its branch, or `pull_request`, opened by the server's GitHub App, `github_app_id` or `access_tokens_file`. |
 | `merge_pull_request`   | none                          | `merge`, `squash` or `rebase`: how a `pull_request` update's pull request merges itself once its required checks pass. |
 | `require_sudo`         | `true`                        | Update a local checkout under `sudo -n`.                   |

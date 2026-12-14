@@ -31,7 +31,7 @@ Despite its name, this is the state of **every owner**: deployments (by id), fla
 | ------------ | ------------------------------------------------------------- | ----------------------------------- |
 | Deployment   | `Evaluation`: the target store path and the derivation that builds it (`target_drv`), eval and metadata errors and whether the evaluating host never answered (`eval_unreachable`), flake revision, the host that read it (`evaluated_on`) and ages, drift start (shown and counted by the metrics, no longer what arms an automatic switch), handled schedule slots, a pin override, the last package diff, a waiting switch (`switch_wait`), a Build held while its host builds another system (`held_build`), a switch set for the next boot (`deferred_switch`), units that failed in the kept system (`units_failed`), the revision it has run in sync with since when (`in_sync`), the revision its last switch failed at (`switch_failure`), the target an automatic switch was last noted as held for by a fleet stage (`auto_switch_held`), where the automatic switch's attempts at the target's system are counted from and the attempt whose lock was noted (`switch_attempts_from`), the system the flake was last seen to build (`flake_system`), and the operation it last evaluated with (`evaluated_operation`). | `Reading`: status, messages, running/booted system, generation, version, last switch, in sync, ahead of the target (counted as in sync), reboot required. |
 | Host         | `HostState`: the last collection seen, the last daily collection slot. | `HostReading`: status, the store reading, the boot entries. |
-| Flake        | `FlakeState`: the last update's outcome, the daily slot, the input heads already tried, the last input check error. | `FlakeReading`: status, messages, revision, ages, locked inputs, the host that read it. |
+| Flake        | `FlakeState`: the last update's outcome, the daily slot, the input heads already tried, the last input check error, the watched pull request (`held` once its candidate's Builds failed), and `update_builds` while an update builds its candidate (its job, commit, branch, deployments, whether it lands by a push, who stopped it). | `FlakeReading`: status, messages, revision, ages, locked inputs, the host that read it. |
 | Cache        | What the cache remembers between cycles, such as handled slots. | (unused; see `cache_state`)         |
 
 `save_evaluation` and `save_reading` each upsert only their own column, so one never overwrites the other. A document
@@ -59,19 +59,21 @@ for a person, a schedule, a push or a fleet run: a flake update's id reaches the
 `DeploymentCore.eval_cause` and `Cache.check_cause`, a check is the parent of the Build all (`build_pending`) and push
 retry it starts, an automatic switch's parent is `Evaluation.target_found_by` (the evaluation, or for a deployment its
 cache evaluates the cache job in `CacheReading.checked_by`, that first found its target), a waiting switch is its
-build's parent, and a cache's Build all is the parent of its one `build-target` job per target. `child_jobs` and
+build's parent, a cache's Build all is the parent of its one `build-target` job per target, and a flake's update with
+`check_update` `build` is the parent of its one `build` per deployment and its `land`. `child_jobs` and
 `chain_root` read the chain. A Build all has no run of its own (`run_id` null, `agent` null), as a held Build has
-until it starts; its children carry the runs.
+until it starts; its children carry the runs. Such an update starts with a run and loses it once the run left a
+candidate (`detach_run`), going on with no run until its Builds and Land end.
 
 Besides `jobs_by_revision` (below), four indexes: `jobs_by_deployment (deployment_id, id)` for each owner's history, `jobs_by_run (run_id)` for a run's
 job, a partial index on running jobs, which every cycle asks for, and `jobs_by_parent` on `parent_job_id`.
 
 `target` is the one target of its owner the job acts on, null for a job that acts on its owner as a whole: the
 configuration or installable a cache's Build (`build-target`, each Build of a Build all among them) or Push builds or
-pushes, set at its launch (`LaunchRequest.target`). Jobs answered by `GET /api/jobs` and `GET /api/jobs/:id`, and the
+pushes, or the deployment id a flake's Build of an update's candidate builds, set at its launch (`LaunchRequest.target`). Jobs answered by `GET /api/jobs` and `GET /api/jobs/:id`, and the
 children a job lists, carry `for` (`job_for.ts`), which is not stored: the owner's kind (`deployment`, `cache`,
 `flake`, `host` or `provision`), its display name as configured now, and for a cache job's target the deployment the
-cache serves whose configuration it is. A fleet run's Build or switch is owned by its deployment, so it needs no target.
+cache serves whose configuration it is, or for a flake's Build the deployment its target names. A fleet run's Build or switch is owned by its deployment, so it needs no target.
 
 `revision_id` is the flake revision (`flake_revisions.id`) the job works on, null when none is known: an evaluation
 names the revision its metadata read once it ends (`deployment/evaluation.ts`), and so does a cache's check; a Build,
@@ -240,7 +242,8 @@ start)`), so adding output writes only the new piece. `Store.job` joins them; `j
 `output_tail` the end, which the overdue note reads. A cut replaces the pieces with one. Pruning a job deletes its pieces.
 
 `JobKind` is one of `eval`, `update`, `build`, `switch`, `boot`, `test`, `dry-activate`, `rollback`, `diff`, `reboot`,
-`collect`, `check`, `build-target`, `build-all`, `push`, `next-boot`, `install`, `media`. Evaluations and checks are
+`collect`, `check`, `build-target`, `build-all`, `push`, `next-boot`, `install`, `media`, `land` (a flake's landing of
+an update's candidate). Evaluations and checks are
 left out of `list_jobs` unless asked for (`evaluations=1`); the page's job lists always ask. With `parents=1` the list
 also holds every job a listed job descends from (`parent_job_id`), whatever the filter or limit, marked `context`.
 

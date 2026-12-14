@@ -798,7 +798,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   serve(app, "stop_job", async (request, reply) => {
     const { id } = request.params;
     const owner_id = store.job(id)?.deployment_id ?? "";
-    const owner = poller.deployments.get(owner_id) ?? poller.caches.get(owner_id);
+    const owner = poller.deployments.get(owner_id) ?? poller.caches.get(owner_id) ?? poller.flakes.get(owner_id);
     const held = await owner?.stop_before_start(id, started_by(request.viewer));
     if (held != null) return held;
     if (options.agents === undefined) return reply.code(503).send({ error: "No agents to stop the job through" });

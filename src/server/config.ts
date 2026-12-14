@@ -453,7 +453,7 @@ export function flake_settings(entry: unknown, index = 0): FlakeSettings {
   if (id === null || !/^[A-Za-z0-9_-]+$/.test(id)) throw new ConfigError(`Flake ${index + 1} needs an \`id\` of letters, digits, - and _`);
   const url = read.text("url");
   if (url === null) throw new ConfigError(`Flake '${id}' needs the \`url\` of its flake reference`);
-  const check_update = read.text("check_update") ?? "build";
+  const check_update = read.text("check_update") ?? "evaluate";
   if (!check_update_values.includes(check_update as CheckUpdate)) throw new ConfigError(`\`check_update\` of ${read.owner} must be one of ${check_update_values.join(", ")}`);
   const land_update = read.text("land_update") ?? "push";
   if (!land_update_values.includes(land_update as LandUpdate)) throw new ConfigError(`\`land_update\` of ${read.owner} must be one of ${land_update_values.join(", ")}`);

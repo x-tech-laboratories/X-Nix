@@ -22,7 +22,7 @@ export type EventLevel = (typeof event_levels)[number];
 
 export const job_kinds = [
   "eval", "update", "build", "switch", "boot", "test", "dry-activate", "rollback", "diff", "reboot", "collect", "check", "build-target",
-  "build-all", "push", "next-boot", "install", "media",
+  "build-all", "push", "next-boot", "install", "media", "land",
 ] as const;
 export type JobKind = (typeof job_kinds)[number];
 
