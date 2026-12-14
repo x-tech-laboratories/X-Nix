@@ -33,6 +33,14 @@ ordinary job, which names the fleet run as its trigger, and the run keeps who st
 ends it after the jobs already running. **Stop running jobs** also stops those jobs, as [Stop on a job](/user/jobs-and-builds/#stopping-a-job)
 does; their deployments read as skipped, and the run as stopped.
 
+A host whose Build or switch a newer revision [superseded](/user/deployments/#superseded-jobs) is tried again at that
+revision within the same run, as one more job that names the stopped one as what started it, once its deployment has
+evaluated the new revision (or after `sync_timeout`, should it never). In a staged run its stage is not finished, so the
+next does not start, until that try has switched and reads as in sync, or failed, which stops the rollout as any
+failure does. Each try takes the revision current when it starts; one superseded again is tried again. A flake that
+never stops moving cannot keep a run going for ever: once newer revisions have superseded a kind of job for
+`max_supersede_delay` (30 minutes by default), the next one runs to its end.
+
 ## Staged rollouts
 
 ![A staged switch that stopped at its first failure](/assets/screenshots/fleet-run.png)
@@ -57,14 +65,16 @@ A run started from the API or MCP may set `soak` and `approve` for itself.
 With `auto_switch_staged`, on by default once `stages` is set, the stages also order switches deployments make by
 themselves with `auto_switch`. A deployment of a later stage switches by itself only once every deployment of each
 earlier stage that also switches by itself, follows the same remote flake and has no pin runs the same flake revision in
-sync, and has for `soak` without its status turning failed. The revision is compared rather than the system, since each
+sync, and has for `soak` without its status turning failed. An earlier deployment ahead of that revision, as after a
+force push took the newest commits off the branch, counts as in sync at it. The revision is compared rather than the system, since each
 host's system differs. The stages are one of the holds an automatic switch reads at its last step, after its system is
 available and `auto_switch_after` has passed (see [automatic switch](/user/deployments/#automatic-switch)), so a held
 switch shows on the host's Target system section as waiting, with the stage it waits for.
 
 While it waits, its page says "Not switching automatically: …" naming the deployment it waits for, and its history notes
-the hold once per system. When one of those earlier deployments failed to switch to that revision, or rolled back, the
-later stages hold until a newer revision arrives or a switch there succeeds; a person can still switch any of them.
+the hold once per system. When one of those earlier deployments failed to switch to that revision, rolled back, or its automatic switch
+[latched](/user/deployments/#automatic-switch) after three attempts, the later stages hold until a newer revision
+arrives or a switch there succeeds; a person can still switch any of them.
 Deployments no stage names, those of the first stage, pinned ones, which switch to their pin rather than to the
 revision the earlier stages follow, and local checkouts such as `/etc/nixos`, which each host holds
 its own copy of, switch as they would without stages. A switch set for the next boot counts once the host runs it.

@@ -136,21 +136,29 @@ for the page and the metrics.
    for this deployment names it (`Store.revisions_running`, those still on the branch first, then by position); the
    host *is at* the first. A system no evaluation names but `flake_system` says the flake built is at the revision it was
    evaluated at, or at none when that revision was never kept. The host runs the target's system (`target`); is at a
-   revision placed later than the target (`ahead`: never switched back); is at an earlier one, or at one nothing can be
+   revision placed later than the target (`ahead`: never switched back, and `assemble()` counts it as in sync at the
+   target revision: `up_to_date` true with `Reading.ahead`, `in_sync` set, no `drift_status`); is at an earlier one, or at one nothing can be
    compared with (a pin, which is followed whichever side the host is; no revision on either side, as before revisions)
    (`behind`); or runs a system nothing names, or one whose revision is not placed (`unknown`).
 3. **The holds**, in this order, each keeping the deployment's `waiting` row of `host_deployments` with its reason and
    adding a message to the reading: `auto_switch` off (none is kept); the evaluation's revision disagreeing with the pin
    or the flake's own read (`revision_refusal`, which asks once); an unknown system while `X_NIX_UNKNOWN_SYSTEM` is
-   `hold` (`NixSettings.unknown_system`, passed to each deployment as `unknown_system`); an automatic switch to this
-   system that ran already (`Store.last_automatic_switch`; one a newer revision superseded does not count); inputs older
+   `hold` (`NixSettings.unknown_system`, passed to each deployment as `unknown_system`); the automatic switch's attempts at this
+   system (`deployment/switch_retries.ts`): `Store.automatic_switch_attempts` lists the automatic rows to the system
+   that ended `failed`, `rolled_back` or `confirmed` (a confirmed one counts only because the host no longer runs it, so
+   it was undone by hand), one a newer revision superseded never, after the later of
+   `Evaluation.switch_attempts_from.after_id` (moved to the last row when the target's system changes, which
+   `note_attempts_target` notes before anything else is judged, and by Clear) and `Store.last_asked_switch_id` (the last
+   switch a person or a fleet run started); with some, the switch waits `retry_at(attempts, since, retry_interval)` (as
+   builds do, `since` the later of the last attempt's end and the waiting row's start), and after the third it latches,
+   noting an event and `switch_failure` at the target revision once; inputs older
    than `auto_switch_max_input_age`; the system not yet available (`built_where` on a build host, or `held_by_cache`;
    always available without revisions, where the switch builds); `auto_switch_after` counted from the row's
    `available_epoch`, set the first time it was found available to the build's end or the cache entry's check, whichever
    says so; the fleet's freeze; the maintenance windows; `auto_switch_hold` (staged rollout, noted as an event once per
    system); an agent away; another main job running; a collection on the host.
-4. **Due.** `launch_auto_switch()` starts the switch with `trigger: "automatic"`, its parent the job that made the system
-   available (else `target_found_by`), building elsewhere first through `wait_for_dependencies()` as any switch does.
+4. **Due.** `launch_auto_switch()` starts the switch with `trigger: "automatic"`, its parent the last attempt's job
+   for a retry, else the job that made the system available (else `target_found_by`), building elsewhere first through `wait_for_dependencies()` as any switch does.
    `begin_host_deployment()` (called from `launch`, `record_failed_launch` and `wait_for_dependencies`) turns the
    waiting row into the switch's own. A host that never answered leaves it waiting.
 
@@ -337,14 +345,14 @@ read from the `evaluations` table each time. When an update or a read moves a fl
    chain reached it runs to its end, noted in the history, and is kept as the chain's `kept_job_id` with its revision.
    A kept Build, build-target or Build all makes its revision the target of every deployment with `auto_switch` whose
    evaluation of it names a system the kept job builds, until the host runs that revision or a later one, the build
-   fails or the automatic switch to it fails (`landing_revision` in `deployment/targets.ts`); then the deployment
+   fails or the automatic switch to it latches (`landing_revision` in `deployment/targets.ts`); then the deployment
    catches up with the newest.
 7. **Stopping** (`stop_superseded`, `end_superseded`): the run is stopped and the job ends `failed` with "Superseded by
    revision …", naming the revision in `jobs.superseded_by_revision_id`; a job whose run is still starting, or ended
    before the stop reached it, is left alone. A waiting switch is ended without a run to stop, its `switch_wait`
    cleared. A stopped Build's `running` rows are deleted, and a stopped push's entries become `unknown`. Nothing starts
-   a stopped job again: the new revision's build and push absences start what it lacks. A fleet run counts a superseded
-   job's host as skipped, and an automatic switch that was superseded does not count as having run to its system.
+   a stopped job again: the new revision's build and push absences start what it lacks. A fleet run tries a superseded
+   job's host again (see [fleet runs](#fleet-runs)), and an automatic switch that was superseded is not an attempt.
 
 **Why a stopped switch never leaves a half-activated host.** The agent's switch (`agent/operations/switch.ts`) prints
 `phase build` first, runs its policy checks, pre-switch checks, fetch or build and the pre-switch checks again, none of
@@ -412,6 +420,14 @@ resolves them before it checks; Collect now marks every entry `unknown` and chec
 ![One host's states in a fleet run](/assets/diagrams/fleet-host-states.png)
 
 ![What the fleet runner does every 5 seconds](/assets/diagrams/fleet-run-cycle.png)
+
+A host whose job ended "Superseded by revision …" goes back to `queued` with the job appended to
+`FleetHost.superseded_jobs` (`retry_superseded`). It starts again, through `Deployment.act()` with the last superseded
+job as `parent_job_id`, once its deployment's `Evaluation.flake_revision` is no longer that job's revision, or
+`sync_timeout` after it was superseded (`retry_ready`); until then it keeps its stage unfinished, so a staged run's next
+stage waits for it to be verified. The retries are bounded by `max_supersede_delay`: the run's jobs belong to the
+flake's supersede chain like any other, so once a kind of job has been superseded for that long, the next runs to its
+end. The diagrams above predate the retry, which is a `running` to `queued` edge.
 
 ## Wake-on-LAN
 

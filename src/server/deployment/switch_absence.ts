@@ -9,7 +9,8 @@
 //
 //   target   the host runs R's system: nothing is absent;
 //   ahead    it is at a revision placed later on the branch than R, as after a force push abandoned the newest commits or
-//            a switch by hand to a later commit: it is never switched back, and is shown as ahead;
+//            a switch by hand to a later commit: it is never switched back, is shown as ahead, and counts as in sync
+//            (reading.ts), so it raises no drift and holds no later fleet stage;
 //   behind   it is at an earlier revision, or at one no position can be compared for (a pin, a flake with no revisions,
 //            a system from before revisions were kept), as before revisions: the switch is absent;
 //   unknown  no revision names its system and X-Nix never saw the flake build it, or its revision is not placed on the
@@ -20,7 +21,8 @@
 // The absence switches once R's system is available where the switch takes it from: built on a host the deployment
 // builds on, or held by a cache serving it (a deployment that does not evaluate per revision builds as part of its
 // switch, as before). Every hold is read at this last step: the evaluation's revision disagreeing with the pin or the
-// flake's own read, an automatic switch to this system that ran already, old inputs, auto_switch_after counted from when
+// flake's own read, the back-off after an automatic switch to this system failed or was undone, or the latch after the
+// third such attempt (switch_retries.ts), old inputs, auto_switch_after counted from when
 // the system became available, the fleet's freeze, the maintenance windows, an earlier fleet stage, an agent that is
 // away, another job of the deployment, and a collection on the host. A held switch is the deployment's one `waiting`
 // row of host_deployments, with the reason that holds it and no job; starting the switch turns it into the switch's row.
@@ -28,7 +30,6 @@
 import { format_age, format_duration } from "@x-tech-laboratories/x-app/durations";
 
 import { fleet_frozen } from "../fleet_freeze.ts";
-import { superseded_prefix } from "../supersede.ts";
 import { short_revision } from "../nixos/flake.ts";
 import { window_wait } from "../windows.ts";
 import type { FlakeRevision, HostDeployment } from "../store.ts";
@@ -38,6 +39,7 @@ import type { DeploymentCore } from "./core.ts";
 import { launch, operation_for, record_failed_launch } from "./jobs.ts";
 import { absent_agent, ask_about_revision, revision_refusal, stale_inputs } from "./refusals.ts";
 import { known_target, known_target_note, known_target_operation, wait_for_dependencies } from "./switch_wait.ts";
+import { attempt_ending, attempts_view, note_attempts_target, switch_attempts, switch_attempts_limit } from "./switch_retries.ts";
 import { revision_driven, target_evaluation } from "./targets.ts";
 
 // ── Where the host stands ────────────────────────────────────────────────────
@@ -110,9 +112,12 @@ export function judge_switch(d: DeploymentCore, current: string, evaluation: Eva
     return { absence: { state: "none", note }, place, target, messages };
   };
   if (target === null) return none("The target revision has no evaluated system yet", null);
+  if (learn) note_attempts_target(d, evaluation, target.out_path);
   const place = host_place(d, current, evaluation, target);
   if (place.relation === "target") return none(place.note, place);
-  if (place.relation === "ahead") return none(`${place.note}; it is never switched back`, place, [{ level: "info", text: `Not switching back: ${place.note.charAt(0).toLowerCase()}${place.note.slice(1)}` }]);
+  if (place.relation === "ahead") {
+    return none(`${place.note}; it counts as in sync and is never switched back`, place, [{ level: "info", text: `Not switching back: ${place.note.charAt(0).toLowerCase()}${place.note.slice(1)}` }]);
+  }
   if (!d.settings.auto_switch) return none("Switches only when asked, as auto_switch is off", place);
   const row = learn ? keep_waiting(d, target, now) : d.store.waiting_host_deployment(d.id);
   const hold = (note: string, message: Message | null = null): JudgedSwitch => {
@@ -132,13 +137,18 @@ export function judge_switch(d: DeploymentCore, current: string, evaluation: Eva
       : `${place.note}, so it cannot be told whether the target is newer; switch once by hand to resume`;
     return hold(text, { level: "info", text: `Not switching automatically: ${text}` });
   }
-  const ran = ran_already(d, target.out_path);
-  if (ran !== null) {
-    const failed = ran.state === "failed" || ran.state === "rolled_back";
-    const note = failed
-      ? `the automatic switch #${ran.job_id ?? "?"} to this system ${ran.state === "rolled_back" ? "rolled back" : "failed"}; switch by hand or wait for a newer revision`
-      : `it switched automatically to this system once already (job #${ran.job_id ?? "?"})`;
-    return hold(note, failed ? { level: "info", text: `Not switching automatically: ${note}` } : null);
+  const attempts = switch_attempts(d, evaluation, target.out_path);
+  const last = attempts.rows[0];
+  if (last !== undefined && attempts.latched) {
+    const note = `latched after ${attempts.rows.length} automatic switches to this system (the last, #${last.job_id ?? "?"}, ${attempt_ending(last)}); `
+      + "switch by hand, clear its attempts, or wait for a revision with another system";
+    if (learn) note_latched(d, evaluation, last, note);
+    return hold(note, { level: "warning", text: `Not switching automatically: ${note}` });
+  }
+  if (last !== undefined && attempts.retry_epoch !== null && now < attempts.retry_epoch) {
+    const note = `waits ${format_duration(attempts.retry_epoch - now)} to try again: the automatic switch #${last.job_id ?? "?"} to this system ${attempt_ending(last)} `
+      + `(attempt ${attempts.rows.length} of ${switch_attempts_limit})`;
+    return hold(note, { level: "info", text: `Switching automatically again in ${format_duration(attempts.retry_epoch - now)}: the automatic switch #${last.job_id ?? "?"} ${attempt_ending(last)}` });
   }
   const stale = stale_inputs(d.settings, evaluation, now);
   if (stale !== null) return hold(stale, { level: "warning", text: `Not switching automatically: ${stale}` });
@@ -181,7 +191,9 @@ export function judge_switch(d: DeploymentCore, current: string, evaluation: Eva
   const text = driven
     ? `Revision ${short_revision(target.revision?.commit ?? evaluation.flake_revision)} has been available for ${format_duration(waited)}; switching automatically`
     : `Drift has lasted ${format_age(waited)}; switching automatically`;
-  return { absence: { state: "due", note: text, parent: available.parent ?? evaluation.target_found_by ?? null }, place, target, messages: [{ level: "warning", text }] };
+  // A retry names the attempt before it as its parent.
+  const parent = last?.job_id ?? available.parent ?? evaluation.target_found_by ?? null;
+  return { absence: { state: "due", note: text, parent }, place, target, messages: [{ level: "warning", text }] };
 }
 
 // The deployment's waiting row for this target, made afresh when the target changed: a new target starts the wait over.
@@ -197,11 +209,14 @@ function keep_waiting(d: DeploymentCore, target: SwitchTarget, now: number): Hos
   return d.store.host_deployment(id)!;
 }
 
-// The automatic switch to this system that ran already, which is not run again; one a newer revision stopped is left out.
-function ran_already(d: DeploymentCore, out_path: string): HostDeployment | null {
-  const row = d.store.last_automatic_switch(d.id, out_path);
-  if (row === null || row.reason?.startsWith(superseded_prefix) === true) return null;
-  return row;
+// Notes once that the switch latched, as an event, and keeps it as the switch's failure at the target revision, which an
+// earlier fleet stage holds the later ones on as it does a failed switch.
+function note_latched(d: DeploymentCore, evaluation: Evaluation, last: HostDeployment, note: string): void {
+  const from = evaluation.switch_attempts_from;
+  if (from === undefined || from.latched_at === last.id) return;
+  from.latched_at = last.id;
+  d.store.add_event(d.id, d.now(), "warning", `Automatic switch ${note}`);
+  if (evaluation.switch_failure?.revision !== evaluation.flake_revision) evaluation.switch_failure = { revision: evaluation.flake_revision, reason: `Automatic switch ${note}` };
 }
 
 // Since when the system is available where the switch takes it from, and the job that made it so; null while it is not.
@@ -257,8 +272,10 @@ export function host_view(d: DeploymentCore): HostPlaceView {
     return { ...base, relation: null, at: null, switch: switch_state({ state: "none", note: running === null ? "The running system is not read yet" : "The target revision has no evaluated system yet", job_id: null }) };
   }
   const judged = d.viewed(() => judge_switch(d, running, evaluation, d.now(), false));
+  const off_target = judged.place !== null && judged.place.relation !== "target" && judged.place.relation !== "ahead";
   return {
     ...base, relation: judged.place?.relation ?? null, at: judged.place?.at ?? null,
     switch: switch_state({ state: judged.absence.state, note: judged.absence.note, job_id: null }),
+    attempts: off_target && d.settings.auto_switch ? attempts_view(switch_attempts(d, evaluation, target.out_path)) : null,
   };
 }

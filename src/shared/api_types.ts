@@ -271,6 +271,25 @@ export interface HostPlaceView {
   auto_switch: boolean;
   // The switch absence: nothing to do, held with why, due now, or switching with its job.
   switch: { state: "none" | "held" | "due" | "switching"; note: string; job_id: number | null };
+  // The automatic switch's attempts at the target's system while the host does not run it; absent or null when none
+  // was made, and from servers older than retries.
+  attempts?: SwitchAttemptsView | null;
+}
+
+// The automatic switches to the target's system that failed, rolled back or were undone by hand, counted since its
+// target last changed, a person last switched the host or someone cleared them.
+export interface SwitchAttemptsView {
+  count: number;
+  // How many attempts are made before the switch latches.
+  limit: number;
+  // The attempts reached the limit: no automatic switch to this system until a person acts or the target changes.
+  latched: boolean;
+  last_job_id: number | null;
+  // How the last attempt ended: failed, rolled_back, or confirmed when the host was switched away from it afterwards.
+  last_state: HostDeploymentState;
+  last_reason: string | null;
+  // When the next attempt is due, while not latched.
+  retry_epoch: number | null;
 }
 
 // One target a build job built, or tried to.
@@ -332,6 +351,9 @@ export interface Reading {
   generation: number | null;
   switched_epoch: number | null;
   up_to_date: boolean | null;
+  // The host runs a revision placed later on the branch than its (unpinned) target, which counts as in sync, so
+  // up_to_date is true; absent when not, and from readings made before it was kept.
+  ahead?: boolean;
   reboot_required: boolean | null;
   flake_reachable: boolean | null;
 }
@@ -382,6 +404,11 @@ export interface Evaluation {
   switch_failure?: { revision: string | null; reason: string };
   // The target an automatic switch was last noted as held for, so each hold is noted once.
   auto_switch_held?: string;
+  // Where the automatic switch's attempts at a system are counted from: the host deployments after the row after_id, of
+  // those to out_path (a target that changes starts afresh, and so does Clear on the page), and the host deployment
+  // whose attempt latched the switch once that was noted; absent until the first switch absence after it was kept, which
+  // counts every row.
+  switch_attempts_from?: { out_path: string; after_id: number; latched_at?: number };
   // The system the flake was last seen to build, at the revision it was evaluated at: recorded when the host runs the
   // evaluated target or a switch succeeds, the system then filled in from the next reading. Absent when never seen.
   flake_system?: { system: string | null; revision: string | null };
@@ -568,6 +595,9 @@ export interface FleetHost {
   // When the switch ended, from which the host must read as in sync.
   verify_since_epoch: number | null;
   finished_epoch: number | null;
+  // The host's jobs a newer revision superseded, oldest first; the host is tried again at the new revision, each try's job
+  // naming the last of these as its parent. Absent while none was.
+  superseded_jobs?: number[];
 }
 
 // A finished stage the run holds at before the next: soaking until a time, and waiting for approval when the run needs it.

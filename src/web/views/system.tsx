@@ -8,11 +8,11 @@ import { Facts, Section, Stack, Tile, Tiles, type Fact } from "@x-tech-laborator
 import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
 import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
 import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
-import { age, bytes } from "@x-tech-laboratories/x-app/web/format";
+import { age, bytes, until } from "@x-tech-laboratories/x-app/web/format";
 import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import {
-  api, type CacheEntry, type Deployment, type DeploymentEvaluations, type DeploymentTarget, type DiffOutcome, type EventRow, type Generation, type GenerationSize, type HostDeploymentView, type HostPlaceView, type Job, type RevisionEvaluationView, type SystemBuild,
+  api, type CacheEntry, type Deployment, type DeploymentEvaluations, type DeploymentTarget, type DiffOutcome, type EventRow, type Generation, type GenerationSize, type HostDeploymentView, type HostPlaceView, type Job, type RevisionEvaluationView, type SwitchAttemptsView, type SystemBuild,
 } from "../api.ts";
 import { ChartTable } from "./chart_text.tsx";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
@@ -50,7 +50,7 @@ export function SystemTab({ deployment, data, refresh }: { deployment: Deploymen
     <Section title="Details"><Details deployment={deployment} /></Section>
     <ChangesSection deployment={deployment} done={refresh} />
     <Section title="Pin"><PinForm deployment={deployment} done={refresh} /></Section>
-    {data.target != null && data.target.revision !== null && <Section title="Target system"><TargetSection target={data.target} deployments={data.deployments ?? null} /></Section>}
+    {data.target != null && data.target.revision !== null && <Section title="Target system"><TargetSection target={data.target} deployments={data.deployments ?? null} deployment_id={deployment.id} done={refresh} /></Section>}
     {data.evaluations != null && <Section title="Evaluations"><EvaluationsSection evaluations={data.evaluations} /></Section>}
     <Section title="Jobs">{data.jobs.length === 0 ? <Empty title="No jobs yet." /> : <JobsTable jobs={data.jobs} show_deployment={false} />}</Section>
     <Section title="Events">{data.events.length === 0 ? <Empty title="No events yet." /> : <EventsList events={data.events} />}</Section>
@@ -335,7 +335,9 @@ const entry_tones: Record<CacheEntry["state"], "good" | "bad" | "info" | "warn">
 
 // The target revision's system: where it is built, which caches hold it, what X-Nix does about it next, where the host
 // stands against it, and the switches of the host.
-export function TargetSection({ target, deployments = null }: { target: DeploymentTarget; deployments?: HostDeploymentView[] | null }) {
+export function TargetSection({ target, deployments = null, deployment_id = null, done = () => {} }: {
+  target: DeploymentTarget; deployments?: HostDeploymentView[] | null; deployment_id?: string | null; done?: () => void;
+}) {
   const evaluation = target.evaluation;
   const out_path = evaluation?.state === "succeeded" ? evaluation.out_path : null;
   const note = target.absence.note === "" ? "" : `${target.absence.note.charAt(0).toLowerCase()}${target.absence.note.slice(1)}`;
@@ -346,6 +348,7 @@ export function TargetSection({ target, deployments = null }: { target: Deployme
         {out_path !== null ? <> builds <code title={out_path}>{short_store_path(out_path)}</code>{note !== "" && `: ${note}`}.</> : <>{note !== "" && `: ${note}`}.</>}
       </p>
       {target.host !== undefined && <HostLine host={target.host} />}
+      {target.host?.attempts != null && <AttemptsLine attempts={target.host.attempts} deployment_id={deployment_id} done={done} />}
       {out_path !== null && (target.builds.length === 0 ? <Empty title="Not built on any host yet." /> : (
         <DataTable<SystemBuild> caption="Builds" rows={target.builds} row_key={(row) => row.builder_host} columns={[
           { label: "Host", cell: (row) => <>{row.builder_host}{target.build_hosts.includes(row.builder_host) && <span className="muted"> builds here</span>}</>, text: (row) => row.builder_host },
@@ -377,7 +380,7 @@ function HostLine({ host }: { host: HostPlaceView }) {
   const at = host.at === null ? null : <code title={host.at.commit}>{revision_label(host.at.commit)}</code>;
   const place = host.relation === "target" ? <>The host runs this revision's system.</>
     : host.relation === "behind" ? <>The host is {at === null ? "behind the target" : <>at revision {at}, behind the target</>}.</>
-      : host.relation === "ahead" ? <>The host is at revision {at}, ahead of the target; it is never switched back.</>
+      : host.relation === "ahead" ? <>The host is at revision {at}, ahead of the target, which counts as in sync; it is never switched back.</>
         : host.relation === "unknown" ? <>The host runs a system no revision of the flake names{at !== null && <> ({at} is not on the branch)</>}.</>
           : <>Where the host stands is not known yet.</>;
   const absence = host.switch;
@@ -386,6 +389,32 @@ function HostLine({ host }: { host: HostPlaceView }) {
       : absence.state === "held" ? <>Its automatic switch {absence.note.startsWith("waits") ? absence.note : <>is held: {absence.note}</>}.</>
         : !host.auto_switch && host.relation !== "target" && host.relation !== "ahead" ? <>It switches only when asked.</> : null;
   return <p>{place}{what !== null && <> {what}</>}</p>;
+}
+
+const attempt_endings: Partial<Record<HostDeploymentView["state"], string>> = { failed: "failed", rolled_back: "rolled back", confirmed: "was switched away from by hand" };
+
+// Forgets the automatic switch's attempts at the target's system, lifting its latch.
+export async function clear_attempts(deployment_id: string, done: () => void): Promise<void> {
+  await run_action(`/api/deployments/${encodeURIComponent(deployment_id)}/switch-attempts/clear`, { body: {}, done, tell: good_toast });
+}
+
+// The automatic switch's attempts at the target's system, and once they latched it, the button that clears them.
+function AttemptsLine({ attempts, deployment_id, done }: { attempts: SwitchAttemptsView; deployment_id: string | null; done: () => void }) {
+  const job = attempts.last_job_id === null ? <>the last</> : <>the last, <a href={link(["jobs", String(attempts.last_job_id)])}>job #{attempts.last_job_id}</a>,</>;
+  return (
+    <div className="toolbar">
+      <p>
+        <Badge tone={attempts.latched ? "bad" : "warn"}>{attempts.latched ? "Latched" : "Retrying"}</Badge>{" "}
+        {attempts.count} of {attempts.limit} automatic attempts at this system; {job} {attempt_endings[attempts.last_state] ?? attempts.last_state}
+        {attempts.last_reason !== null && <>: {attempts.last_reason}</>}.
+        {attempts.latched ? <> No automatic switch to it until it is cleared, the host is switched by hand, or a revision gives another system.</>
+          : attempts.retry_epoch !== null && <> Tried again {until(attempts.retry_epoch)}.</>}
+      </p>
+      {attempts.latched && deployment_id !== null && (
+        <button type="button" title="Forget the attempts, so X-Nix switches the host to this system automatically again" onClick={() => void clear_attempts(deployment_id, done)}>Clear</button>
+      )}
+    </div>
+  );
 }
 
 const deployment_tones: Record<HostDeploymentView["state"], "good" | "bad" | "info" | "warn"> = {

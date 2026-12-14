@@ -6,6 +6,8 @@
 // stage a selector such as "@canary": a staged switch waits for each host to read as in sync against a fresh evaluation
 // before the next starts, and the first failure stops the rollout. Between stages the run can hold: the finished stage
 // soaks, failing a host that turns failed or drifts, and the next waits for an admin's approval when the run needs one.
+// A host whose Build or switch a newer revision superseded is tried again at that revision within the run, and its
+// stage is not finished until that try is.
 // With auto_switch_staged, the fleet's stages also order automatic switches: a deployment of a later stage switches by
 // itself only once every automatically switching deployment of each earlier stage runs the same flake revision in sync
 // and has for the soak, and holds while one of them failed to switch to it.
@@ -18,7 +20,7 @@ import type { DeploymentSettings, FleetSettings } from "./config.ts";
 import type { AutoSwitchHold, Deployment } from "./deployment.ts";
 import { local_path, short_revision } from "./nixos/flake.ts";
 import { switch_verdict } from "./nixos/switch.ts";
-import type { Store } from "./store.ts";
+import type { Job, Store } from "./store.ts";
 import { superseded_prefix } from "./supersede.ts";
 import { command_marker_token } from "../shared/operations.ts";
 
@@ -373,7 +375,7 @@ export class Fleet {
     for (;;) {
       if (run.staged && run.hosts.some((candidate) => candidate.state === "failed")) break;
       const free = run.parallel - run.hosts.filter((host) => active_states.has(host.state)).length;
-      const next = run.hosts.filter((host) => host.state === "queued" && host.stage === run.current_stage).slice(0, Math.max(0, free));
+      const next = run.hosts.filter((host) => host.state === "queued" && host.stage === run.current_stage && this.retry_ready(host, now)).slice(0, Math.max(0, free));
       if (next.length === 0) break;
       await Promise.all(next.map((host) => this.start_host(run, host)));
     }
@@ -434,7 +436,8 @@ export class Fleet {
     const deployment = this.deployments.get(host.deployment_id);
     if (deployment === undefined) return this.finish_host(host, "failed", "No longer in the config", now);
     host.started_epoch = now;
-    const outcome = await deployment.act(run.action, `fleet #${run.id}`);
+    host.finished_epoch = null;
+    const outcome = await deployment.act(run.action, `fleet #${run.id}`, host.superseded_jobs?.at(-1) ?? null);
     host.job_id = outcome.job_id;
     if (!outcome.ok) return this.finish_host(host, "failed", outcome.message, this.now());
     // A reboot is a command that has already ended, not a job to follow.
@@ -452,8 +455,9 @@ export class Fleet {
       return;
     }
     if (job.state === "failed" && run.stopped_jobs?.includes(job.id)) return this.finish_host(host, "skipped", job.error ?? "Stopped", now);
-    // A Build or a switch still building that a newer revision superseded did not fail; the host takes the newer one.
-    if (job.state === "failed" && job.error?.startsWith(superseded_prefix) === true) return this.finish_host(host, "skipped", job.error, now);
+    // A Build or a switch still building that a newer revision superseded did not fail: the host is tried again at the
+    // new revision in this run, before its stage counts as finished.
+    if (job.state === "failed" && job.error?.startsWith(superseded_prefix) === true) return this.retry_superseded(host, job, now);
     if (job.state === "failed") return this.finish_host(host, "failed", job.error ?? "The job failed", now);
     const outcome = run.action === "switch" ? switch_verdict(job.output, command_marker_token(job.command)).outcome : null;
     // A switch whose checks failed with nothing to roll back failed, even from an agent that still ended it well.
@@ -468,6 +472,33 @@ export class Fleet {
       deployment.request_evaluation();
       this.poke(deployment);
     }
+  }
+
+  // Queues a host whose job a newer revision superseded to be tried again at that revision, as one more job naming the
+  // superseded one as its parent. Each try takes the revision the deployment targets when it starts; one superseded
+  // again is tried again. max_supersede_delay bounds the tries, as once newer revisions have superseded a kind of job
+  // for that long, the next one runs to its end (supersede.ts).
+  private retry_superseded(host: FleetHost, job: Job, now: number): void {
+    host.superseded_jobs = [...(host.superseded_jobs ?? []), job.id];
+    host.state = "queued";
+    host.job_id = null;
+    host.verify_since_epoch = null;
+    host.message = `${job.error ?? "Superseded"}; trying again at the new revision`;
+    host.finished_epoch = now;
+    this.store.add_event(host.deployment_id, now, "info", `Fleet run: job #${job.id} was superseded by a newer revision; trying again at it`);
+  }
+
+  // Whether a queued host may start: at once, or for one tried again after a newer revision superseded its job, once its
+  // deployment has evaluated past that job's revision, or after sync_timeout so a stalled evaluation holds nothing forever.
+  private retry_ready(host: FleetHost, now: number): boolean {
+    const superseded = host.superseded_jobs?.at(-1);
+    if (superseded === undefined) return true;
+    const deployment = this.deployments.get(host.deployment_id);
+    const job = this.store.job(superseded);
+    if (deployment === undefined || job === null || job.revision_id === null) return true;
+    if (now - (host.finished_epoch ?? now) >= this.settings.sync_timeout) return true;
+    const revision = this.store.revision(job.revision_id);
+    return revision === null || deployment.evaluation().flake_revision !== revision.commit;
   }
 
   // A switched host passes once an evaluation since the switch reads as in sync, and fails on drift or after sync_timeout.

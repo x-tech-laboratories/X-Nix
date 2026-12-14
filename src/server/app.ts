@@ -454,6 +454,15 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
   });
 
+  // Forgets the automatic switch's attempts at the target's system, lifting its latch.
+  serve(app, "clear_switch_attempts", async (request, reply) => {
+    const deployment = find(request.params.id, reply);
+    if (deployment === null) return reply;
+    const outcome = await deployment.clear_switch_attempts(started_by(request.viewer));
+    if (outcome.ok) poller.soon(deployment);
+    return reply.code(outcome.ok ? 200 : 409).send(outcome);
+  });
+
   // The packages a switch would add, remove and change, compared on the host unless the last diff compared the same closures.
   serve(app, "diff_deployment", async (request, reply) => {
     const deployment = find(request.params.id, reply);

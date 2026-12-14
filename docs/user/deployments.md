@@ -81,7 +81,9 @@ system names the revision the host is at, the newest one whose system it is:
 - **At the target**: it runs the target revision's system; nothing to do.
 - **Behind**: it is at a revision earlier on the branch. It switches.
 - **Ahead**: it is at a revision later on the branch than the target, as after a force push took the newest commits
-  off the branch, or a switch by hand to a later commit. It is **never switched back**, and the page says it is ahead.
+  off the branch, or a switch by hand to a later commit. It is **never switched back**, and it **counts as in sync**:
+  the page says it is ahead rather than drifting, no `drift_status` is raised, and later
+  [fleet stages](/user/fleet/#staged-automatic-switches) do not wait for it.
 - **Unknown**: no revision of the flake names its system and X-Nix never saw the flake build it, such as a system
   switched by hand from an unpushed checkout. By default it is left alone, and the page says so until it is switched
   once by hand; with the server's [`X_NIX_UNKNOWN_SYSTEM=replace`](/user/installing/#without-the-module) (the module's
@@ -91,8 +93,14 @@ A pinned deployment switches to its pin whichever side of it the host is, as a p
 whose flake has no revisions (a `path:` flake or a plain flake reference) switches as before revisions were kept:
 whenever its running system, one X-Nix saw the flake build, differs from what the flake evaluates to.
 
-An automatic switch runs once per system: one that failed or rolled back is not tried again until a newer revision
-names another system, or someone switches by hand. While the agent that builds or switches the system is not connected
+An automatic switch to a system that failed or rolled back (its health checks or magic rollback undid it) is tried
+again, and so is one a person undid by switching or rolling the host back to another system by hand. Each retry waits
+`retry_interval` (15 minutes by default), doubled after each attempt, so the second waits twice as long and the third
+four times. After the third attempt the switch **latches**: X-Nix does not switch the host to that system by itself
+again until a newer revision names another system, a person or a fleet run switches the host, or an admin presses
+**Clear** on the host's System tab. A switch a newer revision superseded is not an attempt. Under **Target system** the
+page shows the attempts so far, how the last one ended and why, and when the next is due or that the switch is latched.
+A latched switch counts as a failed switch for later [fleet stages](/user/fleet/#staged-automatic-switches). While the agent that builds or switches the system is not connected
 and its host cannot be woken, it waits and says so, and switches once the agent is back. It never starts while another
 job of the deployment runs.
 
@@ -148,8 +156,8 @@ still running at an older one, so the new revision lands without waiting for it:
   soon as that revision is evaluated, as it always does.
 - a switch an automatic switch or a fleet run started, while it is still building elsewhere, waiting for its system
   to reach the cache, or, on the host itself, still in its build phase (its policy and pre-switch checks, its fetch
-  or build, and the pre-switch checks again after it), is stopped once the new revision's evaluation names another system. A fleet run counts its host as
-  skipped, not failed.
+  or build, and the pre-switch checks again after it), is stopped once the new revision's evaluation names another
+  system. A fleet run tries its host again at the new revision, as [fleet runs](/user/fleet/#running) describe.
 
 A switch on the host is stopped through the host's agent: before it changes anything on the host (sets the next boot,
 starts its watchdog or activates), the switch takes a gate the agent keeps for it, and a stop that takes the gate first

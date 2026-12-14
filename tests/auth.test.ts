@@ -16,6 +16,7 @@ describe("needed", () => {
     ["POST", "/api/fleet/runs", "/api/fleet/runs", "operator"],
     ["POST", "/api/jobs/1/stop", "/api/jobs/:id/stop", "operator"],
     ["POST", "/api/deployments/d/pin", "/api/deployments/:id/pin", "admin"],
+    ["POST", "/api/deployments/d/switch-attempts/clear", "/api/deployments/:id/switch-attempts/clear", "admin"],
     ["POST", "/api/provisioning/install", "/api/provisioning/install", "admin"],
     ["POST", "/api/provisioning/media", "/api/provisioning/media", "admin"],
     ["POST", "/api/provisioning/media/1/remove", "/api/provisioning/media/:id/remove", "admin"],

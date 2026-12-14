@@ -282,15 +282,55 @@ describe("a fleet run", () => {
     expect(agent.operations.some((operation) => operation.kind === "signal_rollback")).toBe(true);
   });
 
-  it("reads a host whose job a newer revision superseded as skipped, not failed", async () => {
-    const { fleet, store } = make_fleet([{ id: "web-1" }]);
+  it("tries a host whose job a newer revision superseded again in the run, naming the superseded job as the new one's parent", async () => {
+    const { fleet, harnesses, store, agent } = make_fleet([{ id: "web-1" }]);
     const { run } = await fleet.start({ action: "switch", selector: "*" });
-    store.finish_job(run!.hosts[0]!.job_id!, "failed", null, "Superseded by revision fedcba987654 before its build finished", clock.now);
+    const first = run!.hosts[0]!.job_id!;
+    store.finish_job(first, "failed", null, "Superseded by revision fedcba987654 before its build finished", clock.now);
     await fleet.advance();
 
-    const ended = fleet.run(run!.id)!;
-    expect(ended.hosts[0]).toMatchObject({ state: "skipped", message: "Superseded by revision fedcba987654 before its build finished" });
-    expect(ended.state).toBe("succeeded");
+    const retried = fleet.run(run!.id)!;
+    expect(retried.hosts[0]).toMatchObject({ state: "running", superseded_jobs: [first], finished_epoch: null });
+    expect(retried.hosts[0]!.job_id).not.toBe(first);
+    expect(store.job(retried.hosts[0]!.job_id!)!.parent_job_id).toBe(first);
+    expect(store.events("web-1").some((event) => event.message === `Fleet run: job #${first} was superseded by a newer revision; trying again at it`)).toBe(true);
+
+    await end_job(harnesses.get("web-1")!, agent, 0);
+    await fleet.advance();
+    expect(fleet.run(run!.id)).toMatchObject({ state: "succeeded", message: "1 succeeded" });
+  });
+
+  it("starts the try again only once the deployment evaluated past the superseded job's revision, or after sync_timeout", async () => {
+    const { fleet, harnesses, store } = make_fleet([{ id: "web-1" }], { sync_timeout: "10m" });
+    const harness = harnesses.get("web-1")!;
+    const old = "a".repeat(40);
+    const revision = store.upsert_revision({
+      flake_id: "config", commit: old, nar_hash: null, last_modified_epoch: clock.now, committed_epoch: null, parent_commit: null, seen_by: "read", seen_by_job_id: null,
+    }, clock.now);
+    store.save_evaluation("web-1", { ...harness.deployment.evaluation(), flake_revision: old });
+    const { run } = await fleet.start({ action: "build", selector: "*" });
+    const first = run!.hosts[0]!.job_id!;
+    store.set_job_revision(first, revision.id);
+    store.finish_job(first, "failed", null, "Superseded by revision fedcba987654", clock.now);
+
+    await fleet.advance();
+    expect(fleet.run(run!.id)!.hosts[0]).toMatchObject({ state: "queued", message: "Superseded by revision fedcba987654; trying again at the new revision" });
+    store.save_evaluation("web-1", { ...harness.deployment.evaluation(), flake_revision: "b".repeat(40) });
+    await fleet.advance();
+    expect(fleet.run(run!.id)!.hosts[0]!.state).toBe("running");
+
+    // A deployment whose evaluation never moves on is tried again once sync_timeout has passed.
+    const second = fleet.run(run!.id)!.hosts[0]!.job_id!;
+    store.save_evaluation("web-1", { ...harness.deployment.evaluation(), flake_revision: old });
+    store.set_job_revision(second, revision.id);
+    store.finish_job(second, "failed", null, "Superseded by revision fedcba987654", clock.now);
+    await fleet.advance();
+    expect(fleet.run(run!.id)!.hosts[0]!.state).toBe("queued");
+    const start = clock.now;
+    clock.now += 601;
+    await fleet.advance();
+    expect(fleet.run(run!.id)!.hosts[0]).toMatchObject({ state: "running", superseded_jobs: [first, second] });
+    clock.now = start;
   });
 
   it("fails a host whose switch checks failed with nothing to roll back, even when its run ended well", async () => {
@@ -423,6 +463,21 @@ describe("a staged rollout", () => {
     expect(states(ended)).toEqual({ canary: "failed", "web-1": "skipped" });
     expect(ended.hosts[0]?.message).toContain("Drifted from the flake while its stage soaked");
     expect(run_of(agent, "web-1")).toBeUndefined();
+    clock.now = start;
+  });
+
+  it("holds the next stage until a host whose switch a newer revision superseded is switched again and verified", async () => {
+    const start = clock.now;
+    const { fleet, harnesses, store, agent } = make_fleet([{ id: "canary", tags: ["canary"] }, { id: "web-1" }]);
+    const { run } = await fleet.start({ action: "switch", selector: "*", staged: true, stages: ["@canary"] });
+    store.finish_job(run!.hosts[0]!.job_id!, "failed", null, "Superseded by revision fedcba987654 before its build finished", clock.now);
+    await fleet.advance();
+    expect(states(fleet.run(run!.id))).toEqual({ canary: "running", "web-1": "queued" });
+
+    await switch_and_evaluate(harnesses.get("canary")!, agent, true);
+    await fleet.advance();
+    await fleet.advance();
+    expect(states(fleet.run(run!.id))).toEqual({ canary: "succeeded", "web-1": "running" });
     clock.now = start;
   });
 

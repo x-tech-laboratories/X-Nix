@@ -201,6 +201,13 @@ describe("/api/deployments", () => {
     });
     expect((await inject("GET", "/api/deployments/host-deploy/deployments?limit=5")).json()).toMatchObject([{ state: "confirmed", commit: "a".repeat(40), position: 1 }]);
     expect((await inject("GET", "/api/deployments/missing/deployments")).statusCode).toBe(404);
+    const unevaluated = await inject("POST", "/api/deployments/host-deploy/switch-attempts/clear");
+    expect([unevaluated.statusCode, unevaluated.json().message]).toEqual([409, "The deployment has no evaluated target yet"]);
+    store.save_evaluation("host-deploy", { ...harness.deployment.evaluation(), target: target_closure });
+    const cleared = await inject("POST", "/api/deployments/host-deploy/switch-attempts/clear");
+    expect([cleared.statusCode, cleared.json()]).toEqual([200, { ok: true, message: "Cleared; the host is switched to the target automatically again", job_id: null }]);
+    expect(harness.deployment.evaluation().switch_attempts_from).toEqual({ out_path: target_closure, after_id: store.last_host_deployment_id("host-deploy") });
+    expect((await inject("POST", "/api/deployments/missing/switch-attempts/clear")).statusCode).toBe(404);
     const entries = (await inject("GET", "/api/caches/fleet/entries?limit=5")).json<CacheEntryView[]>();
     expect(entries).toMatchObject([{ out_path: target_closure, state: "absent", name: null, revisions: [{ commit: "a".repeat(40), deployment_id: "host-deploy" }] }]);
     expect((await inject("GET", "/api/caches/nope/entries")).statusCode).toBe(404);

@@ -21,7 +21,7 @@ export type {
   HeadWatchView as HeadWatch, InputHeadView as InputHead, Reading, Sample, Status, StoreReading, TargetRow, UpdateOutcome,
   AgentRunView as AgentRun, CacheView as Cache, DeploymentView as Deployment, FlakeView as Flake, HealthAnswer as Health, HostView as Host,
   JobWithOutputFrom as JobWithOutput, ProvisioningView as Provisioning, FlakeRevision, FlakeRevisionView, RevisionSource, DeploymentEvaluations, RevisionEvaluationView, DeploymentTarget, SystemBuild, CacheEntry, CacheEntryView,
-  HostDeploymentView, HostPlaceView,
+  HostDeploymentView, HostPlaceView, SwitchAttemptsView,
 } from "../shared/api_types.ts";
 
 // A build's live progress as a job keeps it; what nix plans is absent from builds read before X-Nix kept it.

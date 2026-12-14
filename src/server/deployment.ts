@@ -75,6 +75,7 @@ import { force_start, thaw_once } from "./deployment/force_start.ts";
 import { hold_build, release_held_build } from "./deployment/held_build.ts";
 import { settle_host_deployments } from "./deployment/host_deployments.ts";
 import { host_view, launch_auto_switch } from "./deployment/switch_absence.ts";
+import { clear_switch_attempts } from "./deployment/switch_retries.ts";
 import { capitalise, is_switch_kind, job_noun, launch_guarded, note_switch_end, operation_for, record_failed_launch } from "./deployment/jobs.ts";
 import * as reads from "./deployment/reads.ts";
 import { probe_cycle } from "./deployment/reading.ts";
@@ -204,6 +205,20 @@ export class Deployment extends DeploymentCore {
     });
   }
 
+  // ── Automatic switch attempts ────────────────────────────────────────────
+
+  // Forgets the automatic switch's attempts at the target's system, so it switches there again as after a new target.
+  clear_switch_attempts(by: string): Promise<ActionOutcome> {
+    return this.serial(async () => {
+      const evaluation = this.evaluation();
+      if (evaluation.target === null) return { ok: false, message: "The deployment has no evaluated target yet", job_id: null };
+      clear_switch_attempts(this, evaluation, evaluation.target);
+      this.store.save_evaluation(this.id, evaluation);
+      this.store.add_event(this.id, this.now(), "info", `${by} cleared the automatic switch's attempts at ${evaluation.target}`);
+      return { ok: true, message: "Cleared; the host is switched to the target automatically again", job_id: null };
+    });
+  }
+
   // ── Cycle ────────────────────────────────────────────────────────────────
 
   // Runs one cycle, doing the first step of the state machine above that applies; asked for by a person, it evaluates
@@ -253,8 +268,9 @@ export class Deployment extends DeploymentCore {
 
   // ── Actions ──────────────────────────────────────────────────────────────
 
-  // Runs an action, naming in the job what started it, such as a person or a fleet run.
-  act(action: ActionId, trigger = "manual"): Promise<ActionOutcome> {
+  // Runs an action, naming in the job what started it, such as a person or a fleet run, and the job it follows on from,
+  // such as the fleet run's job a newer revision superseded.
+  act(action: ActionId, trigger = "manual", parent_job_id: number | null = null): Promise<ActionOutcome> {
     return this.serial(async () => {
       const refusal = this.action_refusal(action);
       const mismatch = is_switch_kind(action) ? this.revision_refusal() : null;
@@ -264,12 +280,12 @@ export class Deployment extends DeploymentCore {
       }
       if (refusal !== null) return { ok: false, message: refusal, job_id: null };
       if (action === "reboot") return this.host === null ? { ok: false, message: "No host to reboot", job_id: null } : this.host.act("reboot", trigger);
-      return this.holding_host(() => this.start_action(action, trigger));
+      return this.holding_host(() => this.start_action(action, trigger, parent_job_id));
     });
   }
 
   // Starts an action the checks allowed.
-  private async start_action(action: Exclude<ActionId, "reboot">, trigger: string): Promise<ActionOutcome> {
+  private async start_action(action: Exclude<ActionId, "reboot">, trigger: string, parent_job_id: number | null): Promise<ActionOutcome> {
     const building = waiting_build(this);
     // A Build asked for while a switch builds first is that build, and the switch goes on.
     if (action === "build" && building !== null) return { ok: true, message: `Build already running, job #${building}`, job_id: building };
@@ -277,7 +293,7 @@ export class Deployment extends DeploymentCore {
     let operation = operation_for(this, action);
     let known: KnownTarget | null = null;
     if (is_switch_kind(action)) {
-      const waiting = await wait_for_dependencies(this, action, operation, trigger, building);
+      const waiting = await wait_for_dependencies(this, action, operation, trigger, building, parent_job_id);
       if (waiting !== null) return waiting;
       known = await known_target(this);
       if (known !== null) operation = known_target_operation(this, action, known);
@@ -286,9 +302,9 @@ export class Deployment extends DeploymentCore {
       const held = hold_build(this, trigger);
       if (held !== null) return { ok: true, message: `Build waits: ${held.blocker}; it starts once that ends`, job_id: held.job_id };
     }
-    const launched = await launch_guarded(this, action, operation, trigger, true);
+    const launched = await launch_guarded(this, action, operation, trigger, true, parent_job_id);
     if (launched.job_id === null) {
-      const job_id = record_failed_launch(this, action, operation, trigger, launched.error);
+      const job_id = record_failed_launch(this, action, operation, trigger, launched.error, parent_job_id);
       return { ok: false, message: `Could not start the ${job_noun(action)}: ${launched.error}`, job_id };
     }
     if (known !== null) this.store.append_output(launched.job_id, known_target_note(known));

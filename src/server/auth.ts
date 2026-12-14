@@ -1,7 +1,7 @@
 // Who may use X-Nix's own routes, on the base app's sign-in: the users in the accounts file are admins, others are
 // added under Settings → Users. A viewer reads everything but downloads. An operator also runs the day-to-day actions:
 // refreshing, updating flakes, building, switching, rolling back, rebooting, waking, stopping jobs and fleet runs.
-// Downloads, provisioning, pinning a deployment, freezing the fleet and everything the base app keeps to its highest
+// Downloads, provisioning, pinning a deployment, clearing the latch of its automatic switch, freezing the fleet and everything the base app keeps to its highest
 // role, such as users, tokens and settings, need an admin. The base app's own paths, such as MCP and the calls, follow
 // its rules.
 
@@ -18,7 +18,7 @@ const download_routes = new Set(["/api/builds/:id/products/:index", "/api/provis
 
 // The routes that change what X-Nix itself is told to do, or reach a machine's disks, rather than run a day-to-day action.
 const admin_routes = new Set([
-  "/api/deployments/:id/pin", "/api/provisioning/install", "/api/provisioning/media", "/api/provisioning/media/:id/remove",
+  "/api/deployments/:id/pin", "/api/deployments/:id/switch-attempts/clear", "/api/provisioning/install", "/api/provisioning/media", "/api/provisioning/media/:id/remove",
   "/api/provisioning/agents/:host/forget", "/api/fleet/freeze", "/api/history/clear", "/api/github/app/manifest", "/api/github/app/disconnect",
 ]);
 

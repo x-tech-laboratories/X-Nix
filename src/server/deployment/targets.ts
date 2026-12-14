@@ -13,6 +13,7 @@ import type { EvaluationKey, FlakeRevision, RevisionEvaluation } from "../store.
 import type { DeploymentSettings } from "../config.ts";
 import type { DeploymentEvaluations, Evaluation } from "../../shared/api_types.ts";
 import type { DeploymentCore } from "./core.ts";
+import { switch_attempts } from "./switch_retries.ts";
 
 // How many failed attempts at evaluating one revision are made before it is shown as failed until a newer revision
 // arrives or someone asks again; each waits twice as long as the one before, from retry_interval.
@@ -57,7 +58,7 @@ const landing_kinds = new Set(["build", "build-target", "build-all"]);
 // The older revision a deployment that switches automatically targets before the newest, because a build of its
 // system was let run to its end once newer revisions had kept superseding builds for max_supersede_delay (see
 // supersede.ts): the deployment's evaluation of that revision succeeded, the kept build makes its system and has not
-// failed, and the host is neither at that revision or a later one nor saw its automatic switch to it fail. Null when
+// failed, and the host is neither at that revision or a later one nor has its automatic switch to it latched after failing (switch_retries.ts). Null when
 // none, which is always so for a flake that moves slower than it builds.
 export function landing_revision(d: DeploymentCore, latest: FlakeRevision): FlakeRevision | null {
   if (!d.settings.auto_switch || d.settings.flake_id === null || latest.position === null) return null;
@@ -73,8 +74,7 @@ export function landing_revision(d: DeploymentCore, latest: FlakeRevision): Flak
     if (row?.state !== "succeeded" || row.out_path === null || row.out_path === current) return [];
     const builds = d.store.system_builds_of_job(chain.kept_job_id).filter((build) => build.out_path === row.out_path);
     if (!builds.some((build) => build.state !== "failed")) return [];
-    const ran = d.store.last_automatic_switch(d.id, row.out_path);
-    if (ran !== null && (ran.state === "failed" || ran.state === "rolled_back")) return [];
+    if (switch_attempts(d, d.evaluation(), row.out_path).latched) return [];
     return [kept];
   });
   return landings.sort((first, second) => second.position! - first.position!)[0] ?? null;

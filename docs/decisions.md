@@ -39,6 +39,85 @@ fast-moving upstream such as nixpkgs does not rebuild and switch the fleet all d
 requests with `If-None-Match`, which cost nothing while idle but take one request per repository. Events with no timer at all, which leaves an unannounced fact stale until something else touches it. Counting only commits that touch Nix files or `flake.lock`, since a flake can read any file it holds and a wrong guess misses a deploy. Stopping every older build the moment a revision lands, which throws away builds of unchanged systems. Shortening the owners' intervals, which keeps the disconnect and adds load. Keying work by time
 (the last read, the last cycle) rather than by revision.
 
+## A pin is followed backwards too
+
+Decided 2026-12-14 (the user's choice). Confirms how deploying per revision was built.
+
+A pinned deployment switches its host to the pin whichever side of it the host is, even when the host runs a revision
+later on the branch, which is a switch backwards. The rule against switching a host back is about following the
+branch; a pin is an explicit instruction from a person, so it wins.
+
+**Ruled out.** Holding a host ahead of its pin, which would leave a pin set to go back to a known good commit unable to
+do so by itself.
+
+## A host ahead of its target counts as in sync
+
+Decided 2026-12-14 (the user's choice). Replaces reading such a host as drifted.
+
+A host at a revision later on the branch than its unpinned target, as after a force push took the newest commits off
+the branch or a switch by hand to a later commit, counts as in sync: the page says it is ahead rather than drifting, no
+`drift_status` is raised, and later fleet stages, both staged automatic switches and a staged run's verification, read
+it as in sync at the target revision. It is still never switched back.
+
+**Why.** The host already runs what the target leads to; flagging it and holding every later stage until the branch
+catches up punished a fleet for a force push it could do nothing about.
+
+**Ruled out.** Holding later stages until the branch moves past the host, and switching the host back to the target.
+
+## A host on an abandoned revision is switched forward
+
+Decided 2026-12-14 (the user's choice). Confirms how deploying per revision was built.
+
+A host running a revision a force push took off the branch, placed earlier than the new target, counts as behind and
+is switched forward to the target like any host behind, as the target is later on the branch.
+
+**Ruled out.** Holding it until a person switches it, which would leave every host on an amended commit stranded.
+
+## Retry a failed or undone automatic switch three times, then latch
+
+Decided 2026-12-14 (the user's choice). Replaces running an automatic switch once per system.
+
+When an automatic switch to a system fails or rolls back, magic rollback included, or a person switches or rolls the
+host back away from it by hand, X-Nix switches the host to that system again by itself, up to three attempts in all,
+waiting `retry_interval` and twice as long after each attempt, as builds are retried. After the third it latches: no
+automatic switch to that system until a newer revision names another system, a person or a fleet run switches the host,
+or an admin clears the attempts on the host's page, which shows them, how the last ended and why. A switch a newer
+revision superseded is no attempt. A latched switch holds later fleet stages as a failed switch does.
+
+**Why.** Once per system left a host behind for good after one passing failure, such as a flaky health check or a host
+busy at the wrong moment, while retrying for ever would keep switching a host to a system that cannot run there, or
+fight a person who rolled it back on purpose.
+
+**Ruled out.** Never retrying (the old rule), retrying without limit, and a hand rollback holding the host at once.
+
+## A fleet run retries a host a newer revision superseded
+
+Decided 2026-12-14 (the user's choice). Replaces counting such a host as skipped.
+
+In a fleet run, staged or not, a host whose Build or switch a newer revision superseded is tried again at the new
+revision within the same run, as one more job naming the stopped one as what started it. In a staged run the next stage
+does not start until that host is verified at the new revision, or fails, which stops the rollout as any failure does.
+Each try takes the revision current when it starts; one superseded again is tried again, and `max_supersede_delay`
+bounds it, as once a kind of job has been superseded for that long the next runs to its end.
+
+**Why.** A skipped host let the next stage start without the earlier one ever having run the change, which is what the
+stages are there to prove.
+
+**Ruled out.** Skipping the host (the old rule), and halting the run, which would make every push during a rollout stop
+it.
+
+## Check before the build and again before activating
+
+Decided 2026-12-14 (the user's choice). Replaces running the pre-switch checks only before the fetch or build.
+
+An agent's switch runs its pre-switch checks, fetches or builds the system, runs the pre-switch checks again, and only
+then activates. The supersede gate is taken after the second pass, so a switch stays stoppable until the moment it
+begins to change the host. The first pass fails fast before a long build; the second catches what changed during it,
+such as `/boot` filling up. The checks only read, so running them twice is safe.
+
+**Ruled out.** Checking only before the build, which misses what a long build changes, and only after it, which spends
+the build on a host that was never going to pass.
+
 ## One GitHub App, created and connected from the page, instead of tokens
 
 Decided 2026-12-14 (the user's choice). Replaces asking for a personal access token (`access_tokens_file`) and a

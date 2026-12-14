@@ -4,6 +4,7 @@ import { AgentPool } from "../src/server/agents/agent.ts";
 import { Cache } from "../src/server/cache.ts";
 import { cache_settings, flake_settings } from "../src/server/config.ts";
 import { record_pulls } from "../src/server/pull_reports.ts";
+import { next_deadline } from "../src/server/deployment/deadlines.ts";
 import { prune_history } from "../src/server/retention.ts";
 import { RevisionRecorder } from "../src/server/revisions.ts";
 import { Store } from "../src/server/store.ts";
@@ -75,7 +76,11 @@ describe("the host_deployments table", () => {
     expect(store.running_host_deployments("d").map((entry) => entry.job_id)).toEqual([4]);
     expect(store.host_deployments("d").map((entry) => [entry.state, entry.commit, entry.position])).toEqual([["switching", commit("a"), 1], ["waiting", commit("a"), 1]]);
     store.update_host_deployment(held, { state: "failed", job_id: 9, reason: "broke" });
-    expect(store.last_automatic_switch("d", "/nix/store/a")).toMatchObject({ id: held, job_id: 9 });
+    expect(store.automatic_switch_attempts("d", "/nix/store/a", 0)).toMatchObject([{ id: held, job_id: 9 }]);
+    expect(store.automatic_switch_attempts("d", "/nix/store/a", held)).toEqual([]);
+    expect(store.last_asked_switch_id("d")).toBe(held + 1);
+    expect(store.last_host_deployment_id("d")).toBe(held + 1);
+    expect(store.last_asked_switch_id("other")).toBe(0);
     store.forget_waiting_host_deployment("d");
     expect(store.host_deployments("d")).toHaveLength(2);
   });
@@ -208,8 +213,12 @@ describe("a host ahead of its target revision", () => {
 
     expect(automatic_switch(harness)).toBeNull();
     expect(messages_of(harness)).toContain(`Not switching back: the host runs revision ${commit("c").slice(0, 12)}, newer than the target ${commit("a").slice(0, 12)}`);
-    expect(harness.deployment.target().host).toMatchObject({ relation: "ahead", at: { commit: commit("c") }, switch: { state: "none" } });
+    expect(harness.deployment.target().host).toMatchObject({ relation: "ahead", at: { commit: commit("c") }, switch: { state: "none" }, attempts: null });
     expect(waiting(harness)).toBeNull();
+    // It counts as in sync at the target revision: no drift raised, and later fleet stages read it as in sync.
+    expect(harness.deployment.reading()).toMatchObject({ status: "online", up_to_date: true, ahead: true });
+    expect(messages_of(harness)).toContain("System is ahead of the flake, which counts as in sync");
+    expect(harness.deployment.evaluation()).toMatchObject({ drift_target: null, in_sync: { revision: commit("a") } });
   });
 
   it("follows a pin whichever side of it the host is", async () => {
@@ -322,27 +331,112 @@ describe("what holds the switch of a host behind", () => {
     expect(automatic_switch(other)).toBeNull();
   });
 
-  it("never runs an automatic switch to a system again once it failed or rolled back there, until a newer revision", async () => {
+  it("tries an automatic switch that rolled back again after retry_interval, doubling, and latches after the third attempt", async () => {
+    const start = clock.now;
     const harness = await behind({ auto_switch_after: "0", magic_rollback: true });
-    const job = automatic_switch(harness)!;
-    const run = harness.agent.last_run('"kind":"switch"')!;
-    const mark = (words: string) => mark_line(run.operation, "@@x-nix-switch", words);
-    harness.agent.write(run, announcement(run.operation) + mark("activated"));
-    await cycle(harness);
-    expect(harness.store.host_deployments(harness.deployment.id)[0]).toMatchObject({ state: "activated", activated_epoch: clock.now });
-    harness.agent.end(run, mark("outcome rolled-back Health check 1 (curl) failed"), 1);
-    await cycle(harness);
-    expect(harness.store.host_deployments(harness.deployment.id)[0]).toMatchObject({ state: "rolled_back", job_id: job.id });
-    expect(harness.store.host_deployments(harness.deployment.id)[0]!.reason).toMatch(/^Rolled back to the previous system/);
+    const interval = harness.deployment.settings.retry_interval;
+    const switches = () => harness.store.jobs({ kind: "switch" }).filter((job) => job.trigger === "automatic");
+    const roll_back = async () => {
+      const run = harness.agent.last_run('"kind":"switch"')!;
+      const mark = (words: string) => mark_line(run.operation, "@@x-nix-switch", words);
+      harness.agent.write(run, announcement(run.operation) + mark("activated"));
+      await cycle(harness);
+      harness.agent.end(run, mark("outcome rolled-back Health check 1 (curl) failed"), 1);
+      await cycle(harness);
+      await cycle(harness);
+    };
 
+    const first = automatic_switch(harness)!;
+    await roll_back();
+    expect(harness.store.host_deployments(harness.deployment.id).find((row) => row.job_id === first.id)).toMatchObject({ state: "rolled_back" });
+    expect(switches()).toHaveLength(1);
+    expect(messages_of(harness)).toContain(`Switching automatically again in ${interval / 60} minutes: the automatic switch #${first.id} rolled back`);
+    expect(harness.deployment.target().host?.attempts).toMatchObject({ count: 1, limit: 3, latched: false, last_job_id: first.id, last_state: "rolled_back" });
+    expect(next_deadline(harness.deployment)).toBe(harness.deployment.target().host!.attempts!.retry_epoch);
+
+    clock.now += interval;
     await cycle(harness);
-    expect(harness.store.jobs({ kind: "switch" })).toHaveLength(1);
-    expect(messages_of(harness).find((text) => text.startsWith("Not switching automatically: the automatic switch"))).toContain("rolled back");
+    expect(switches()).toHaveLength(2);
+    expect(switches()[0]!.parent_job_id).toBe(first.id);
+    await roll_back();
+    clock.now += interval;
+    await cycle(harness);
+    expect(switches()).toHaveLength(2);
+    clock.now += interval;
+    await cycle(harness);
+    expect(switches()).toHaveLength(3);
+    await roll_back();
+
+    clock.now += 86400;
+    await cycle(harness);
+    expect(switches()).toHaveLength(3);
+    expect(messages_of(harness).find((text) => text.startsWith("Not switching automatically: latched after 3 automatic switches to this system"))).toBeDefined();
+    expect(harness.deployment.target().host).toMatchObject({ switch: { state: "held" }, attempts: { count: 3, latched: true, retry_epoch: null } });
+    expect(harness.store.events(harness.deployment.id).filter((event) => event.message.startsWith("Automatic switch latched after 3"))).toHaveLength(1);
+    expect(harness.deployment.evaluation().switch_failure?.revision).toBe(commit("b"));
+    expect(next_deadline(harness.deployment)).toBeNull();
+
+    // Clearing the attempts switches it again at once.
+    expect(await harness.deployment.clear_switch_attempts("ada")).toMatchObject({ ok: true });
+    expect(harness.store.events(harness.deployment.id).some((event) => event.message === `ada cleared the automatic switch's attempts at ${target_closure}`)).toBe(true);
+    await cycle(harness);
+    expect(switches()).toHaveLength(4);
+    clock.now = start;
+  });
+
+  it("starts afresh at a newer revision with another system, and after a switch a person starts", async () => {
+    const start = clock.now;
+    const harness = await behind({ auto_switch_after: "0" });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      harness.agent.end(harness.agent.last_run('"kind":"switch"')!, "", 1);
+      await cycle(harness);
+      await cycle(harness);
+      clock.now += harness.deployment.settings.retry_interval * 4;
+      await cycle(harness);
+    }
+    expect(harness.store.jobs({ kind: "switch" })).toHaveLength(3);
+    expect(harness.deployment.target().host?.attempts?.latched).toBe(true);
+
+    // A switch a person starts lifts the latch: the next automatic switch is due once it ended.
+    await harness.deployment.act("switch");
+    harness.agent.end(harness.agent.last_run('"kind":"switch"')!, "", 1);
+    await cycle(harness);
+    await cycle(harness);
+    expect(harness.store.jobs({ kind: "switch" })).toHaveLength(5);
+    harness.agent.end(harness.agent.last_run('"kind":"switch"')!, "", 1);
+    await cycle(harness);
 
     built(harness, newer_closure, 3600);
     place(harness.store, "c", 3);
     await evaluate(harness, "c", newer_closure);
+    expect(harness.store.jobs({ kind: "switch" })).toHaveLength(6);
+    expect(harness.deployment.target().host?.attempts ?? null).toBeNull();
+    clock.now = start;
+  });
+
+  it("switches a host rolled back by hand to the system again, once retry_interval has passed since it was found off it", async () => {
+    const start = clock.now;
+    const harness = await behind({ auto_switch_after: "0" });
+    const job = automatic_switch(harness)!;
+    harness.agent.end(harness.agent.last_run('"kind":"switch"')!, "done\n", 0);
+    harness.agent.probe_result = probe({ current: target_closure });
+    await cycle(harness);
+    await cycle(harness);
+    expect(harness.deployment.target().host?.attempts ?? null).toBeNull();
+
+    clock.now += 86400;
+    harness.agent.probe_result = probe({ current: current_closure });
+    // The running system changed, so the flake is evaluated again before the switch is judged.
+    await cycle(harness);
+    await cycle(harness);
+    expect(harness.store.jobs({ kind: "switch" })).toHaveLength(1);
+    expect(harness.deployment.target().host?.attempts).toMatchObject({ count: 1, last_state: "confirmed", last_reason: null });
+    expect(harness.deployment.target().host?.switch.note).toMatch(new RegExp(`^waits \\d+ minutes to try again: the automatic switch #${job.id} to this system was switched away from by hand \\(attempt 1 of 3\\)$`));
+
+    clock.now += harness.deployment.settings.retry_interval;
+    await cycle(harness);
     expect(harness.store.jobs({ kind: "switch" })).toHaveLength(2);
+    clock.now = start;
   });
 });
 
