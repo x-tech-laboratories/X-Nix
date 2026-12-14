@@ -12,12 +12,13 @@ import { age, bytes, duration } from "@x-tech-laboratories/x-app/web/format";
 import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { Fragment } from "react";
-import { api, type BuildAllOutcome, type Cache, type CacheActionId, type CacheStorage, type EventRow, type Job, type Sample as HistorySample, type Status, type TargetRow } from "../api.ts";
+import { api, type BuildAllOutcome, type Cache, type CacheActionId, type CacheEntryView, type CacheStorage, type EventRow, type Job, type Sample as HistorySample, type Status, type TargetRow } from "../api.ts";
 import { ChartSummary, series_summary } from "./chart_text.tsx";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { StatusBadge, status_text } from "../ui.tsx";
 import { load_samples, points_of } from "./charts.tsx";
-import { FlakeLink, JobsTable, MessagesList, live, short_revision, run_action } from "./shared.tsx";
+import { FlakeLink, JobsTable, MessagesList, live, revision_label, short_revision, run_action } from "./shared.tsx";
+import { short_store_path } from "./system.tsx";
 
 const status_tones: Record<Status, string> = { online: "good", info: "good", unavailable: "warn", warning: "warn", failed: "bad" };
 
@@ -63,6 +64,8 @@ interface CachePage {
   jobs: Job[];
   events: EventRow[];
   samples: HistorySample[];
+  // Absent from a server older than cache entries per store path.
+  entries: CacheEntryView[] | null;
 }
 
 // How many days the cache size chart covers.
@@ -76,13 +79,14 @@ interface MissingPath {
 export function CacheView({ id }: { id: string }) {
   const path = `/api/caches/${encodeURIComponent(id)}`;
   const page = use_resource(async (): Promise<CachePage> => {
-    const [cache, jobs, events, samples] = await Promise.all([
+    const [cache, jobs, events, samples, entries] = await Promise.all([
       api<Cache>(path),
       api<Job[]>(`/api/jobs?deployment=${encodeURIComponent(id)}&evaluations=1&limit=10`),
       api<EventRow[]>(`${path}/events`),
       load_samples(["cache_size_bytes"], size_days, id).catch((): HistorySample[] => []),
+      api<CacheEntryView[]>(`${path}/entries?limit=50`).catch(() => null),
     ]);
-    return { cache, jobs, events, samples };
+    return { cache, jobs, events, samples, entries };
   }, [id], live);
   const cache = page.data?.cache ?? null;
 
@@ -157,7 +161,7 @@ export function CacheView({ id }: { id: string }) {
       />
       <Stack>
         <Loaded resource={page}>
-          {({ cache: found, jobs, events, samples }) => {
+          {({ cache: found, jobs, events, samples, entries }) => {
             const rows = found.reading?.rows ?? [];
             const missing: MissingPath[] = rows.flatMap((row) => row.missing.map((store_path) => ({ name: row.name, store_path })));
             return <>
@@ -178,6 +182,7 @@ export function CacheView({ id }: { id: string }) {
               {found.server && <Section title={<span>Cache server <StatusBadge status={found.server.status} /></span>}><ServerDetails cache={found} /></Section>}
               {found.server?.storage && <Section title="Storage"><StorageDetails storage={found.server.storage} /></Section>}
               <Section title="Tracked targets">{rows.length === 0 ? <Empty title="Not checked yet." /> : targets_table(found, rows)}</Section>
+              {entries !== null && <Section title="Store paths">{entries.length === 0 ? <Empty title="No store path checked yet." /> : <EntriesTable entries={entries} />}</Section>}
               {found.reading?.build_all && <BuildAllSection outcome={found.reading.build_all} />}
               {missing.length > 0 && (
                 <Section title="Paths not in the cache">
@@ -200,6 +205,27 @@ export function CacheView({ id }: { id: string }) {
 }
 
 // ── Parts ────────────────────────────────────────────────────────────────────
+
+const entry_tones = { present: "good", absent: "warn", pushing: "info", failed: "bad", unknown: "warn" } as const;
+
+// What the cache holds per store path, the latest checked first, with the revisions whose evaluations name each.
+function EntriesTable({ entries }: { entries: CacheEntryView[] }) {
+  return (
+    <DataTable<CacheEntryView> caption="Store paths" rows={entries} row_key={(entry) => entry.out_path} columns={[
+      { label: "Store path", cell: (entry) => <><code title={entry.out_path}>{short_store_path(entry.out_path)}</code>{entry.name !== null && <span className="muted"> {entry.name}</span>}</>,
+        text: (entry) => entry.out_path },
+      { label: "Revisions", cell: (entry) => (entry.revisions.length === 0 ? <span className="muted">—</span> : <>{[...new Map(entry.revisions.map((revision) => [revision.id, revision])).values()].slice(0, 3).map((revision, index) => (
+        <Fragment key={revision.id}>{index > 0 && ", "}<a href={link(["jobs"], { revision: String(revision.id) })} title={`${revision.commit}, for ${revision.deployment_id}`}><code>{revision_label(revision.commit)}</code></a></Fragment>
+      ))}</>), text: (entry) => entry.revisions.map((revision) => revision.commit).join(" ") },
+      { label: "State", cell: (entry) => <>
+        <Badge tone={entry_tones[entry.state]} title={entry.error ?? undefined}>{entry.state}</Badge>
+        {entry.attempts > 0 && entry.state !== "present" && <span className="muted"> {entry.attempts === 1 ? "1 failed push" : `${entry.attempts} failed pushes`}</span>}
+      </>, text: (entry) => entry.state },
+      { label: "Checked", cell: (entry) => <Age epoch={entry.checked_epoch} />, sort: (entry) => entry.checked_epoch },
+      { label: "Job", cell: (entry) => (entry.job_id === null ? <span className="muted">—</span> : <a href={link(["jobs", String(entry.job_id)])}>#{entry.job_id}</a>), sort: (entry) => entry.job_id ?? 0 },
+    ]} />
+  );
+}
 
 function CacheTiles({ cache }: { cache: Cache }) {
   const reading = cache.reading;

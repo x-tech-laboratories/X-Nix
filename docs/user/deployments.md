@@ -136,6 +136,15 @@ builds where `direct_on` says:
 | `server`           | The X-Nix server's own machine.                                                   |
 | `host`             | The machine that switches.                                                        |
 
+A deployment following a declared flake builds each new revision's system by itself, as soon as that revision is
+evaluated, unless one of its build hosts has built that system already or a cache serving it holds it: the Build is
+**Started by** `revision`. Two revisions, or two deployments, with the same system build it once. It waits while the
+same system builds anywhere, while another system builds on its host, while the deployment runs another job, and while
+the fleet is frozen; maintenance windows hold only switches. A failed build is tried again after `retry_interval`, then
+twice that, and after three attempts waits for a revision with another system or a Build by hand. The system tab's **Target system**
+shows where it is built and which caches hold it. `build_at` and Build by hand still run as before. A switch building
+elsewhere skips its build when a cache serving the deployment already holds the system.
+
 Only one whole system builds on a machine at a time, since a fleet's systems change together and building them all at
 once runs the machine out of memory. A Build, daily or by hand, or a switch's build waits while another one runs there,
 showing "Waiting to build on …" in its job, and starts once that build ends; Stop ends a waiting Build before it starts.

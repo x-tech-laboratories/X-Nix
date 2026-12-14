@@ -5,11 +5,17 @@
 // runs the previous reading stands. A target whose evaluation fails is failed; one not yet built, or not fully pushed,
 // is `pending_status`. Each target can also be built or pushed by hand, one job at a time, and the job's own check of
 // that target updates its row once it ends; a push of a target not built here builds it, and the build pushes it. Build all builds every target in one job, keeping how each one's build ended,
-// and with `build_at` runs daily in place of that cycle's check. With `retry_push`, a check that finds a target built here
-// whose closure the cache still lacks paths of pushes it again, one target per check, so a failed upload is retried
-// every `interval` until the cache holds it. With `build_pending`, a check that finds targets not built from the flake's
-// revision starts Build all, at most once per revision, so a revision whose build failed waits for the next one.
-// With `gc_unit`, Collect now starts the cache server's garbage collection unit on the cache's first host as a job.
+// and with `build_at` runs daily in place of that cycle's check.
+//
+// Every check, build and push also writes what it found per store path: the cache's entries (present or absent) and
+// the systems found built in its host's store (see store_paths.ts). From them the cache resolves its absences, one job
+// at a time, after each job ends and before each check (resolve_absences): a store path it lacks that one of its hosts
+// has built is pushed from there, with `retry_push` (on by default), whether it is the target system of a deployment it
+// serves or one of its own targets; with `build_pending`, one of its own targets no deployment builds (an installable,
+// or a configuration no deployment names) that is built nowhere is built on its host. A failed push or build of a path
+// is tried again after a back-off, a few times. A deployment's system is built by the deployment (deployment/absences.ts).
+// With `gc_unit`, Collect now starts the cache server's garbage collection unit on the cache's first host as a job, and
+// once it ends every entry is unknown until the check it starts.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -22,10 +28,10 @@ import {
 } from "./cache_server.ts";
 import { level_of_status, type CacheSettings } from "./config.ts";
 import {
-  build_all_operation, build_operation, check_operation, not_built, parse_report, push_operation, report_mark, rows_status, target_row, targets, type Report, type TargetRow,
+  build_all_operation, build_operation, check_operation, parse_report, push_operation, report_mark, rows_status, target_row, targets, type Report, type TargetRow,
 } from "./nixos/attic.ts";
 import { command_marker_token, innermost, operation_of, type Operation } from "../shared/operations.ts";
-import { parse_metadata, short_revision } from "./nixos/flake.ts";
+import { parse_metadata } from "./nixos/flake.ts";
 import type { FlakeRevisions } from "./flake.ts";
 import { sighting_of } from "./revisions.ts";
 import { fleet_frozen } from "./fleet_freeze.ts";
@@ -35,12 +41,17 @@ import { job_commit, note_kept, stop_superseded, Supersessions } from "./superse
 import { follow_job, launch_job, type Launched } from "./runs.ts";
 import { clip, last_output_line } from "../shared/text.ts";
 import type { Job, JobKind, JobWithOutput, Store } from "./store.ts";
+import { build_host_gate } from "./deployment/build_gate.ts";
+import { serving_caches, target_system } from "./deployment/absences.ts";
+import type { DeploymentCore } from "./deployment/core.ts";
+import { evaluated_operation, evaluation_attempts, operation_hash, target_evaluation } from "./deployment/targets.ts";
+import { job_host, learn_from_report, note_builds_started, push_retry_in_seconds, retry_due, running_build_of } from "./store_paths.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
 export { cache_action_ids, type CacheActionId } from "../shared/action_ids.ts";
 import type { CacheActionId } from "../shared/action_ids.ts";
-import type { CheckedFlake, BuildAllOutcome, CacheReading, Message } from "../shared/api_types.ts";
+import type { CheckedFlake, BuildAllOutcome, CacheEntryView, CacheReading, Message } from "../shared/api_types.ts";
 export type { CheckedFlake, BuildAllOutcome, CacheReading } from "../shared/api_types.ts";
 
 export interface CacheActionOutcome {
@@ -58,6 +69,18 @@ export interface CacheOptions {
   fetch?: Fetcher;
   // Keeps the revision of a declared flake each check reads; absent keeps none.
   revisions?: FlakeRevisions;
+  // Every deployment of the server, among which those the cache serves name the systems it pushes.
+  deployments?: () => DeploymentCore[];
+}
+
+// A store path the cache should hold: a target system of a deployment it serves, or one of its own targets.
+interface Wanted {
+  name: string;
+  out_path: string;
+  // Whether no deployment builds it, so the cache builds it itself with build_pending.
+  own: boolean;
+  // The job whose end made it wanted, such as the deployment's evaluation, which a job resolving it names as its parent.
+  cause: number | null;
 }
 
 const cache_job_kinds: JobKind[] = ["check", "build-target", "build-all", "push", "collect"];
@@ -69,12 +92,12 @@ const action_kinds: Record<CacheActionId, JobKind> = { build: "build-target", pu
 
 const action_words: Record<CacheActionId, string> = { build: "Build", push: "Push" };
 
-// What a cache remembers between cycles: the daily Build all slot last handled, the revision `build_pending` last built,
-// and why the last read of the cache server's storage failed.
+// What a cache remembers between cycles: the daily Build all slot last handled, why the last read of the cache server's
+// storage failed, and the running build a newer revision waits to supersede until its evaluations end.
 interface CacheMemory {
   scheduled_build?: number;
-  pending_build?: string;
   storage_error?: string | null;
+  superseding?: { revision: string; job_id: number; since_epoch: number } | null;
 }
 
 // ── Cache ────────────────────────────────────────────────────────────────────
@@ -87,6 +110,7 @@ export class Cache {
   private readonly now: () => number;
   private readonly fetcher: Fetcher;
   private readonly revisions: FlakeRevisions | null;
+  private readonly deployments: () => DeploymentCore[];
   // Cycles and actions run one at a time.
   private queue: Promise<unknown> = Promise.resolve();
   private readonly supersessions = new Supersessions();
@@ -100,6 +124,7 @@ export class Cache {
     this.now = options.now ?? (() => Math.floor(Date.now() / 1000));
     this.fetcher = options.fetch ?? fetch;
     this.revisions = options.revisions ?? null;
+    this.deployments = options.deployments ?? (() => []);
   }
 
   get id(): string {
@@ -133,6 +158,15 @@ export class Cache {
     return this.running_job() !== null;
   }
 
+  // The cache's entries, the latest checked first, each with the target it is, as the last check named it, and the
+  // revisions whose evaluations name it.
+  entries(limit = 200): CacheEntryView[] {
+    const entries = this.store.cache_entries(this.id, limit);
+    const names = new Map((this.reading()?.rows ?? []).flatMap((row) => (row.target === null ? [] : [[row.target, row.name] as const])));
+    const revisions = this.store.revisions_naming(entries.map((entry) => entry.out_path));
+    return entries.map((entry) => ({ ...entry, name: names.get(entry.out_path) ?? null, revisions: revisions.get(entry.out_path) ?? [] }));
+  }
+
   // Why an action cannot run on this target now, or null when it can.
   action_refusal(action: CacheActionId, name: string): string | null {
     if (!targets(this.settings).some(([tracked]) => tracked === name)) return `'${name}' is not a tracked target`;
@@ -163,14 +197,24 @@ export class Cache {
 
   // ── Cycle ────────────────────────────────────────────────────────────────
 
-  // Follows the running job, or starts a daily Build all that is due or else a check, and reads the cache server's endpoints beside it.
+  // Follows the running job, or starts a daily Build all that is due, else the push or build an absence asks for, else a
+  // check, and reads the cache server's endpoints beside it.
   cycle(): Promise<void> {
     return this.serial(async () => {
       const job = this.running_job();
-      const slot = job === null ? this.build_due() : null;
-      const work = job !== null ? this.poll_job(job) : slot !== null ? this.launch_scheduled(slot) : this.launch_check();
+      if (job !== null) await this.settle_superseding(job);
+      const running = this.running_job();
+      const slot = running === null ? this.build_due() : null;
+      const work = running !== null ? this.poll_job(running)
+        : slot !== null ? this.launch_scheduled(slot)
+          : this.resolve_absences().then((started) => (started ? undefined : this.launch_check()));
       await Promise.all([work, this.probe_server()]);
     });
+  }
+
+  // Resolves what the cache lacks now, as after a deployment's build ended, without starting a check.
+  reconcile(): Promise<void> {
+    return this.serial(async () => void (await this.resolve_absences()));
   }
 
   // The latest daily Build all slot when it is newer than the one last handled; a schedule seen for the first time starts at its next slot.
@@ -286,11 +330,17 @@ export class Cache {
         last_modified_epoch: metadata.last_modified_epoch, oldest_input: metadata.oldest_input, inputs_last_modified_epoch: metadata.inputs_last_modified_epoch,
       };
       this.save_rows(rows, metadata?.revision ?? this.reading()?.revision ?? null, extra, this.reading()?.build_all ?? null, flake, job.id);
-      await this.retry_push(rows, job.id);
-      return this.build_pending(rows, metadata?.revision ?? null, job.id);
+      learn_from_report(this.store, this.settings, finished, job_host(finished, this.agents.own_host), report, this.now());
+      await this.resolve_absences(job.id);
+      return;
     }
 
-    if (job.kind === "build-all") return this.finish_build_all(finished, report);
+    if (job.kind === "build-all") {
+      await this.finish_build_all(finished, report);
+      learn_from_report(this.store, this.settings, finished, job_host(finished, this.agents.own_host), report, this.now());
+      await this.resolve_absences(job.id);
+      return;
+    }
     if (job.kind === "build-target") {
       const attempted = [...report.targets].map(([built_name, facts]) => ({ target: built_name, store_path: facts.target ?? null, succeeded: finished.state === "succeeded" }));
       await record_builds(this.store, this.agents, finished, attempted, this.now());
@@ -303,9 +353,12 @@ export class Cache {
     if (finished.state === "succeeded") this.store.add_event(this.id, this.now(), "info", `${what} finished`);
     else this.store.add_event(this.id, this.now(), "error", `${what} failed: ${finished.error}`);
     const previous = this.reading();
-    if (name === undefined || previous === null) return;
-    const rows = previous.rows.map((row) => (report.targets.has(row.name) ? target_row(this.settings, row.name, report.targets.get(row.name), job.agent) : row));
-    this.save_rows(rows, previous.revision, [], previous.build_all ?? null, previous.flake ?? null, job.id);
+    learn_from_report(this.store, this.settings, finished, job_host(finished, this.agents.own_host), report, this.now());
+    if (name !== undefined && previous !== null) {
+      const rows = previous.rows.map((row) => (report.targets.has(row.name) ? target_row(this.settings, row.name, report.targets.get(row.name), job.agent) : row));
+      this.save_rows(rows, previous.revision, [], previous.build_all ?? null, previous.flake ?? null, job.id);
+    }
+    await this.resolve_absences(job.id);
   }
 
   // Keeps the revision of the declared flake the check read, and names it as the check's. It is not placed on the branch,
@@ -325,39 +378,84 @@ export class Cache {
     return this.store.revision_by_commit(this.settings.flake_id, revision)?.id ?? null;
   }
 
-  // Pushes the first target built here that the cache still lacks paths of, where it was built, as a child of the check.
-  private async retry_push(rows: TargetRow[], check_id: number): Promise<void> {
-    if (!this.settings.retry_push || this.settings.push_command === null) return;
-    const row = rows.find((candidate) => candidate.built === true && candidate.local && candidate.target !== null && candidate.missing_count > 0);
-    if (row === undefined) return;
-    const launched = await this.launch("push", push_operation(this.settings, row.name, row.target!), "retry", row.host, check_id);
-    if (launched.job_id === null) this.store.add_event(this.id, this.now(), "warning", `Could not retry the push of ${row.name}: ${launched.error}`);
-    else this.store.add_event(this.id, this.now(), "info", `Push of ${row.name} started again; the cache lacks ${row.missing_count} of its paths`);
+  // ── Absences ─────────────────────────────────────────────────────────────
+
+  // The store paths the cache should hold: the target system of every deployment it serves, once evaluated, and each of
+  // its own targets no deployment builds, as its last check named it.
+  private wanted(): Wanted[] {
+    const served = this.deployments().filter((d) => serving_caches(d).includes(this));
+    const claimed = new Set(served.map((d) => d.attribute()));
+    const wanted: Wanted[] = served.flatMap((d) => {
+      const row = target_system(d);
+      return row === null ? [] : [{ name: d.attribute()!, out_path: row.out_path, own: false, cause: row.job_id }];
+    });
+    for (const row of this.reading()?.rows ?? []) {
+      if (!claimed.has(row.name) && row.target !== null && targets(this.settings).some(([name]) => name === row.name)) {
+        wanted.push({ name: row.name, out_path: row.target, own: true, cause: this.reading()?.checked_by ?? null });
+      }
+    }
+    return wanted;
   }
 
-  // Starts Build all when the check found targets not built from the flake's revision, unless a job is running or this
-  // revision was already built so; a failed build of it waits for a newer revision, or the daily Build all. The Build all
-  // names the check as its parent.
-  private async build_pending(rows: TargetRow[], revision: string | null, check_id: number): Promise<void> {
-    if (!this.settings.build_pending || revision === null || this.running_job() !== null) return;
-    const pending = rows.filter(not_built).map((row) => row.name);
-    if (pending.length === 0 || this.remembered().pending_build === revision || fleet_frozen(this.store) !== null) return;
-    const launched = await this.launch("build-all", build_all_operation(this.settings), "pending", undefined, check_id);
-    // A host that never answered started nothing, so a later check may try again.
-    if (launched.unreachable) {
-      this.store.add_event(this.id, this.now(), "warning", `Could not start Build all for the targets not built: ${launched.error}`);
-      return;
+  // The hosts the cache builds and pushes on, by name.
+  private host_names(): string[] {
+    return this.settings.hosts.length === 0 ? [this.agents.own_host] : this.settings.hosts;
+  }
+
+  // Starts the first push or build the cache lacks, answering whether it started one. A path one of its hosts built is
+  // pushed from there; one of its own targets built nowhere is built, with build_pending. Each waits out the back-off
+  // of its failed attempts, a build also any other build of the same path and any other system build on its host.
+  private async resolve_absences(parent: number | null = null): Promise<boolean> {
+    if (this.running_job() !== null) return false;
+    const now = this.now();
+    const hosts = this.host_names();
+    for (const wanted of this.wanted()) {
+      const entry = this.store.cache_entry(this.id, wanted.out_path);
+      if (entry?.state === "present") continue;
+      if (entry?.state === "pushing" && entry.job_id !== null && this.store.job(entry.job_id)?.state === "running") continue;
+      const built = this.store.system_builds(wanted.out_path).find((row) => row.state === "succeeded" && hosts.includes(row.builder_host));
+      if (built !== undefined) {
+        if (!this.settings.retry_push || this.settings.push_command === null) continue;
+        if (entry !== null && entry.attempts > 0 && !retry_due(entry.attempts, entry.checked_epoch, push_retry_in_seconds, now)) continue;
+        const agent = built.builder_host === this.agents.own_host && !this.settings.hosts.includes(built.builder_host) ? null : built.builder_host;
+        const launched = await this.launch("push", push_operation(this.settings, wanted.name, wanted.out_path), "revision", agent, parent ?? wanted.cause);
+        if (launched.unreachable) continue;
+        if (launched.job_id === null) {
+          this.store.set_cache_entry(this.id, wanted.out_path, "failed", null, now, launched.error);
+          this.store.add_event(this.id, now, "warning", `Could not push ${wanted.name}: ${launched.error}`);
+          continue;
+        }
+        this.store.set_cache_entry(this.id, wanted.out_path, "pushing", launched.job_id, now);
+        this.store.add_event(this.id, now, "info", `Push of ${wanted.name} started: the cache lacks ${wanted.out_path}, which ${built.builder_host} built`);
+        return true;
+      }
+      if (!wanted.own || !this.settings.build_pending || fleet_frozen(this.store) !== null || running_build_of(this.store, wanted.out_path) !== null) continue;
+      const agent = this.host();
+      const host = agent ?? this.agents.own_host;
+      const failed = this.store.system_build(wanted.out_path, host);
+      if (failed?.state === "failed" && !retry_due(failed.attempts, failed.finished_epoch ?? failed.started_epoch, push_retry_in_seconds, now)) continue;
+      if (build_host_gate.blocker(this.store, host, this.agents.own_host) !== null) continue;
+      const launched = await build_host_gate.hold(host, () => this.launch("build-target", build_operation(this.settings, wanted.name), "revision", agent, parent ?? wanted.cause));
+      if (launched.unreachable) continue;
+      if (launched.job_id === null) {
+        this.store.finish_system_build(wanted.out_path, host, { state: "failed", job_id: null, error: launched.error, started_epoch: now, finished_epoch: now });
+        this.store.add_event(this.id, now, "warning", `Could not build ${wanted.name}: ${launched.error}`);
+        continue;
+      }
+      this.store.add_event(this.id, now, "info", `Build of ${wanted.name} started: ${wanted.out_path} is built nowhere the cache pushes from`);
+      return true;
     }
-    this.remember({ pending_build: revision });
-    if (launched.job_id === null) this.store.add_event(this.id, this.now(), "error", `Could not start Build all for the targets not built: ${launched.error}`);
-    else this.store.add_event(this.id, this.now(), "info", `Build all started: ${pending.join(", ")} not built from revision ${short_revision(revision)}`);
+    return false;
   }
 
   // Notes how Collect now ended and reads the storage again, so the page shows the collection's outcome at once.
+  // The collection may have removed any path, so every entry is unknown until the check it starts says again.
   private async finish_collect(job: JobWithOutput): Promise<void> {
     if (job.state === "succeeded") this.store.add_event(this.id, this.now(), "info", "Garbage collection finished");
     else this.store.add_event(this.id, this.now(), "error", `Garbage collection failed: ${job.error}`);
-    await this.probe_server();
+    this.store.forget_cache_entries(this.id, this.now());
+    this.request_check(job.id);
+    await Promise.all([this.probe_server(), this.launch_check()]);
   }
 
   // Updates every row Build all reported on, keeps how each target's build ended, and records each in the build history.
@@ -470,32 +568,89 @@ export class Cache {
 
   // ── Superseding ──────────────────────────────────────────────────────────
 
-  // Stops the running check, Build all or build when the flake moved to a newer revision, and starts a Build all or
-  // build again at once from the new revision; a stopped check is followed by the check the flake's change asks for.
+  // Stops the running check when the flake moved to a newer revision, as the check the change asks for follows it. A
+  // running Build all or build is kept until the new revision's evaluations of the deployments the cache serves have
+  // ended (settle_superseding), and stopped only when none of the systems it builds is still any deployment's target.
   supersede(revision: string): Promise<void> {
     return this.serial(async () => {
       if (!this.settings.cancel_superseded) return;
       const job = this.running_job();
       // A push or a collection changes the cache, which a newer revision does not undo.
       if (job === null || job.kind === "push" || job.kind === "collect") return;
-      const verdict = this.supersessions.verdict(job, revision, this.settings.max_supersede_delay, this.now(), job_commit(this.store, job));
-      if (verdict === "limit") note_kept(this.store, job, this.now(), format_duration(this.settings.max_supersede_delay));
-      if (verdict !== "stop" || !(await stop_superseded(this.store, this.agents, job, revision, this.now))) return;
-      this.supersessions.stopped(job, this.now());
-      if (job.kind === "check") return;
-      const operation = operation_of(job.command);
-      const target = operation === null ? undefined : (innermost(operation) as { target?: { name?: string } }).target?.name;
-      // A target no longer tracked, since the settings changed, is not built again.
-      const tracked = targets(this.settings).some(([name]) => name === target);
-      if (job.kind === "build-target" && (target === undefined || !tracked)) return;
-      const again = job.kind === "build-all" || target === undefined ? build_all_operation(this.settings) : build_operation(this.settings, target);
-      const what = job.kind === "build-all" ? "Build all" : `Build of ${target}`;
-      const launched = await this.launch(job.kind, again, job.trigger, job.agent);
-      if (launched.job_id === null) this.store.add_event(this.id, this.now(), "error", `Could not start the ${what.toLowerCase()} again: ${launched.error}`);
-      else this.store.add_event(this.id, this.now(), "info", `${what} started again from the new revision`);
-      // A build_pending Build all started again builds the new revision, which later checks then leave to it.
-      if (launched.job_id !== null && job.trigger === "pending") this.remember({ pending_build: revision });
+      if (job.kind === "check") {
+        await this.stop_if_superseded(job, revision);
+        return;
+      }
+      if (job_commit(this.store, job) === revision) return;
+      this.remember({ superseding: { revision, job_id: job.id, since_epoch: this.now() } });
     });
+  }
+
+  // Once the newer revision's evaluations have ended, stops the build it waits on when none of the store paths the build
+  // makes is still a target, starting a build someone asked for again from the new revision; otherwise lets it run on.
+  private async settle_superseding(job: Job): Promise<void> {
+    const superseding = this.remembered().superseding ?? null;
+    if (superseding === null) return;
+    if (superseding.job_id !== job.id) return this.remember({ superseding: null });
+    const verdict = this.superseded_verdict(superseding.revision);
+    if (verdict === undefined) return;
+    this.remember({ superseding: null });
+    if (verdict !== null) {
+      this.store.add_event(this.id, this.now(), "info", `Job #${job.id} (${job.kind}) runs on: ${verdict}`);
+      return;
+    }
+    if (!(await this.stop_if_superseded(job, superseding.revision))) return;
+    // A build an absence started is started again by the absences of the new revision.
+    if (job.trigger === "revision") return;
+    const operation = operation_of(job.command);
+    const target = operation === null ? undefined : (innermost(operation) as { target?: { name?: string } }).target?.name;
+    // A target no longer tracked, since the settings changed, is not built again.
+    const tracked = targets(this.settings).some(([name]) => name === target);
+    if (job.kind === "build-target" && (target === undefined || !tracked)) return;
+    const again = job.kind === "build-all" || target === undefined ? build_all_operation(this.settings) : build_operation(this.settings, target);
+    const what = job.kind === "build-all" ? "Build all" : `Build of ${target}`;
+    const launched = await this.launch(job.kind, again, job.trigger, job.agent);
+    if (launched.job_id === null) this.store.add_event(this.id, this.now(), "error", `Could not start the ${what.toLowerCase()} again: ${launched.error}`);
+    else this.store.add_event(this.id, this.now(), "info", `${what} started again from the new revision`);
+  }
+
+  // Why a running build runs on although a newer revision arrived, null when it may be stopped, or undefined while the
+  // new revision's evaluations of the deployments the cache serves have not all ended. It runs on when a system it builds
+  // is still a deployment's target or is no deployment's system at all (one of the cache's own targets, whose new store
+  // path only the next check learns), when a new evaluation failed, or when the cache's own check evaluates a deployment
+  // in its place, as that check waits for the build.
+  private superseded_verdict(revision: string): string | null | undefined {
+    const job = this.running_job()!;
+    const paths = this.store.system_builds_of_job(job.id).map((row) => row.out_path);
+    if (paths.length === 0) return "the store paths it builds are not known";
+    const deployments = this.deployments();
+    const served = deployments.filter((d) => serving_caches(d).includes(this));
+    if (served.some((d) => d.evaluating_cache()?.cache === this)) return "this cache's check evaluates the deployments it serves, which waits for it";
+    const kept = this.settings.flake_id === null ? null : this.store.revision_by_commit(this.settings.flake_id, revision);
+    if (kept === null) return `revision ${revision.slice(0, 12)} is not kept, so its systems are not known`;
+    for (const d of served) {
+      const row = this.store.revision_evaluation(kept.id, d.id, operation_hash(evaluated_operation(d)));
+      if (row === null || row.state === "running") return undefined;
+      if (row.state === "failed" && row.attempts < evaluation_attempts && (row.finished_epoch ?? 0) < (this.remembered().superseding?.since_epoch ?? 0)) return undefined;
+      if (row.state === "failed") return `the evaluation of ${d.settings.name} at the new revision failed`;
+    }
+    const named = this.store.revisions_naming(paths);
+    if (paths.some((path) => !named.has(path))) return "it builds a target no deployment evaluates";
+    const targets_now = new Set(deployments.flatMap((d) => {
+      const row = target_evaluation(d);
+      const target = row?.state === "succeeded" ? row.out_path : d.evaluation().target;
+      return target === null ? [] : [target];
+    }));
+    const needed = paths.find((path) => targets_now.has(path));
+    return needed === undefined ? null : `${needed} is still a target`;
+  }
+
+  private async stop_if_superseded(job: Job, revision: string): Promise<boolean> {
+    const verdict = this.supersessions.verdict(job, revision, this.settings.max_supersede_delay, this.now(), job_commit(this.store, job));
+    if (verdict === "limit") note_kept(this.store, job, this.now(), format_duration(this.settings.max_supersede_delay));
+    if (verdict !== "stop" || !(await stop_superseded(this.store, this.agents, job, revision, this.now))) return false;
+    this.supersessions.stopped(job, this.now());
+    return true;
   }
 
   // Launches a job on the chosen host, else the one the cache picks; parent_job_id names the job whose end started it.
@@ -508,7 +663,16 @@ export class Cache {
     const noun = kind === "collect" ? "garbage collection" : kind;
     // A check names the revision it reads once it has read it; a collection works on no revision.
     const revision_id = kind === "check" || kind === "collect" ? null : this.checked_revision_id();
-    return launch_job(this.store, this.agents, this.now, { owner: this.id, kind, noun, agent, operation, trigger, wake, parent_job_id, revision_id });
+    const launched = await launch_job(this.store, this.agents, this.now, { owner: this.id, kind, noun, agent, operation, trigger, wake, parent_job_id, revision_id });
+    if (launched.job_id !== null && (kind === "build-target" || kind === "build-all")) this.note_builds(launched.job_id, kind, operation, agent);
+    return launched;
+  }
+
+  // Notes in system_builds the store paths a build starts building on its host, as the last check named them.
+  private note_builds(job_id: number, kind: JobKind, operation: Operation, agent: string | null): void {
+    const name = (innermost(operation) as { target?: { name?: string } }).target?.name;
+    const rows = (this.reading()?.rows ?? []).filter((row) => row.target !== null && (kind === "build-all" || row.name === name));
+    note_builds_started(this.store, job_id, agent ?? this.agents.own_host, rows.map((row) => ({ out_path: row.target! })), this.now());
   }
 }
 

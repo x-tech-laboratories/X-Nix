@@ -55,12 +55,12 @@ Each cycle first thaws what was frozen for a force-started job that has ended, t
 | 2    | The last cycle armed an automatic switch | Starts it.                                                               | `deployment/auto_switch.ts` |
 | 3    | `evaluation.superseded_build` is set  | Starts the stopped Build again once its newer revision is evaluated.        | `deployment/superseding.ts` |
 | 4    | A daily slot came round               | Starts the daily Build.                                                     | `deployment/daily.ts`      |
-| 5    | Otherwise                             | Probes the host, steps the evaluation, takes the target from the target revision's evaluation and judges drift. | `deployment/reading.ts`, `deployment/evaluation.ts`, `deployment/targets.ts` |
+| 5    | Otherwise                             | Probes the host, steps the evaluation, takes the target from the target revision's evaluation and judges drift, then starts the Build its system lacks. | `deployment/reading.ts`, `deployment/evaluation.ts`, `deployment/targets.ts`, `deployment/absences.ts` |
 
 A waiting switch or held Build is a job with no run of its own yet, named by the stored evaluation; it is cleared once
 its run starts, or when it fails or is stopped (`stop_before_start`). Force start starts either at once, freezing the
 host's other evaluations and builds until it ends (`deployment/force_start.ts`, `force.ts`). Once any job ends, the next
-cycle evaluates afresh. A switch its watchdog set for the next boot leaves `deferred_switch`, and units that failed in
+cycle evaluates afresh, unless the target revision's evaluation already succeeded. A switch its watchdog set for the next boot leaves `deferred_switch`, and units that failed in
 the kept system leave `units_failed`, each until the running system changes; a failed switch or test leaves
 `switch_failure` at its revision until one succeeds.
 
@@ -137,6 +137,10 @@ What a switch activates is tied to the evaluation in three ways:
   revision and `last_modified_epoch` both. `action_refusal()` returns it for every switch mode, and
   `consider_auto_switch()` and `launch_auto_switch()` hold on it; on a disagreement `ask_about_revision()` records an
   event, requests an evaluation and has the flake read again, once per disagreement.
+
+A switch building elsewhere skips its build when a cache serving the deployment holds the evaluated system already
+(`held_by_cache`, its `cache_entries` row is `present`): it goes to the push step at once, which checks that the
+switching host can fetch it, and a switch that finds it there marks the entry `present`.
 
 These checks hold against one misbehaving host only: the hosts named as `eval_agent`, build agents and cache hosts are
 as trusted as the machines they build for, and when the same host evaluates and builds, their agreement proves nothing.
@@ -235,8 +239,15 @@ evaluates afresh:
 5. Stop the job's run (`stop_superseded`); the job ends with a "Superseded by revision …" reason, which its owner
    never reads as a failure. A job whose run is still starting, or ended before the stop reached it, is left alone. A stopped Build is kept as `evaluation.superseded_build` and starts
    again at once, as its revision is already evaluated (step 3 of the job state machine); a stopped automatic switch is found due
-   again by the new evaluation. A cache's jobs are still stopped at once, as before (step 3 of the revisions design
-   moves caches to store paths).
+   again by the new evaluation. A Build whose system another deployment still targets (`evaluation.target` of a
+   sibling) runs on, as the build is shared.
+6. A cache's running check is stopped at once. Its Build or Build all is kept (`superseding` in the cache's memory)
+   and settled on each cycle (`Cache.settle_superseding`): once every deployment it serves has an ended evaluation of
+   the new revision, it is stopped only when none of the store paths it builds (its `system_builds` rows) is still any
+   deployment's target. It runs on when an evaluation failed, when a path it builds is named by no evaluation (one of
+   the cache's own targets), or when the cache's check evaluates the deployments it serves, since that check waits for
+   the build. A stopped build someone asked for starts again from the new revision; one an absence started (`revision`)
+   is left to the new revision's absences.
 
 ## Push webhook
 
@@ -250,10 +261,33 @@ evaluates afresh:
 
 ![A cache's cycle, cache_check on the cache host and Build all](/assets/diagrams/cache-cycle.png)
 
-After a finished check, `retry_push` may push one target, then `build_pending` starts Build all (trigger `pending`) when
-a row is `not_built` and no job runs. The revision it built is kept as `evaluation.pending_build` beside
-`scheduled_build`, so a revision is built this way once; `Cache.supersede()` records the new revision when it starts a
-`pending` Build all again.
+Every check, build and push writes the cache's entries and the systems found in its host's store
+(`learn_from_report` in `store_paths.ts`), and then resolves the cache's absences (below). A cycle with no job running
+resolves them before it checks; Collect now marks every entry `unknown` and checks at once.
+
+## Building and pushing per store path
+
+`src/server/store_paths.ts`, `src/server/deployment/absences.ts`, `Cache.resolve_absences()` in `src/server/cache.ts`.
+
+1. **Build.** After its probe and evaluation step, a deployment that evaluates per revision takes its target revision's
+   successful evaluation (`target_system`) and looks for its store path: built on one of its build hosts
+   (`build_hosts`, as `direct_on` says) in `system_builds`, held by a serving cache (`serving_caches`) in
+   `cache_entries`, or running on its own host when that host builds its own system, which is written as built. When it
+   is none of these, `build_absence` says why it waits (the path builds anywhere, the last attempts failed and
+   `retry_due` says not yet, the fleet is frozen, another job runs, the evaluation is due, or `build_host_gate` names
+   another system build on the host) or `resolve_build_absence` starts a Build (trigger `revision`, parent the
+   evaluation's job). `launch` writes its `running` row; `record_builds` writes how it ended, and the serving caches
+   reconcile at once.
+2. **Push.** `Cache.resolve_absences` runs after each job of the cache ends, before each check and when a serving
+   deployment's build ends. It wants the target system of every deployment it serves and each of its own targets as
+   its last check named them. For the first it lacks (no `present` entry, no push running), when one of its hosts built
+   it, it pushes from that host (trigger `revision`) unless `retry_push` is off, writing `pushing`; after failed pushes
+   it waits `push_retry_in_seconds` (15 minutes), doubling, up to three.
+3. **The cache's own build.** With `build_pending`, a target no served deployment builds that is built nowhere it
+   pushes from, is not building anywhere, and whose host has no other system build, is built (`build-target`, trigger
+   `revision`) with the same back-off, unless the fleet is frozen.
+
+`build_at`, Build all and a person's Build still run as before; their ends write the same rows.
 
 ## Fleet runs
 

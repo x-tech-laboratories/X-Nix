@@ -43,7 +43,9 @@
 //      (deployment/superseding.ts). A Build or automatic switch a newer revision would supersede first waits for that
 //      revision's evaluation, stepped beside it in step 1, and is stopped only when the system changed.
 //   4. A daily job's slot came round (deployment/daily.ts).
-//   5. Otherwise probe the host, step the evaluation and judge drift (deployment/reading.ts, deployment/evaluation.ts).
+//   5. Otherwise probe the host, step the evaluation and judge drift (deployment/reading.ts, deployment/evaluation.ts),
+//      then start the Build the target revision's system lacks, unless it is built where the deployment builds or a
+//      cache serving it holds it (deployment/absences.ts).
 //
 // A switch its watchdog set for the next boot leaves deferred_switch, which shows the deployment as waiting on a reboot
 // until the running system changes; units_failed likewise warns until it changes. A failed switch or test leaves
@@ -61,6 +63,7 @@ import { stop_job } from "./runs.ts";
 import type { Job } from "./store.ts";
 import type { ActionId } from "../shared/action_ids.ts";
 import type { ActionOutcome, DiffOutcome, Evaluation, GenerationSize, Message, ScheduledKind } from "../shared/api_types.ts";
+import { resolve_build_absence, target_view } from "./deployment/absences.ts";
 import { launch_auto_switch } from "./deployment/auto_switch.ts";
 import { DeploymentCore, type CoreOptions } from "./deployment/core.ts";
 import { launch_scheduled, scheduled_due } from "./deployment/daily.ts";
@@ -73,7 +76,7 @@ import { probe_cycle } from "./deployment/reading.ts";
 import { action_refusal, ask_about_revision, pin_refusal, revision_refusal } from "./deployment/refusals.ts";
 import { rebuild_due, rebuild_superseded, settle_superseding, supersede, superseding_waits } from "./deployment/superseding.ts";
 import { evaluations_view } from "./deployment/targets.ts";
-import type { DeploymentEvaluations } from "../shared/api_types.ts";
+import type { DeploymentEvaluations, DeploymentTarget } from "../shared/api_types.ts";
 import { poll_job } from "./deployment/switch_run.ts";
 import {
   known_target, known_target_note, known_target_operation, preempt_wait, save_wait, wait_for_dependencies, waiting_build, type KnownTarget,
@@ -138,6 +141,11 @@ export class Deployment extends DeploymentCore {
     return evaluations_view(this, limit);
   }
 
+  // What the deployment's target revision has come to: its evaluation, the builds of its system and the caches holding it.
+  target(): DeploymentTarget {
+    return target_view(this);
+  }
+
   due_for_evaluation(): boolean {
     return due_for_evaluation(this);
   }
@@ -198,7 +206,9 @@ export class Deployment extends DeploymentCore {
       if (rebuild_due(this)) return rebuild_superseded(this);
       const due = scheduled_due(this);
       if (due !== null) return launch_scheduled(this, due.kind, due.slot);
-      return probe_cycle(this);
+      await probe_cycle(this);
+      // The target revision's system, once evaluated, is built where the deployment builds unless it is already.
+      await resolve_build_absence(this);
     });
   }
 

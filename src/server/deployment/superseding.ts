@@ -6,7 +6,7 @@
 // superseded_build and starts again at once, as its revision is evaluated; a stopped automatic switch is found due again
 // by that evaluation. A switch's activation, a push, a switch someone asked for and a fleet run's Build are never
 // stopped, and once max_supersede_delay has passed since the first job a chain stopped, one runs to its end (see
-// supersede.ts).
+// supersede.ts). A build whose system another deployment still targets is shared, and runs on until none needs it.
 
 import { format_duration } from "@x-tech-laboratories/x-app/durations";
 
@@ -96,8 +96,11 @@ export async function settle_superseding(d: DeploymentCore): Promise<void> {
   d.store.save_evaluation(d.id, evaluation);
   if (job === null || still?.id !== job.id) return;
   const at = short_revision(superseding.revision);
-  if (system === null || system === superseding.out_path) {
-    const why = system === null ? `the evaluation of revision ${at} failed` : `revision ${at} builds the same system`;
+  // A build another deployment's target still needs is shared, so it is stopped only once none needs it.
+  const sharer = superseding.out_path === null ? undefined : d.siblings().find((other) => other !== d && other.evaluation().target === superseding.out_path);
+  if (system === null || system === superseding.out_path || sharer !== undefined) {
+    const why = system === null ? `the evaluation of revision ${at} failed`
+      : system === superseding.out_path ? `revision ${at} builds the same system` : `${sharer!.settings.name} still targets the system it builds`;
     d.store.add_event(d.id, d.now(), "info", `Job #${job.id} (${job.kind}) runs on: ${why}`);
     return;
   }

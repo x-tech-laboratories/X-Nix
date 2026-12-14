@@ -125,6 +125,52 @@ target is its target revision's `succeeded` row for the current `operation_hash`
 `target_drv` and `flake_revision` follow it (`align_target`). Pruning a revision deletes its rows, and pruning a job
 clears `job_id`. Indexes `evaluations_by_deployment (deployment_id, id)` and `evaluations_by_job (job_id)`.
 
+### `system_builds`
+
+Each system built, being built or failed to build, one row per `(out_path, builder_host)`, written through
+`store_paths.ts`, whatever revision or deployment asked for it:
+
+| Column                  | Holds                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------- |
+| `out_path`              | The system's store path.                                                                  |
+| `builder_host`          | The host it was built on, by its agent's name; the server's own for a build the server ran. |
+| `drv_path`              | Its derivation, when the evaluation named it.                                             |
+| `state`                 | `running`, `succeeded` or `failed`.                                                       |
+| `job_id`                | The build job, or the check that found the path in its host's store; null when the job was pruned or the host's probe found it running. |
+| `error`                 | Why the last attempt failed.                                                              |
+| `attempts`              | Failed attempts since the last success, which the retry back-off counts (`store_path_attempts`, 3). |
+| `started_epoch`, `finished_epoch` | When the last attempt started and ended.                                        |
+
+A Build of a deployment, a switch's build and a cache's Build or Build all write a `running` row for each store path
+they start building (a deployment's evaluated system, a cache's targets as its last check named them), and
+`record_builds` writes how each ended once the job ends: the reported store paths succeeded or failed, and any row the
+job still holds ends as the job did. A cache's check, build or push finding a target in its host's store, and a
+deployment whose host runs its target and builds its own system, write a success that leaves an existing one as it is.
+A success is final: a later failure or a new start leaves it succeeded. A build a newer revision superseded deletes its
+`running` row. Index `system_builds_by_job (job_id)`.
+
+### `cache_entries`
+
+Whether each cache holds each store path's whole closure, one row per `(cache_id, out_path)`:
+
+| Column                  | Holds                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------- |
+| `cache_id`              | The cache.                                                                                |
+| `out_path`              | The store path.                                                                           |
+| `state`                 | `present`, `absent`, `pushing`, `failed` (the last push failed) or `unknown` (the cache server's garbage collection ran since it was present or absent). |
+| `job_id`                | The check, build or push that learnt it, or the push running now.                        |
+| `error`                 | Why the last push failed, while it is `failed`.                                           |
+| `attempts`              | Failed pushes since it was last present, which the retry back-off counts.                |
+| `checked_epoch`         | When it was learnt.                                                                       |
+
+Every report of a cache's check, Build, Build all or push, and a deployment's Build of its cache's kind, writes the
+entry of each target it names (`learn_from_report`): `present` when the cache lacks none of the closure's paths, else
+`absent`; a target whose cache could not be asked is left as it was. A push the cache starts writes `pushing`; one that
+fails, or ends without a report, writes `failed` or `unknown`. A switch that finds the system in the cache writes
+`present` for each cache serving the deployment. Collect now marks every `present` or `absent` entry `unknown` and
+starts a check. The cache page's Tracked targets stay the check's `TargetRow` reading, written from the same report.
+Index `cache_entries_by_path (out_path)`.
+
 ### `job_output`
 
 A job's output as the pieces `append_output` added, each at the character it `start`s at (primary key `(job_id,
@@ -201,8 +247,11 @@ remaining build names, or a job any number under a key naming a job (`job_id`, `
 (`collect_job_ids`). A pass that deleted jobs then nulls every `parent_job_id` and `flake_revisions.seen_by_job_id`
 naming one that is gone. Flake revisions are kept, except abandoned ones first seen before the retention that no kept
 job names (`prune_revisions`), after which any `jobs.revision_id` naming a revision that is gone is nulled and that
-revision's `evaluations` rows are deleted; an `evaluations.job_id` naming a pruned job is nulled. Samples keep
-their own retention.
+revision's `evaluations` rows are deleted; an `evaluations.job_id` naming a pruned job is nulled. `system_builds`
+and `cache_entries` rows learnt before the retention whose store path no kept evaluation names are deleted
+(`prune_store_paths`), except a build or push still running; a path still some revision's system stays known, as
+forgetting it would build or push it again. Their `job_id` naming a pruned job is nulled. Samples keep their own
+retention.
 
 ## Migrations
 

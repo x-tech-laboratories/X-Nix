@@ -234,7 +234,7 @@ export abstract class DeploymentCore {
 
   // The hosts an action builds on, most preferred first, as direct_on says: the switching host, the server, or the hosts
   // of the cache that builds this deployment's system, else its build agents.
-  private direct_agents(): (string | null)[] {
+  direct_agents(): (string | null)[] {
     if (this.settings.direct_on === "host") return [this.agent_for("switch")];
     if (this.settings.direct_on === "server") return [null];
     return this.building_cache()?.cache.settings.hosts ?? this.build_agents();

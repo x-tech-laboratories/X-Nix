@@ -18,7 +18,7 @@ import { clock, collect, current_closure, FakeAgent, generations_result, make_de
 import type { CoverageEntry, DriftEntry } from "../src/server/summaries.ts";
 import { defined } from "./helpers/defined.ts";
 import { before } from "../src/shared/text.ts";
-import type { DeploymentEvaluations } from "../src/shared/api_types.ts";
+import type { CacheEntryView, DeploymentEvaluations, DeploymentTarget } from "../src/shared/api_types.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -168,6 +168,35 @@ describe("/api/deployments", () => {
     expect(answer).toMatchObject({ mode: "revision", target: { commit: "a".repeat(40) }, operation_hash: hash, evaluations: [{ commit: "a".repeat(40), state: "succeeded", out_path: target_closure }] });
     expect((await inject("GET", "/api/deployments/host-deploy/evaluations?limit=1")).json<DeploymentEvaluations>().evaluations).toHaveLength(1);
     expect((await inject("GET", "/api/deployments/missing/evaluations")).statusCode).toBe(404);
+  });
+
+  it("shows what a deployment's target revision has come to, and lists a cache's entries", async () => {
+    const store = new Store(":memory:");
+    const flakes = new Map([["config", flake_settings({ id: "config", url: "github:owner/config" })]]);
+    const cache = new Cache(cache_settings({ id: "fleet", flake: "config", configurations: ["host"], cache_url: "https://cache.example/fleet/", info_url: false }, 0, flakes), {
+      store, agents: new AgentPool("host", new FakeAgent()), now: () => clock.now,
+    });
+    const harness = make_deployment({ flake: "config", configuration: "host", cache_url: "https://cache.example/fleet/" }, { store, flakes, caches: [cache] });
+    const revision = store.upsert_revision({
+      flake_id: "config", commit: "a".repeat(40), nar_hash: null, last_modified_epoch: null, committed_epoch: null, parent_commit: null, seen_by: "read", seen_by_job_id: null,
+    }, clock.now);
+    store.place_revision(revision.id, 1);
+    store.finish_revision_evaluation({ revision_id: revision.id, deployment_id: "host-deploy", operation_hash: harness.deployment.evaluations().operation_hash! }, {
+      state: "succeeded", out_path: target_closure, job_id: null, counted: false, started_epoch: clock.now, finished_epoch: clock.now,
+    });
+    store.finish_system_build(target_closure, "host", { state: "succeeded", job_id: null, started_epoch: clock.now, finished_epoch: clock.now });
+    store.set_cache_entry("fleet", target_closure, "absent", null, clock.now);
+    const { inject } = await start_app(harness, [cache]);
+
+    const target = (await inject("GET", "/api/deployments/host-deploy/target")).json<DeploymentTarget>();
+    expect(target).toMatchObject({
+      revision: { commit: "a".repeat(40) }, evaluation: { out_path: target_closure }, build_hosts: ["host"], builds: [{ builder_host: "host", state: "succeeded" }],
+      caches: [{ cache_id: "fleet", entry: { state: "absent" } }],
+    });
+    expect((await inject("GET", "/api/deployments/missing/target")).statusCode).toBe(404);
+    const entries = (await inject("GET", "/api/caches/fleet/entries?limit=5")).json<CacheEntryView[]>();
+    expect(entries).toMatchObject([{ out_path: target_closure, state: "absent", name: null, revisions: [{ commit: "a".repeat(40), deployment_id: "host-deploy" }] }]);
+    expect((await inject("GET", "/api/caches/nope/entries")).statusCode).toBe(404);
   });
 
   it("lists each deployment with its actions", async () => {

@@ -625,17 +625,42 @@ describe("config", () => {
 
 // ── Push retry ───────────────────────────────────────────────────────────────
 
-describe("a push retry", () => {
+describe("pushing what the cache lacks", () => {
   const partly_pushed = built("Alpha", alpha, 12) + built("Beta", beta, 3, ["/nix/store/dddd-dep"]) + built("kernel", kernel, 1);
 
   it("follows a check that finds a target built here but not fully pushed, pushing it where it was built", async () => {
     const harness = make_cache({ push_command: "attic push fleet" });
     await check(harness, partly_pushed);
     const job = harness.cache.running_job()!;
-    expect([job.kind, job.trigger, job.agent]).toEqual(["push", "retry", row(harness, "Beta").host]);
+    expect([job.kind, job.trigger, job.agent]).toEqual(["push", "revision", row(harness, "Beta").host]);
     expect(job.parent_job_id).toBe(harness.store.jobs({ kind: "check" })[0]!.id);
     expect(job.command).toContain(beta);
-    expect(harness.store.events(harness.cache.id).some((event) => event.message.includes("Push of Beta started again"))).toBe(true);
+    expect(harness.store.cache_entry("fleet", beta)).toMatchObject({ state: "pushing", job_id: job.id });
+    expect(harness.store.cache_entry("fleet", alpha)?.state).toBe("present");
+    expect(harness.store.system_build(beta, "host")).toMatchObject({ state: "succeeded" });
+    expect(harness.store.events(harness.cache.id).some((event) => event.message.startsWith("Push of Beta started: the cache lacks"))).toBe(true);
+  });
+
+  it("keeps a push that succeeded as present, and backs off after one that failed", async () => {
+    const harness = make_cache({ push_command: "attic push fleet" });
+    await check(harness, partly_pushed);
+    harness.agent.end(harness.agent.last_run("cache_push")!, "", 1);
+    await harness.cache.cycle();
+    expect(harness.store.cache_entry("fleet", beta)).toMatchObject({ state: "failed", attempts: 1 });
+    // The cycle after the failure checks rather than pushing again at once.
+    await harness.cache.cycle();
+    expect(harness.cache.running_job()?.kind).toBe("check");
+    harness.agent.end(harness.agent.last_run("cache_check")!, partly_pushed, 0);
+    await harness.cache.cycle();
+    expect(harness.cache.running_job()).toBeNull();
+
+    clock.now += 900;
+    await harness.cache.cycle();
+    const push = harness.cache.running_job()!;
+    expect(push.kind).toBe("push");
+    harness.agent.end(harness.agent.last_run("cache_push")!, built("Beta", beta, 3), 0);
+    await harness.cache.cycle();
+    expect(harness.store.cache_entry("fleet", beta)).toMatchObject({ state: "present", attempts: 0, job_id: push.id });
   });
 
   it("leaves alone a fully pushed cache, an unbuilt target, and a cache without push_command or with retry_push off", async () => {
@@ -650,32 +675,44 @@ describe("a push retry", () => {
       expect(harness.cache.running_job()).toBeNull();
     }
   });
+
+  it("marks every entry unknown after a garbage collection, and checks again at once", async () => {
+    const harness = make_cache({ gc_unit: "atticd-gc.service" });
+    await check(harness, built("Alpha", alpha, 12));
+    expect(harness.store.cache_entry("fleet", alpha)?.state).toBe("present");
+    await harness.cache.collect();
+    harness.agent.end(harness.agent.last_run("systemctl")!, "", 0);
+    await harness.cache.cycle();
+    expect(harness.store.cache_entry("fleet", alpha)?.state).toBe("unknown");
+    expect(harness.cache.running_job()).toMatchObject({ kind: "check", parent_job_id: harness.store.jobs({ kind: "collect" })[0]!.id });
+  });
 });
 
-// ── Building pending targets ─────────────────────────────────────────────────
+// ── Building the cache's own targets ─────────────────────────────────────────
 
-describe("building pending targets", () => {
+describe("building the cache's own targets", () => {
   const unbuilt = (name: string, path: string) => line(name, "target", path) + line(name, "built", 0) + line(name, "own", 1) + line(name, "missing", path);
-  const revision = (rev: string) => line("@flake", "metadata", JSON.stringify({ lastModified: 1, locked: { rev, lastModified: 1 } }));
   const alpha_unbuilt = metadata + unbuilt("Alpha", alpha) + built("Beta", beta, 3) + built("kernel", kernel, 1);
 
-  it("starts Build all, started by pending, when a check finds a target not built", async () => {
+  it("builds a target built nowhere, as its own job named revision, after the check", async () => {
     const harness = make_cache({ build_pending: true });
     await check(harness, alpha_unbuilt);
     const checked = harness.store.jobs({ kind: "check" })[0]!;
-    expect(harness.cache.running_job()).toMatchObject({ kind: "build-all", trigger: "pending", parent_job_id: checked.id });
-    expect(harness.cache.reading()?.checked_by).toBe(checked.id);
-    expect(harness.store.events(harness.cache.id).map((event) => event.message)).toContain("Build all started: Alpha not built from revision 0123456789ab");
+    const job = harness.cache.running_job()!;
+    expect(job).toMatchObject({ kind: "build-target", trigger: "revision", parent_job_id: checked.id });
+    expect(job.command).toContain("nixosConfigurations.\\\"Alpha\\\"");
+    expect(harness.store.system_build(alpha, "host")).toMatchObject({ state: "running", job_id: job.id });
+    expect(harness.store.cache_entry("fleet", alpha)?.state).toBe("absent");
+    expect(harness.store.events(harness.cache.id).map((event) => event.message)).toContain(`Build of Alpha started: ${alpha} is built nowhere the cache pushes from`);
   });
 
-  it("leaves alone failed evaluations, targets only not fully pushed, a frozen fleet, a check without a revision, and build_pending off", async () => {
+  it("leaves alone failed evaluations, targets only not fully pushed, a frozen fleet, and build_pending off", async () => {
     const eval_failed = metadata + line("Alpha", "error", "error: boom") + built("Beta", beta, 3) + built("kernel", kernel, 1);
     const push_pending = metadata + built("Alpha", alpha, 12) + built("Beta", beta, 3, ["/nix/store/dddd-dep"]) + built("kernel", kernel, 1);
     for (const [values, output, frozen] of [
       [{ build_pending: true }, eval_failed, false],
       [{ build_pending: true }, push_pending, false],
       [{ build_pending: true }, alpha_unbuilt, true],
-      [{ build_pending: true }, unbuilt("Alpha", alpha), false],
       [{}, alpha_unbuilt, false],
     ] as const) {
       const harness = make_cache(values);
@@ -685,25 +722,37 @@ describe("building pending targets", () => {
     }
   });
 
-  it("waits while another job runs, such as a push retry", async () => {
+  it("pushes before it builds, one job at a time", async () => {
     const harness = make_cache({ build_pending: true, push_command: "attic push fleet" });
     await check(harness, metadata + unbuilt("Alpha", alpha) + built("Beta", beta, 3, ["/nix/store/dddd-dep"]) + built("kernel", kernel, 1));
-    expect(harness.cache.running_job()).toMatchObject({ kind: "push", trigger: "retry" });
+    expect(harness.cache.running_job()).toMatchObject({ kind: "build-target", trigger: "revision" });
     expect(harness.cache.build_all_refusal()).not.toBeNull();
   });
 
-  it("builds a revision once, so one whose build failed waits for a newer revision", async () => {
+  it("retries a failed build after a back-off, and stops after a few attempts", async () => {
     const harness = make_cache({ build_pending: true });
     await check(harness, alpha_unbuilt);
-    harness.agent.end(harness.agent.last_run('"kind":"cache_build_all"')!, "", 1);
-    await harness.cache.cycle();
-    expect(harness.cache.running_job()).toBeNull();
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      harness.agent.end(harness.agent.last_run("cache_build")!, "", 1);
+      await harness.cache.cycle();
+      expect(harness.store.system_build(alpha, "host")).toMatchObject({ state: "failed", attempts: attempt });
+      // The next cycle checks, as the back-off has not passed.
+      await harness.cache.cycle();
+      harness.agent.end(harness.agent.last_run("cache_check")!, alpha_unbuilt, 0);
+      await harness.cache.cycle();
+      expect(harness.cache.running_job()).toBeNull();
+      clock.now += 900 * 2 ** (attempt - 1);
+      await harness.cache.cycle();
+    }
+    expect(harness.cache.running_job()?.kind).toBe("check");
+  });
 
+  it("does not build a store path another job builds", async () => {
+    const harness = make_cache({ build_pending: true });
+    const other = harness.store.create_job({ deployment_id: "elsewhere", kind: "build", command: "{}", agent: "builder", run_id: "r", trigger: "t", started_epoch: clock.now });
+    harness.store.start_system_build(alpha, "builder", null, other, clock.now);
     await check(harness, alpha_unbuilt);
     expect(harness.cache.running_job()).toBeNull();
-
-    await check(harness, revision("89abcdef0123456789abcdef0123456789abcdef") + unbuilt("Alpha", alpha) + built("Beta", beta, 3) + built("kernel", kernel, 1));
-    expect(harness.cache.running_job()).toMatchObject({ kind: "build-all", trigger: "pending" });
   });
 
   it("names the job that asked for a check as the check's parent, once", async () => {
@@ -715,20 +764,11 @@ describe("building pending targets", () => {
     expect(checked?.parent_job_id).toBe(41);
     expect(harness.cache.running_job()?.parent_job_id).toBe(checked?.id);
 
-    harness.agent.end(harness.agent.last_run('"kind":"cache_build_all"')!, alpha_unbuilt, 0);
+    harness.agent.end(harness.agent.last_run("cache_build")!, built("Alpha", alpha, 1), 0);
     await harness.cache.cycle();
-    // Build all's rows are kept as found by it.
-    expect(harness.cache.reading()?.checked_by).toBe(harness.store.jobs({ kind: "build-all" })[0]!.id);
-    await check(harness, alpha_unbuilt);
+    expect(harness.store.system_build(alpha, "host")?.state).toBe("succeeded");
+    await check(harness, alpha_unbuilt.replace(unbuilt("Alpha", alpha), built("Alpha", alpha, 1)));
     expect(harness.store.jobs({ kind: "check" })[0]?.parent_job_id).toBeNull();
-  });
-
-  it("keeps the daily Build all's slot beside the revision it built", async () => {
-    const harness = make_cache({ build_pending: true, build_at: "04:00" });
-    await check(harness, alpha_unbuilt);
-    expect(harness.store.evaluation<Record<string, unknown>>(harness.cache.id)).toMatchObject({
-      pending_build: "0123456789abcdef0123456789abcdef01234567", scheduled_build: expect.any(Number),
-    });
   });
 });
 

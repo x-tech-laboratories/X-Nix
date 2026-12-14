@@ -215,7 +215,8 @@ export async function nix_services(
     store, github: github_app, warn: (message) => log.warn(message),
     repository: (flake_id) => github_repository(flakes.find((flake) => flake.id === flake_id)?.settings.url ?? "")?.name ?? null,
   });
-  const caches = config.caches.map((cache_settings) => new Cache(cache_settings, { store, agents, revisions }));
+  // Each cache pushes the target systems of the deployments it serves.
+  const caches: Cache[] = config.caches.map((cache_settings) => new Cache(cache_settings, { store, agents, revisions, deployments: (): Deployment[] => deployments }));
   const deployments = config.deployments.map((deployment_settings) => new Deployment(deployment_settings, {
     store, agents, caches, host: hosts.get(deployment_settings.host ?? server_name), check_cache: (cache) => void poller.refresh(cache),
     read_flake: (flake_id) => {

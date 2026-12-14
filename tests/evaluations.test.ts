@@ -12,9 +12,13 @@ import { marker_token_of } from "../src/shared/operations.ts";
 const commit = (letter: string) => letter.repeat(40);
 const flakes = new Map([["config", flake_settings({ id: "config", url: "github:owner/config" })]]);
 
-// A deployment following the declared flake "config", with revisions kept.
+// A deployment following the declared flake "config", with revisions kept. Its systems are built already, so no
+// evaluation here is followed by a build of its system.
 function declared(values: Record<string, unknown> = {}): Harness {
   const store = new Store(":memory:");
+  for (const system of [target_closure, newer_closure]) {
+    store.finish_system_build(system, "host", { state: "succeeded", job_id: null, started_epoch: clock.now, finished_epoch: clock.now });
+  }
   return make_deployment({ flake: "config", configuration: "host", ...values }, { store, flakes, revisions: new RevisionRecorder({ store, now: () => clock.now }) });
 }
 

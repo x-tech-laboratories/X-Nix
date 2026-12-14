@@ -157,6 +157,66 @@ export interface DeploymentEvaluations {
   evaluations: RevisionEvaluationView[];
 }
 
+export const system_build_states = ["running", "succeeded", "failed"] as const;
+export type SystemBuildState = (typeof system_build_states)[number];
+
+// A system built, being built or failed to build on one host, keyed by its store path and that host, whatever revision
+// or deployment asked for it, so two deployments or two revisions with the same system share it.
+export interface SystemBuild {
+  out_path: string;
+  // The host it was built on, by its agent's name; the server's own for a build the server ran.
+  builder_host: string;
+  drv_path: string | null;
+  state: SystemBuildState;
+  // The job that built it, or the check that found it in that host's store; null when the job is gone from the history,
+  // or when the host's probe found it running.
+  job_id: number | null;
+  error: string | null;
+  // The failed attempts at building it there, which the retry back-off counts.
+  attempts: number;
+  started_epoch: number;
+  finished_epoch: number | null;
+}
+
+// "unknown" is an entry the cache server's garbage collection may have removed, until the next check says.
+export const cache_entry_states = ["present", "absent", "pushing", "failed", "unknown"] as const;
+export type CacheEntryState = (typeof cache_entry_states)[number];
+
+// Whether a cache holds a store path's whole closure.
+export interface CacheEntry {
+  cache_id: string;
+  out_path: string;
+  state: CacheEntryState;
+  // The job that learnt it: the check, build or push that found the path present or absent, or the push now running.
+  job_id: number | null;
+  // Why the last push of it failed, while it is failed.
+  error: string | null;
+  // The failed pushes since it was last present, which the retry back-off counts.
+  attempts: number;
+  checked_epoch: number;
+}
+
+// A cache entry as the cache's page lists it: its target's name there, when one of its targets is that path, and the
+// revisions whose evaluations name it, newest first.
+export interface CacheEntryView extends CacheEntry {
+  name: string | null;
+  revisions: { id: number; commit: string; deployment_id: string }[];
+}
+
+// What a deployment's target revision has come to: its evaluation, the builds of its system and each serving cache's
+// entry for it, with what the reconciler does next about it.
+export interface DeploymentTarget {
+  revision: FlakeRevision | null;
+  evaluation: RevisionEvaluation | null;
+  // The hosts the deployment builds on, as direct_on says, most preferred first.
+  build_hosts: string[];
+  builds: SystemBuild[];
+  // One per cache serving the deployment, with no entry when the cache has never been told of the path.
+  caches: { cache_id: string; name: string; entry: CacheEntry | null }[];
+  // What is absent and why it waits, or null when nothing is.
+  absence: { kind: "build" | "push" | "none"; note: string };
+}
+
 // One target a build job built, or tried to.
 export interface BuildRecord {
   id: number;

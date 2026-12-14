@@ -98,6 +98,7 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | `POST /api/deployments/:id/rollback`           | `{ generation, reason }`.                                       |
 | `GET /api/deployments/:id/closure`             | `?which=current|target` or `?generation=n`: the closure graph.  |
 | `GET /api/deployments/:id/events`              | The deployment's events.                                        |
+| `GET /api/deployments/:id/target`              | What its target revision has come to (`DeploymentTarget`): the revision, its evaluation, the hosts it builds on, every host's build of the system (`system_builds`), each serving cache's entry for it (`cache_entries`), and what is absent now (`build`, `push` or `none`) with why it waits. |
 | `GET /api/deployments/:id/evaluations`         | `?limit=`: its evaluations per revision (`DeploymentEvaluations`), the latest started first, with its target revision, the operation hash it evaluates with and whether it is due by absence (`revision`) or every `eval_interval` (`interval`). |
 | `GET /api/drift`                               | Each deployment's drift: `state`, running and target system, since when. |
 
@@ -127,6 +128,7 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | `POST /api/caches/:id/refresh`                 | Checks now.                                |
 | `POST /api/caches/:id/build-all`               | Starts Build all.                          |
 | `POST /api/caches/:id/targets/:name/:action`   | `build` or `push` one target.              |
+| `GET /api/caches/:id/entries`                  | `?limit=` (200, at most 1000): the cache's entries per store path (`CacheEntryView`), the latest checked first, each with its target's name and the revisions whose evaluations name it. |
 | `GET /api/caches/:id/events`                   | The cache's events.                        |
 | `GET /api/coverage`                            | Each cache's targets with `state` (pushed, partly_pushed, not_built, eval_failed, unchecked) and counts. |
 
