@@ -97,6 +97,7 @@ programs with argument vectors through `src/agent/programs.ts`.
 | `freeze_runs`  | Freezes or thaws runs, with the Nix daemon processes building for them.    | Force start        |
 | `closure_diff` | `nix store diff-closures`, closure sizes, and `nix-diff` when no package changed, between marker lines. | Switch preview |
 | `remote_heads` | Where each Git remote's refs point, via `git ls-remote`.                   | Flake input check  |
+| `tend_pull_request` | Brings an update's open pull request up to date with its base, sets it to merge, or closes it once its checks fail or it conflicts. | Flake cycle |
 | `programs`     | Runs a list of programs, stopping at the first failure.                    | Many: metadata, reboot, next boot, closure sizes, collection |
 | `wake`         | Sends a magic packet with `wakeonlan`.                                     | Wake via another host |
 | `confirm_switch`  | Touches the confirmation file in a guarded switch's watch folder.        | Guarded switch     |

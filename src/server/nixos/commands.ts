@@ -7,7 +7,7 @@ import type { RunResult } from "../agents/agent.ts";
 import type { DeploymentSettings, FlakeSettings } from "../config.ts";
 import {
   accepted_prefix, eval_mark, is_derivation, is_store_path, marker_words, type Argv, type BuildOperation, type CacheHoldsOperation, type EvaluateOperation, type Operation, type RemoteHeadsOperation,
-  type Step, type TimedOperation, type UpdateCheck,
+  type Step, type TendPullRequestOperation, type TimedOperation, type UpdateCheck, type UpdatePullRequest,
 } from "../../shared/operations.ts";
 import { github_repository, local_path, refs_to_ask, type InputRemote } from "./flake.ts";
 import { split_once } from "../../shared/text.ts";
@@ -134,9 +134,24 @@ function untimed_update_operation(settings: FlakeSettings, attributes: string[])
   return with_access_tokens(settings, {
     kind: "github_update", nix: nix(settings), ssh_url: repository.ssh_url, branch: repository.branch, ssh_key: settings.push_ssh_key!,
     author_name: name.trim(), author_email: email.replace(/>\s*$/, "").trim(), message: settings.commit_message, check,
-    pull_request: settings.land_update === "pull_request" ? { repository: repository.name, head: update_branch, token_file: settings.access_tokens_file, app: settings.github_app, merge: settings.merge_pull_request } : null,
+    pull_request: settings.land_update === "pull_request" ? update_pull_request(settings) : null,
     signing_key: settings.commit_signing_key,
   });
+}
+
+// Where a github: flake's update pull request goes and what opens it.
+function update_pull_request(settings: FlakeSettings): UpdatePullRequest {
+  return { repository: github_repository(settings.url)!.name, head: update_branch, token_file: settings.access_tokens_file, app: settings.github_app, merge: settings.merge_pull_request };
+}
+
+// Whether the flake's update pull request is one X-Nix merges itself, and so looks after until it does.
+export function tends_pull_request(settings: FlakeSettings): boolean {
+  return pushes_to_github(settings) && settings.land_update === "pull_request" && settings.merge_pull_request !== null;
+}
+
+// Looks after the flake's open update pull request: up to date with its base, set to merge, or closed once it fails.
+export function tend_pull_request_operation(settings: FlakeSettings): TendPullRequestOperation {
+  return { kind: "tend_pull_request", pull_request: update_pull_request(settings) };
 }
 
 // ── Build ────────────────────────────────────────────────────────────────────

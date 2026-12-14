@@ -184,6 +184,73 @@ describe("the update", () => {
   });
 });
 
+// ── Pull request upkeep ──────────────────────────────────────────────────────
+
+describe("the update's pull request", () => {
+  const merging = { url: "github:owner/config", push_ssh_key: "/var/lib/x-nix/deploy_key", land_update: "pull_request", access_tokens_file: "/etc/x-nix/tokens.conf", merge_pull_request: "squash", input_check_interval: null };
+  const tended = (action: string, reason: string | null = null) => result(0, `${JSON.stringify({ action, number: 9, url: "https://github.com/owner/config/pull/9", reason })}\n`);
+
+  it("is looked after each cycle only when X-Nix merges it itself", async () => {
+    const tending = make_flake(merging);
+    await tending.flake.cycle();
+    expect(tending.agent.operations.some((operation) => operation.kind === "tend_pull_request")).toBe(true);
+
+    const by_hand = make_flake({ ...merging, merge_pull_request: undefined });
+    await by_hand.flake.cycle();
+    expect(by_hand.agent.operations.some((operation) => operation.kind === "tend_pull_request")).toBe(false);
+  });
+
+  it("logs bringing it up to date", async () => {
+    const { flake, agent, store } = make_flake(merging);
+    agent.answers.unshift(["tend_pull_request", tended("updated", "the base branch moved past it")]);
+    await flake.cycle();
+    expect(store.events("config").some((event) => event.message === "Brought pull request #9 up to date with its base branch")).toBe(true);
+  });
+
+  it("updates afresh once interval has passed after it was closed", async () => {
+    const { flake, agent, store, pass } = make_flake(merging);
+    agent.answers.unshift(["tend_pull_request", tended("closed", "its checks failed")]);
+
+    await flake.cycle();
+    expect(store.events("config").some((event) => event.message === "Closed pull request #9 because its checks failed; updating again in 1 hour")).toBe(true);
+    agent.answers.shift();
+    await flake.cycle();
+    expect(flake.running_job()).toBeNull();
+
+    pass(3600);
+    await flake.cycle();
+    expect(flake.running_job()).toMatchObject({ kind: "update", trigger: "retry after its pull request closed" });
+    expect(flake.state().retry_update_epoch).toBeNull();
+  });
+
+  it("logs merging it", async () => {
+    const { flake, agent, store } = make_flake(merging);
+    agent.answers.unshift(["tend_pull_request", tended("merged")]);
+    await flake.cycle();
+    expect(store.events("config").some((event) => event.message === "Merged pull request #9")).toBe(true);
+  });
+
+  it("logs a failing look once, and again once it works", async () => {
+    const { flake, agent, store } = make_flake(merging);
+    agent.answers.unshift(["tend_pull_request", result(0, "not json\n")]);
+    await flake.cycle();
+    agent.answers.shift();
+    agent.answers.unshift(["tend_pull_request", tended("waiting")]);
+    await flake.cycle();
+    expect(store.events("config").map((event) => event.message)).toEqual(expect.arrayContaining([
+      "Could not look after the update's pull request: not json", "Looking after the update's pull request works again",
+    ]));
+  });
+
+  it("logs a failing look once", async () => {
+    const { flake, agent, store } = make_flake(merging);
+    agent.answers.unshift(["tend_pull_request", result(1, "", "GitHub did not list the open pull requests: 401")]);
+    await flake.cycle();
+    await flake.cycle();
+    expect(store.events("config").filter((event) => event.message.startsWith("Could not look after the update's pull request"))).toHaveLength(1);
+  });
+});
+
 // ── Input check ──────────────────────────────────────────────────────────────
 
 describe("the input check", () => {

@@ -12,7 +12,7 @@ import { checks_programs, is_active, operation_refusal, policy_refused_exit_code
 import { sudo_refusal } from "../sudo_groups.ts";
 import { boot_probe } from "./boot.ts";
 import { cache_build, cache_build_all, cache_check, cache_push } from "./cache.ts";
-import { build, cache_holds, closure_diff, evaluate, github_update, local_update } from "./deploy.ts";
+import { build, cache_holds, closure_diff, evaluate, github_update, local_update, tend_pull_request } from "./deploy.ts";
 import { derivations } from "./derivations.ts";
 import { freeze_runs } from "./freeze.ts";
 import { install, media } from "./provision.ts";
@@ -71,6 +71,7 @@ async function perform_operation(context: Context, operation: Operation): Promis
     case "cache_build_all": return cache_build_all(context, operation);
     case "install": return install(context, operation);
     case "media": return media(context, operation);
+    case "tend_pull_request": return tend_pull_request(context, operation);
   }
 }
 

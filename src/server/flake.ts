@@ -16,9 +16,9 @@ import type { AgentPool } from "./agents/agent.ts";
 import { level_of_status, worse, type FlakeSettings, type Status } from "./config.ts";
 import { fleet_frozen } from "./fleet_freeze.ts";
 import { due_slot } from "./schedule.ts";
-import type { RemoteHeads } from "../shared/operations.ts";
+import type { RemoteHeads, TendedPullRequest } from "../shared/operations.ts";
 import { clip, last_output_line } from "../shared/text.ts";
-import { can_update, metadata_operation, remote_heads_operation, update_operation } from "./nixos/commands.ts";
+import { can_update, metadata_operation, remote_heads_operation, tend_pull_request_operation, tends_pull_request, update_operation } from "./nixos/commands.ts";
 import { parse_metadata, resolve_ref, short_revision, type LockedInput } from "./nixos/flake.ts";
 import { follow_job, launch_job, record_failed_job, type LaunchRequest, type Launched } from "./runs.ts";
 import type { Job, Store } from "./store.ts";
@@ -37,6 +37,10 @@ export interface FlakeState {
   input_heads_tried?: Record<string, string>;
   // Why the last check of the inputs failed, so one failure is logged once.
   input_check_error?: string | null;
+  // When to update again, after X-Nix closed the update's pull request; null or absent when none is due.
+  retry_update_epoch?: number | null;
+  // Why the last look after the update's pull request failed, so one failure is logged once.
+  tend_error?: string | null;
 }
 
 export interface FlakeActionOutcome {
@@ -138,9 +142,11 @@ export class Flake {
       if (job !== null) return this.poll_job(job);
       const slot = this.update_due();
       if (slot !== null) return this.launch_scheduled(slot);
+      if (this.retry_due()) return this.retry_update();
       if ((options.force_eval || this.read_due()) && (await this.read())) this.on_updated(this);
       // A frozen fleet asks no remote, so an input that moved meanwhile starts its update once the fleet thaws.
       if (this.checks_inputs() && fleet_frozen(this.store) === null) await this.check_inputs();
+      if (tends_pull_request(this.settings) && this.running_job() === null) await this.tend_pull_request();
     });
   }
 
@@ -272,6 +278,43 @@ export class Flake {
     else this.store.add_event(this.id, this.now(), "info", "Checking the inputs works again");
   }
 
+  // ── Pull request upkeep ──────────────────────────────────────────────────
+
+  // Looks after the update's open pull request each cycle: brings it up to date with its base, sets it to merge, or
+  // closes it once its checks fail or it conflicts, and then updates afresh once `interval` has passed.
+  private async tend_pull_request(): Promise<void> {
+    const result = await this.agents.get(this.settings.host).run(tend_pull_request_operation(this.settings), { timeout_in_seconds: this.settings.timeout });
+    const tended = result.exit_code === 0 ? parse_tended(result.stdout) : null;
+    if (tended === null) return this.note_tend_error(clip(result.stderr || result.stdout, 400) || `Looking after the pull request exited ${result.exit_code}`);
+    this.note_tend_error(null);
+    const pull = `pull request #${tended.number}`;
+    if (tended.action === "updated") this.store.add_event(this.id, this.now(), "info", `Brought ${pull} up to date with its base branch`);
+    if (tended.action === "merged") this.store.add_event(this.id, this.now(), "info", `Merged ${pull}`);
+    if (tended.action !== "closed") return;
+    const retry = this.now() + this.settings.interval;
+    this.store.save_evaluation(this.id, { ...this.state(), retry_update_epoch: retry });
+    this.store.add_event(this.id, this.now(), "warning", `Closed ${pull} because ${tended.reason}; updating again in ${format_duration(this.settings.interval)}`);
+  }
+
+  private retry_due(): boolean {
+    const retry = this.state().retry_update_epoch ?? null;
+    return retry !== null && this.now() >= retry;
+  }
+
+  private async retry_update(): Promise<void> {
+    this.store.save_evaluation(this.id, { ...this.state(), retry_update_epoch: null });
+    await this.start_update("retry after its pull request closed", true);
+  }
+
+  // Logs a failure to look after the pull request once, and once more when it works again.
+  private note_tend_error(error: string | null): void {
+    const state = this.state();
+    if ((state.tend_error ?? null) === error) return;
+    this.store.save_evaluation(this.id, { ...state, tend_error: error });
+    if (error !== null) this.store.add_event(this.id, this.now(), "warning", `Could not look after the update's pull request: ${error}`);
+    else this.store.add_event(this.id, this.now(), "info", "Looking after the update's pull request works again");
+  }
+
   // ── Daily update ─────────────────────────────────────────────────────────
 
   // The latest daily slot when it is newer than the one last handled; a schedule seen for the first time starts at its next slot.
@@ -365,6 +408,23 @@ function parse_heads(raw: string): RemoteHeads[] | null {
     // Output that is not JSON reads as no heads.
     return null;
   }
+}
+
+// The last line of the agent's answer, read as what it did to the pull request; null when it is not one.
+function parse_tended(raw: string): TendedPullRequest | null {
+  try {
+    const value: unknown = JSON.parse(raw.trim().split("\n").at(-1) ?? "");
+    return is_tended(value) ? value : null;
+  } catch {
+    // Output that is not JSON reads as no answer.
+    return null;
+  }
+}
+
+const tended_actions = ["none", "waiting", "updated", "merged", "closed"];
+
+function is_tended(value: unknown): value is TendedPullRequest {
+  return typeof value === "object" && value !== null && tended_actions.includes(String((value as { action?: unknown }).action));
 }
 
 const is_remote_heads = shape<RemoteHeads>({ exit_code: is_number, heads: record_of(is_string), error: is_string });
