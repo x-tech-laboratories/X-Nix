@@ -17,7 +17,7 @@ import { derivations } from "./derivations.ts";
 import { freeze_runs } from "./freeze.ts";
 import { install, media } from "./provision.ts";
 import { cache_storage, generations, locate, piece, probe, products, remote_heads, store_probe } from "./reads.ts";
-import { confirm_switch, signal_rollback, switch_system } from "./switch.ts";
+import { confirm_switch, signal_rollback, stop_switch, switch_system } from "./switch.ts";
 
 // ── Performing ───────────────────────────────────────────────────────────────
 
@@ -67,6 +67,7 @@ async function perform_operation(context: Context, operation: Operation): Promis
     case "local_update": return local_update(context, operation);
     case "confirm_switch": return confirm_switch(context, operation);
     case "signal_rollback": return signal_rollback(context, operation);
+    case "stop_switch": return stop_switch(context, operation);
     case "cache_check": return cache_check(context, operation);
     case "cache_build": return cache_build(context, operation);
     case "cache_push": return cache_push(context, operation);

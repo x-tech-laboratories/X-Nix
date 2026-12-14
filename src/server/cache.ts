@@ -42,7 +42,7 @@ import type { Job, JobKind, JobWithOutput, Store } from "./store.ts";
 import { build_host_gate } from "./deployment/build_gate.ts";
 import { serving_caches, target_system } from "./deployment/absences.ts";
 import type { DeploymentCore } from "./deployment/core.ts";
-import { job_host, learn_from_report, note_builds_started, push_retry_in_seconds, retry_due, running_build_of } from "./store_paths.ts";
+import { job_host, learn_from_report, note_builds_started, push_retry_in_seconds, retry_at, retry_due, running_build_of } from "./store_paths.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -94,6 +94,8 @@ const action_words: Record<CacheActionId, string> = { build: "Build", push: "Pus
 interface CacheMemory {
   scheduled_build?: number;
   storage_error?: string | null;
+  // When the last check started, from which `interval` counts to the next one.
+  check_epoch?: number;
 }
 
 // ── Cache ────────────────────────────────────────────────────────────────────
@@ -113,6 +115,8 @@ export class Cache {
   private readonly superseding_noted = new Map<number, string>();
   // The job whose end asked for the next check, such as a flake update, which that check names as its parent.
   private check_cause: number | null = null;
+  // Whether something asked for a check before `interval` has passed, such as a new revision or a person.
+  private check_asked = false;
 
   constructor(settings: CacheSettings, options: CacheOptions) {
     this.settings = settings;
@@ -145,14 +149,38 @@ export class Cache {
     return this.agents.pick(this.settings.hosts, wake);
   }
 
-  // Has the next check name the job whose end asked for it as its parent; a later ask without one leaves it in place.
+  // Asks for a check on the next cycle, naming the job whose end asked for it as its parent; a later ask without one
+  // leaves that in place.
   request_check(cause: number | null): void {
+    this.check_asked = true;
     if (cause !== null) this.check_cause = cause;
   }
 
   // Whether the cache is waiting on a long run, so the poller looks again sooner.
   busy(): boolean {
     return this.running_job() !== null;
+  }
+
+  // How long the cache waits for its next idle cycle: until its next check is due, the slow resync that finds what a
+  // garbage collection behind X-Nix's back removed, or sooner when a failed push is tried again then. Everything else
+  // a cache does follows events (see events.ts).
+  idle_interval(): number {
+    const now = this.now();
+    const checked = this.remembered().check_epoch;
+    let wait = checked === undefined ? this.settings.interval : checked + this.settings.interval - now;
+    for (const entry of this.store.cache_entries(this.id, 1000)) {
+      const at = entry.state !== "present" && entry.attempts > 0 ? retry_at(entry.attempts, entry.checked_epoch, push_retry_in_seconds) : null;
+      // A retry due already is for the next cycle to take, which a nudge or this timer brings.
+      if (at !== null && at > now) wait = Math.min(wait, at - now);
+    }
+    return Math.max(1, Math.min(this.settings.interval, wait));
+  }
+
+  // Whether the next idle cycle checks the cache: once `interval` has passed since the last check, or when asked.
+  private check_due(asked: boolean): boolean {
+    if (asked || this.check_asked) return true;
+    const checked = this.remembered().check_epoch;
+    return checked === undefined || this.now() - checked >= this.settings.interval;
   }
 
   // The cache's entries, the latest checked first, each with the target it is, as the last check named it, and the
@@ -195,15 +223,16 @@ export class Cache {
   // ── Cycle ────────────────────────────────────────────────────────────────
 
   // Follows the running job, or starts a daily Build all that is due, else the push or build an absence asks for, else a
-  // check, and reads the cache server's endpoints beside it.
-  cycle(): Promise<void> {
+  // check when one is due or asked for (a person's refresh asks), and reads the cache server's endpoints beside it.
+  cycle(options: { force_eval?: boolean } = {}): Promise<void> {
     return this.serial(async () => {
       await this.supersede_jobs();
       const running = this.running_job();
       const slot = running === null ? this.build_due() : null;
+      const asked = options.force_eval === true;
       const work = running !== null ? this.poll_job(running)
         : slot !== null ? this.launch_scheduled(slot)
-          : this.resolve_absences().then((started) => (started ? undefined : this.launch_check()));
+          : this.resolve_absences().then((started) => (started || !this.check_due(asked) ? undefined : this.launch_check()));
       await Promise.all([work, this.probe_server()]);
     });
   }
@@ -295,6 +324,8 @@ export class Cache {
   private async launch_check(): Promise<void> {
     const cause = this.check_cause;
     this.check_cause = null;
+    this.check_asked = false;
+    this.remember({ check_epoch: this.now() });
     const launched = await this.launch("check", check_operation(this.settings), undefined, undefined, cause);
     if (launched.job_id === null) this.save_unavailable(`Could not start the check: ${launched.error}`);
   }
@@ -394,7 +425,7 @@ export class Cache {
   }
 
   // The hosts the cache builds and pushes on, by name.
-  private host_names(): string[] {
+  host_names(): string[] {
     return this.settings.hosts.length === 0 ? [this.agents.own_host] : this.settings.hosts;
   }
 

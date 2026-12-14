@@ -28,13 +28,6 @@ section on Settings, through X-App's `plugins`, `plugin_folder` and `server/plug
 
 ## Deployments
 
-### Drive everything from flake revisions
-
-Replace the owners' timers with a reconciler keyed on flake revisions: keep every revision, evaluate each deployment
-once per revision, build and cache per store path, deploy hosts that are behind the newest revision, and supersede by
-revision, all started by events rather than polling. The design and its steps are in
-[Revision-driven reconciliation](/developer/revisions/); steps 1 to 5 are built.
-
 ### Build the evaluated derivation more often
 
 A Build reuses the derivation its evaluation found only for a flake fixed at a commit, and only when a host evaluated

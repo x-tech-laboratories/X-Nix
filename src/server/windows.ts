@@ -72,6 +72,15 @@ export function next_opening(windows: MaintenanceWindow[], epoch: number, time_z
   return best === null ? null : { day: best.day, minute: best.minute };
 }
 
+// The moment the next window opens after a moment, to the minute, or null without windows.
+export function next_opening_epoch(windows: MaintenanceWindow[], epoch: number, time_zone: string | null): number | null {
+  const opening = next_opening(windows, epoch, time_zone);
+  if (opening === null) return null;
+  const { day, minute } = wall_clock(epoch, time_zone);
+  const wait = (opening.day * minutes_in_day + opening.minute - (day * minutes_in_day + minute) + minutes_in_week) % minutes_in_week || minutes_in_week;
+  return epoch - (epoch % 60) + wait * 60;
+}
+
 function clock_text(minute: number): string {
   return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
 }

@@ -20,7 +20,9 @@ Defaults that changed, and the line that keeps the earlier behaviour:
 
 ## Drift
 
-Every `interval` X-Nix reads the host's running system, booted system, generation and NixOS version. It evaluates
+X-Nix reads the host's running system, booted system, generation and NixOS version whenever anything happens to the
+deployment (a new revision, one of its jobs ending, its agent connecting), and every `interval` besides, which finds a
+system switched by hand. It evaluates
 `<flake>#nixosConfigurations.<configuration>.config.system.build.toplevel` once per revision of the flake (below) and
 compares the two store paths:
 
@@ -130,8 +132,7 @@ fleet's say. Each window is an object of `days`, every day when left out, and th
 
 A window whose `to` is before its `from` runs past midnight, belonging to the day it opens, and one whose `to` is its
 `from` lasts the whole day. Times are read on the server's clock, or in the fleet's `time_zone`, and keep their local
-hours across summer time. A deployment checks every `interval`, so a switch starts within one interval of its window
-opening. The windows limit only switches a deployment makes by itself: a person, a fleet run and the host's own pull
+hours across summer time. A deployment waiting for its window wakes when it opens, so the switch starts then. The windows limit only switches a deployment makes by itself: a person, a fleet run and the host's own pull
 switches are not held. A switch that began building inside a window runs on if the window closes while it builds.
 
 ## Superseded jobs
@@ -145,12 +146,16 @@ still running at an older one, so the new revision lands without waiting for it:
   of a system that did not change, or one another deployment still targets, runs on to its end, and so does one whose
   new evaluation failed. Nothing starts the stopped Build again; the deployment builds the new revision's system as
   soon as that revision is evaluated, as it always does.
-- a switch an automatic switch or a fleet run started, while it is still building or waiting for its system to reach
-  the cache, is stopped once the new revision's evaluation names another system. A fleet run counts its host as
+- a switch an automatic switch or a fleet run started, while it is still building elsewhere, waiting for its system
+  to reach the cache, or, on the host itself, still in its build phase (its policy and pre-switch checks and its fetch
+  or build), is stopped once the new revision's evaluation names another system. A fleet run counts its host as
   skipped, not failed.
 
-A switch whose own run has started (it may already be activating) always runs to its end, and so does any switch
-someone asked for; the host is then simply behind the new revision. A pinned deployment is never superseded. A stopped
+A switch on the host is stopped through the host's agent: before it changes anything on the host (sets the next boot,
+starts its watchdog or activates), the switch takes a gate the agent keeps for it, and a stop that takes the gate first
+keeps it from going on, while a stop that comes after is refused. So a stopped switch never leaves the host halfway
+between two systems. A switch past its build phase (it may already be activating), one run by an agent too old to have
+the gate, and any switch someone asked for always run to their end; the host is then simply behind the new revision. A pinned deployment is never superseded. A stopped
 job ends as "Superseded by revision …", not as a failure, and its page links the revision that stopped it. With
 `cancel_superseded` off nothing is stopped, but a new revision is still evaluated beside a running Build.
 
@@ -382,7 +387,7 @@ named `configuration`; a switch to a `target_host` always switches.
 | `host`              | the server's own host             | The host that is read, rebooted, and by default runs every job.      |
 | `flake`             | `/etc/nixos`                      | The id of a flake under `flakes`, or a flake reference of its own.   |
 | `configuration`     | the host's hostname               | The `nixosConfigurations` attribute.                                 |
-| `interval`          | `5m`                              | How often the host is read.                                          |
+| `interval`          | `5m`                              | How often the host is read when nothing else happens: the slow resync that finds a system switched by hand. |
 | `eval_interval`     | `1h`                              | How often a deployment with no declared flake, or a `path:` flake, evaluates as a slow resync; a declared flake's deployments evaluate once per revision instead. |
 | `retry_interval`    | `15m`                             | How soon a failed evaluation is tried again; a revision's evaluation doubles it after each failure and stops after three. |
 | `eval_timeout`      | `10m`                             | How long an evaluation may run.                                      |

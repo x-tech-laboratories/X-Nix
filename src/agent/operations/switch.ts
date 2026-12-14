@@ -3,6 +3,11 @@
 // switch or to have it rolled back. A guarded switch ends once its watchdog gives an outcome, even while the activation
 // hangs, and with close_nix_lock_holders it stops what keeps the activation from the Nix store database. A switch whose
 // new system changes a part that cannot be swapped while running sets it for the next boot instead.
+//
+// A switch whose run has a marker token first says it is in its build phase, then, once its checks and its fetch or
+// build are done and before it changes anything on the host, takes its gate: a file made with O_EXCL. X-Nix stops a
+// switch a newer revision superseded by taking the gate first (stop_switch), which only works while the switch has not
+// taken it, so a stop either comes before the switch begins to change the host or is refused; it never lands halfway.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -16,8 +21,8 @@ import { fileURLToPath } from "node:url";
 import { descendants, lock_file_id, lock_holders, read_locks, read_processes, show_holders, type ProcessInfo } from "@x-tech-laboratories/x-app-agent/stalls";
 
 import {
-  is_store_path, one_line, shared_watch_folder_parent, show_argv, stall_mark, switch_mark, watch_folder, watch_folder_prefix, watch_folders_parent, type ConfirmSwitchOperation, type DeferPart,
-  type SignalRollbackOperation, type SwitchDefer, type SwitchOperation, type SwitchSource, type SwitchWatch, toplevel,
+  is_store_path, one_line, shared_watch_folder_parent, show_argv, stall_mark, switch_gate, switch_mark, watch_folder, watch_folder_prefix, watch_folders_parent, type ConfirmSwitchOperation,
+  type DeferPart, type SignalRollbackOperation, type StopSwitchOperation, type SwitchDefer, type SwitchOperation, type SwitchSource, type SwitchWatch, toplevel,
 } from "../../shared/operations.ts";
 import { chosen_commands, sent_commands, type ChosenCommand } from "../host_commands.ts";
 import {
@@ -69,6 +74,12 @@ export async function switch_system(
   const mark = (words: string) => context.out.write(`${marker(context, switch_mark)} ${one_line(words)}\n`);
   const say = (line: string) => context.out.write(`${line}\n`);
 
+  // Until the switch takes its gate, just before it begins to change the host, X-Nix may stop it (stop_switch): the
+  // build phase covers the policy's checks, the pre-switch checks and the fetch or build, which change nothing the host
+  // runs. Only a run with a marker token has a gate, and says so with this first phase.
+  const gate = context.marker_token ? switch_gate(context.marker_token) : null;
+  if (gate !== null) mark("phase build");
+
   // A switch the host's policy leaves out changes nothing.
   const policy = context.policy;
   if (policy !== undefined && is_active(policy)) {
@@ -111,6 +122,13 @@ export async function switch_system(
 
   const defer = operation.defer ?? null;
   const changed = defer === null ? [] : await changed_parts(context, defer);
+
+  // From here on the switch changes the host, so it takes its gate first; a stop that took it before ends it here.
+  const stopped_before = gate === null ? null : take_gate(gate, "committed");
+  if (stopped_before !== null) {
+    mark(`refused ${stopped_before}`);
+    return 3;
+  }
   if (defer !== null && changed.length > 0) {
     const reason = `The new system changes ${changed.join(", ")}, so it starts at the next boot`;
     say(reason);
@@ -335,16 +353,7 @@ async function health_checks(context: Context, watch: SwitchWatch, checks: Chose
 // Clears the folders of switches whose run died long ago, makes this switch's folder, notes the previous system, and
 // starts the watchdog in a unit of its own when runs are units, or else in a session of its own.
 function start_watchdog(watch: SwitchWatch, folder: string, look_interval_in_milliseconds: number): void {
-  const parent = watch_folders_parent();
-  mkdirSync(parent, { recursive: true, mode: 0o700 });
-  for (const name of readdirSync(parent)) {
-    if (!name.startsWith(watch_folder_prefix)) continue;
-    try {
-      if (Date.now() - statSync(join(parent, name)).mtimeMs > stale_folder_in_milliseconds) rmSync(join(parent, name), { recursive: true, force: true });
-    } catch {
-      // Another switch's folder, gone already or not ours to clear.
-    }
-  }
+  clear_stale_switch_files();
   mkdirSync(folder, { mode: 0o700 });
   writeFileSync(join(folder, watch_files.previous_system), `${real("/run/current-system") ?? ""}\n`);
   writeFileSync(join(folder, watch_files.previous_profile), `${link_target(system_profile) ?? ""}\n`);
@@ -366,6 +375,59 @@ function start_watchdog(watch: SwitchWatch, folder: string, look_interval_in_mil
   } finally {
     closeSync(output);
   }
+}
+
+// Makes the folder switches keep their files in, and clears the folders and gates of switches whose run died long ago.
+function clear_stale_switch_files(): void {
+  const parent = watch_folders_parent();
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  for (const name of readdirSync(parent)) {
+    if (!name.startsWith(watch_folder_prefix)) continue;
+    try {
+      if (Date.now() - statSync(join(parent, name)).mtimeMs > stale_folder_in_milliseconds) rmSync(join(parent, name), { recursive: true, force: true });
+    } catch {
+      // Another switch's folder, gone already or not ours to clear.
+    }
+  }
+}
+
+// ── The gate ─────────────────────────────────────────────────────────────────
+
+// The words a stop leaves in a switch's gate, before its reason.
+const cancelled_word = "cancelled";
+
+// Makes the switch's gate with these words unless it exists, answering null when this call made it, or the reason a
+// stop left in it when the stop made it first. Made with O_EXCL, so of a switch and a stop that race, exactly one makes
+// it, and the other reads what the first wrote.
+function take_gate(gate: string, words: string): string | null {
+  clear_stale_switch_files();
+  try {
+    writeFileSync(gate, `${words}\n`, { flag: "wx", mode: 0o600 });
+    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  const kept = read_file(gate).trim();
+  if (!kept.startsWith(cancelled_word)) return null;
+  return kept.slice(cancelled_word.length).trim() || "X-Nix stopped the switch before it began to change the host";
+}
+
+// Stops a switch before it begins to change the host: takes its gate first, or refuses once the switch has taken it.
+export async function stop_switch(context: Context, operation: StopSwitchOperation): Promise<number> {
+  const gate = switch_gate(operation.token);
+  const reason = one_line(operation.reason).trim() || "X-Nix stopped the switch before it began to change the host";
+  const first = take_gate(gate, `${cancelled_word} ${reason}`);
+  // Made here, or made by an earlier stop: either way the switch never begins.
+  if (first === null && read_file(gate).trim().startsWith(cancelled_word)) {
+    context.out.write("The switch will not begin to change the host\n");
+    return 0;
+  }
+  if (first !== null) {
+    context.out.write("The switch was stopped already\n");
+    return 0;
+  }
+  context.err.write("The switch has begun to change the host, so it is not stopped");
+  return 1;
 }
 
 // The command that starts a switch's watchdog as `x-nix-watchdog-<token>.service`, running as the agent's user with the

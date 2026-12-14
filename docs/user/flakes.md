@@ -19,7 +19,9 @@ Defaults that changed, and the line that keeps the earlier behaviour:
 
 ## Reading
 
-Every `interval` the flake's host reads `nix flake metadata`, and the Flakes page shows its revision, when it last
+The flake's host reads `nix flake metadata` at once when the head watch or a push says its branch moved, after each
+update, and otherwise once `interval` has passed since the last read, which finds a new revision without the GitHub App
+or a webhook. The Flakes page shows its revision, when it last
 changed, and each locked input with its age. With `max_input_age`, the flake warns once its oldest input is older than
 that; a deployment's `auto_switch_max_input_age` also holds its automatic switches at such a lock.
 
@@ -224,7 +226,7 @@ services.x-nix.flakes.fleet = {
 | `name`                 | the id                        | What the page calls it.                                    |
 | `url`                  | required                      | The flake reference, such as `github:owner/config` or `/etc/nixos`. |
 | `host`                 | the server's own host         | The host that reads and updates it; a local checkout's own host. |
-| `interval`             | `1h`                          | How often its metadata is read.                            |
+| `interval`             | `1h`                          | How long after the last read its metadata is read again when nothing announced a move. |
 | `timeout`              | `2m`                          | How long one read may take.                                |
 | `update_timeout`       | `2h`                          | How long an update may run.                                |
 | `job_poll`             | `30s`                         | How often a running update is read. New output and the run's end are read at once.                        |

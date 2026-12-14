@@ -22,6 +22,7 @@ type ServerKey = ReturnType<typeof read_server_key>;
 import { Cache } from "./cache.ts";
 import { host_lookups, parse_config, read_config_file, type Config } from "./config.ts";
 import { Deployment } from "./deployment.ts";
+import { Events } from "./events.ts";
 import type { UnknownSystem } from "./deployment/core.ts";
 import { Fleet } from "./fleet.ts";
 import { Flake } from "./flake.ts";
@@ -35,7 +36,7 @@ import { RunNudges } from "./run_nudges.ts";
 import { github_repository } from "./nixos/flake.ts";
 import { RevisionRecorder } from "./revisions.ts";
 import { Provisioner } from "./provisioning.ts";
-import { deploys_to, record_pulls } from "./pull_reports.ts";
+import { record_pulls } from "./pull_reports.ts";
 import { apply_config, reload_notes, type ReloadOutcome } from "./reload.ts";
 import { keep_pruning } from "./retention.ts";
 import { stop_job } from "./runs.ts";
@@ -201,7 +202,7 @@ export async function nix_services(
     // Switches an agent ran on its own while the server was away join its deployments' job history once it reconnects.
     on_pulls: (host, pulls) => {
       const kept = record_pulls(store, poller.deployments.values(), host, server_name, pulls, Math.floor(Date.now() / 1000));
-      for (const deployment of poller.deployments.values()) if (deploys_to(deployment, host, server_name)) poller.soon(deployment);
+      events.pulls_reported(host);
       return kept;
     },
   });
@@ -241,19 +242,8 @@ export async function nix_services(
     revisions,
     unknown_system: settings.unknown_system,
   }));
-  // An update or a push that changed a flake has every deployment and cache naming the flake evaluate afresh, the
-  // evaluations naming the update job as their parent, and cycle at once: each cycle first stops the jobs the newer
-  // revision made stale, as supersede.ts says and each one's cancel_superseded allows.
-  const on_updated = (flake: Flake, job_id: number | null) => {
-    for (const deployment of deployments.filter((candidate) => candidate.settings.flake_id === flake.id)) {
-      deployment.request_evaluation(job_id);
-      void poller.refresh(deployment);
-    }
-    for (const cache of caches.filter((candidate) => candidate.settings.flake_id === flake.id)) {
-      cache.request_check(job_id);
-      void poller.refresh(cache);
-    }
-  };
+  // An update or a read that found a new revision of a flake is the first event of its chain (see events.ts).
+  const on_updated = (flake: Flake, job_id: number | null) => events.revision_recorded(flake, job_id);
   // An update checks the system of every deployment naming the flake whose attribute is known, and every target of its caches.
   const checked_attributes = (flake: Flake) => [...new Set([
     ...deployments.flatMap((deployment) => {
@@ -267,6 +257,12 @@ export async function nix_services(
   const flakes = config.flakes.map((flake_settings) => new Flake(flake_settings, { store, agents, on_updated, checked_attributes, auto_switched_by, github: github_app, revisions }));
   const poller = new Poller(deployments, cycle_log, caches, [provisioner], flakes, [...hosts.values()]);
   poller.follow_new_jobs(store);
+  // What one owner's work changes for another is passed on as events: a revision, a job's end, an agent connecting.
+  const events = new Events({
+    store, poller, deployments: () => deployments, caches: () => caches, flakes: () => flakes, hosts: () => hosts.values(), server_name,
+  });
+  const stop_events = events.start();
+  const on_connect = (status: { host: string }) => events.agent_connected(status.host);
   // New output or a run's end makes its owner poll at once rather than waiting out job_poll.
   const nudges = new RunNudges(store, agents, (owner_id) => poller.soon_for(owner_id));
   const fleet = new Fleet(poller.deployments, {
@@ -296,6 +292,7 @@ export async function nix_services(
   const stop_listening = store.on_change(announce);
   hub.on("connect", announce);
   hub.on("disconnect", announce);
+  hub.on("connect", on_connect);
 
   // History older than the retention is pruned now and then, keeping what anything still names.
   const stop_pruning = keep_pruning(store, settings.history_retention_seconds, (message) => log.info(message));
@@ -349,6 +346,8 @@ export async function nix_services(
       stop_listening();
       hub.off("connect", announce);
       hub.off("disconnect", announce);
+      hub.off("connect", on_connect);
+      stop_events();
       if (waiting !== null) clearTimeout(waiting);
       stop_pruning();
       nudges.stop();

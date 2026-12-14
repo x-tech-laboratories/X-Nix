@@ -69,8 +69,9 @@ function make_cache(values: Record<string, unknown> = {}): Harness {
 }
 
 // Launches a check and ends it with this output.
+// A check someone asked for, as a refresh or a new revision asks, run to its end with this output.
 async function check(harness: Harness, output: string, exit_code: number | null = 0): Promise<void> {
-  await harness.cache.cycle();
+  await harness.cache.cycle({ force_eval: true });
   harness.agent.end(harness.agent.last_run("cache_check")!, output, exit_code);
   await harness.cache.cycle();
 }
@@ -297,7 +298,7 @@ describe("checks", () => {
     const harness = make_cache();
     await check(harness, built("Alpha", alpha, 1));
     const before = harness.cache.reading();
-    await harness.cache.cycle();
+    await harness.cache.cycle({ force_eval: true });
     harness.agent.write(harness.agent.last_run("cache_check")!, line("Alpha", "target", alpha));
     await harness.cache.cycle();
     expect(harness.cache.reading()).toEqual(before);
@@ -647,8 +648,10 @@ describe("pushing what the cache lacks", () => {
     harness.agent.end(harness.agent.last_run("cache_push")!, "", 1);
     await harness.cache.cycle();
     expect(harness.store.cache_entry("fleet", beta)).toMatchObject({ state: "failed", attempts: 1 });
-    // The cycle after the failure checks rather than pushing again at once.
+    // The cycle after the failure neither pushes again at once nor checks before its interval; a refresh checks.
     await harness.cache.cycle();
+    expect(harness.cache.running_job()).toBeNull();
+    await harness.cache.cycle({ force_eval: true });
     expect(harness.cache.running_job()?.kind).toBe("check");
     harness.agent.end(harness.agent.last_run("cache_check")!, partly_pushed, 0);
     await harness.cache.cycle();

@@ -1,5 +1,10 @@
 // Runs each flake's, deployment's and cache's cycle on its own timer: every `interval` (or its own idle interval), or every `job_poll` while a long run is going.
 // Flakes, deployments and caches share one id space and hosts have their own, so their timers never collide.
+//
+// The timers are the slow resync; what moves the fleet along is `soon()`, which events call (see events.ts). X-App's
+// cycle poller sets an item's timer again once its cycle ends, which would swallow a `soon()` that came while that
+// same item's cycle ran, so such a nudge is remembered and made again once the cycle has ended. Whoever listens with
+// `on_cycled()` hears of every cycle's end, after the owner has written what it found.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -34,6 +39,10 @@ export class Poller {
   // When any cycle last began, for the readiness check, and when each owner's last ended without throwing, by its id.
   private ticked_epoch: number | null = null;
   private readonly polled_epochs = new Map<string, number>();
+  // How many cycles of each owner run now, by its id, and the owners nudged while one of their cycles ran.
+  private readonly cycling = new Map<string, number>();
+  private readonly nudged = new Set<string>();
+  private readonly cycled_listeners = new Set<(id: string) => void>();
 
   constructor(
     deployments: Deployment[], log: PollerLog | null = cycle_log, caches: Cache[] = [], others: Watched[] = [], flakes: Flake[] = [], hosts: Host[] = [],
@@ -52,7 +61,7 @@ export class Poller {
 
   // The same watched thing, its cycle timed: the cycle poller keys its timers by id, so the stand-in takes the same one.
   private track(item: Watched): Watched {
-    let tracked = this.tracked.get(item);
+    let tracked: Watched | undefined = this.tracked.get(item);
     if (tracked !== undefined) return tracked;
     const now = () => Math.floor(Date.now() / 1000);
     tracked = {
@@ -67,12 +76,47 @@ export class Poller {
       ...(item.idle_interval === undefined ? {} : { idle_interval: () => item.idle_interval!() }),
       cycle: async (options) => {
         this.ticked_epoch = now();
-        await item.cycle(options);
-        this.polled_epochs.set(item.id, now());
+        this.cycling.set(item.id, (this.cycling.get(item.id) ?? 0) + 1);
+        try {
+          await item.cycle(options);
+          this.polled_epochs.set(item.id, now());
+        } finally {
+          this.ended_cycle(item.id, tracked!);
+        }
       },
     };
     this.tracked.set(item, tracked);
     return tracked;
+  }
+
+  // Notes that a cycle of the owner ended, tells the listeners, and makes again a nudge that came while it ran, once the
+  // cycle poller has set the owner's timer after the cycle.
+  private ended_cycle(id: string, tracked: Watched): void {
+    // The listeners hear of it while the cycle still counts as running, so a nudge they make of this same owner is kept
+    // until the cycle poller has set its timer.
+    for (const listener of this.cycled_listeners) {
+      try {
+        listener(id);
+      } catch (error) {
+        console.error(`A listener to the end of a cycle failed for ${id}:`, error);
+      }
+    }
+    const left = (this.cycling.get(id) ?? 1) - 1;
+    if (left > 0) this.cycling.set(id, left);
+    else this.cycling.delete(id);
+    if (left > 0 || !this.nudged.delete(id)) return;
+    setTimeout(() => this.cycles.soon(tracked), 0);
+  }
+
+  // Calls the listener with the id of every owner whose cycle ended, until the returned function is called.
+  on_cycled(listener: (id: string) => void): () => void {
+    this.cycled_listeners.add(listener);
+    return () => void this.cycled_listeners.delete(listener);
+  }
+
+  // Whether a cycle of the owner with this id runs now.
+  is_cycling(id: string): boolean {
+    return this.cycling.has(id);
   }
 
   // When a cycle last began, or null before the first.
@@ -90,9 +134,11 @@ export class Poller {
     ];
   }
 
-  // The shortest time any watched thing waits between its idle cycles, in seconds, or null when nothing is watched.
+  // The shortest `interval` any watched thing is set to wait between its idle cycles, in seconds, or null when nothing is
+  // watched. An idle interval shortened to wake for a deadline, such as auto_switch_after running out, is left out, as
+  // it shrinks towards nothing while the cycle it waits for comes.
   shortest_interval(): number | null {
-    const intervals = this.watched().map((item) => item.idle_interval?.() ?? item.settings.interval);
+    const intervals = this.watched().map((item) => item.settings.interval);
     return intervals.length === 0 ? null : Math.min(...intervals);
   }
 
@@ -111,6 +157,7 @@ export class Poller {
 
   // Polls soon after an action, so a started job's output shows up without waiting a whole interval.
   soon(watched: Watched): void {
+    if (this.cycling.has(watched.id)) this.nudged.add(watched.id);
     this.cycles.soon(this.track(watched));
   }
 

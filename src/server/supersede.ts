@@ -11,8 +11,11 @@
 //      evaluation keeps it, and so does a path no evaluation names (one of a cache's own targets) or a switch waiting on
 //      the build that is not itself stopped.
 //   3. A switch of an older revision still waiting on its build or its push (one an automatic switch or a fleet run
-//      started) is stopped once R2's evaluation for its deployment names another system. A switch whose own run has
-//      started is never stopped, as its activation may have begun, and neither is one a person asked for.
+//      started) is stopped once R2's evaluation for its deployment names another system, and so is one whose own run
+//      is still in its build phase (building on the host itself, its pre-switch checks, its fetch): its agent is asked
+//      to stop it through the switch's gate, which the switch takes before it begins to change the host, so the stop
+//      either comes first or is refused. A run that has said nothing of a build phase (an older agent) or has gone past
+//      it is never stopped, and neither is a switch a person asked for.
 //   4. A stopped job ends "Superseded by revision …", naming the revision on the job, which nothing reads as a failure;
 //      what it was doing is absent again, at R2, and the owners' absences start it from there.
 //
@@ -32,7 +35,9 @@ import type { AgentPool } from "./agents/agent.ts";
 import type { DeploymentCore } from "./deployment/core.ts";
 import { revision_driven, target_evaluation } from "./deployment/targets.ts";
 import { short_revision } from "./nixos/flake.ts";
+import { stop_switch_operation, switch_verdict as switch_run_verdict } from "./nixos/switch.ts";
 import type { FlakeRevision, Job, Store } from "./store.ts";
+import { command_marker_token } from "../shared/operations.ts";
 
 // ── Revisions ────────────────────────────────────────────────────────────────
 
@@ -122,18 +127,31 @@ export function build_verdict(s: Superseding, job: Job, paths: string[], also: D
 }
 
 // Rule 3: a switch an automatic switch or a fleet run started, still waiting on its build or push before its own run,
-// is stopped once R2's evaluation for its deployment names another system than the one it switches to.
-export function switch_verdict(s: Superseding, d: DeploymentCore, job: Job): Verdict {
+// or whose own run is still in its build phase, is stopped once R2's evaluation for its deployment names another system
+// than the one it switches to.
+export function switch_verdict(s: Superseding, d: DeploymentCore, job: Job & { output?: string }): Verdict {
   if (job.trigger !== "automatic" && !job.trigger.startsWith("fleet ")) return current;
   const waiting = d.evaluation().switch_wait;
-  if (waiting?.job_id !== job.id || !stale(s.store, s.flake_id, job, s.target)) return current;
-  const system = (job.revision_id === null ? null : s.store.revision_system(job.revision_id, d.id)) ?? waiting.target ?? d.evaluation().target;
+  const in_wait = waiting?.job_id === job.id;
+  if (!in_wait && !still_building(s.store, job)) return current;
+  if (!stale(s.store, s.flake_id, job, s.target)) return current;
+  const named = job.revision_id === null ? null : s.store.revision_system(job.revision_id, d.id);
+  // A switch whose run started activates what its host deployment names, which the stored target may have moved past.
+  const system = named ?? (in_wait ? waiting.target ?? d.evaluation().target : s.store.running_host_deployments(d.id).find((row) => row.job_id === job.id)?.out_path ?? null);
+  if (system === null) return { kind: "runs_on", by: s.target, why: "the system it switches to is not known" };
   const row = target_evaluation(d);
   if (row === null || row.state === "running") return { kind: "wait", by: s.target };
   const at = short_revision(s.target.commit);
   if (row.state === "failed") return { kind: "runs_on", by: s.target, why: `the evaluation of revision ${at} failed` };
   if (row.out_path === system) return { kind: "runs_on", by: s.target, why: `revision ${at} builds the same system` };
   return { kind: "stop", by: s.target };
+}
+
+// Whether a switch's own run says it is still in its build phase, before it begins to change the host.
+export function still_building(store: Store, job: Job): boolean {
+  if (job.run_id === null) return false;
+  const output = store.job(job.id)?.output ?? "";
+  return switch_run_verdict(output, command_marker_token(job.command)).building;
 }
 
 // The system a deployment targets now: its target revision's successful evaluation, else what its stored evaluation
@@ -184,6 +202,33 @@ export function end_superseded(store: Store, job: Job, by: FlakeRevision, reason
   store.set_superseded_by(job.id, by.id);
   store.add_event(job.deployment_id, now, "info", `Job #${job.id} (${job.kind}) stopped: ${reason.toLowerCase()}`);
 }
+
+// Stops a switch still in its build phase: its agent takes the switch's gate first, so the switch never begins to change
+// the host, then its run is stopped and the job ends. Answers false, leaving the job alone, when the agent refuses, as
+// the switch has taken its gate already, or cannot be asked.
+export async function stop_building_switch(store: Store, agents: AgentPool, job: Job, by: FlakeRevision, now: () => number): Promise<boolean> {
+  const token = command_marker_token(job.command);
+  if (token === null) return false;
+  const reason = superseded_reason(by.commit);
+  let gated;
+  try {
+    gated = await agents.get(job.agent).run(stop_switch_operation(token, `${reason} before it began to change the host`), { timeout_in_seconds: gate_timeout_in_seconds });
+  } catch {
+    // An agent that cannot be reached leaves the switch to go on.
+    return false;
+  }
+  if (gated.exit_code !== 0) {
+    store.add_event(job.deployment_id, now(), "info", `Switch #${job.id} was not stopped: it had begun to change the host`);
+    return false;
+  }
+  // Its gate is taken, so it can no longer activate anything; its run is stopped, or ends by itself at its gate.
+  if (await stop_superseded(store, agents, job, by, now)) return true;
+  if (store.job(job.id)?.state === "running") end_superseded(store, job, by, `${reason} before it began to change the host`, now());
+  return true;
+}
+
+// How long asking an agent to take a switch's gate may take.
+const gate_timeout_in_seconds = 60;
 
 // Stops a superseded job's run and ends the job; answers false, leaving the job alone, when its run is still waiting on
 // its host or ended before the stop reached it.

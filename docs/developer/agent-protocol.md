@@ -104,6 +104,7 @@ programs with argument vectors through `src/agent/programs.ts`.
 | `wake`         | Sends a magic packet with `wakeonlan`.                                     | Wake via another host |
 | `confirm_switch`  | Touches the confirmation file in a guarded switch's watch folder.        | Guarded switch     |
 | `signal_rollback` | Writes the rollback file with a reason.                                  | Guarded switch     |
+| `stop_switch`     | Takes a switch's gate before the switch does, by its run's marker token, so it never begins to change the host; status 1 once the switch has taken it. | Superseding a switch in its build phase |
 
 ### Jobs (long runs)
 

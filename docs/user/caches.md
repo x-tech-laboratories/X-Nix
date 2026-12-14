@@ -12,7 +12,10 @@ flake's latest revision and fully pushed.
 
 ## The check
 
-Every `interval` the cache's host runs one check: it evaluates every tracked target from the flake, sees whether that
+The cache's host runs one check when a new revision of the flake is recorded, when someone asks (Check now), after a
+collection, and otherwise once `interval` has passed since the last, which finds what a garbage collection behind
+X-Nix's back removed. Pushes and builds do not wait for it: a deployment's build ending, or its evaluation naming a
+system one of the cache's hosts built, has the cache push at once. A check evaluates every tracked target from the flake, sees whether that
 store path is built, and asks the cache which of the closure's own paths it lacks, leaving out paths an upstream cache
 such as cache.nixos.org signed, which Attic never stores. The previous reading stands until the check ends. The check
 fetches a remote flake once and evaluates every target from that one commit, so a check of a commit it has checked
@@ -164,7 +167,7 @@ values read meanwhile.
 | `upstream_keys`  | `cache.nixos.org-1`               | Signing keys of upstream caches, whose paths Attic never stores.        |
 | `missing_limit`  | `50`                              | How many missing paths each target lists.                               |
 | `pending_status` | `warning`                         | The status of a target not built, or not fully pushed.                  |
-| `interval`       | `1h`                              | How often the check runs.                                               |
+| `interval`       | `1h`                              | How long after the last check the next one runs when nothing asked for one. |
 | `job_poll`       | `30s`                             | How often a running job is read. New output and the run's end are read at once.                                        |
 | `timeout`        | `30m`                             | How long a check may run.                                               |
 | `build_timeout`  | `8h`                              | How long a build, Build all or push may run.                            |

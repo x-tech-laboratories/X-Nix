@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-14
 
+- feat(revisions): drive every link from flake revision to host by events, keeping each owner's timer only as the slow resync of what nothing announces, waking an owner when a hold on it runs out, and superseding an automatic or fleet switch while it still builds on its host, through a gate its agent takes before it changes the host
 - feat(revisions): supersede by revision with one rule set, stopping a stale evaluation at once, a build or push only once none of its systems is still a target after the new revision's evaluations, and a waiting automatic or fleet switch only when its system changed, keeping max_supersede_delay's chain in the store
 - feat(revisions): deploy per revision, switching a host automatically once it is at an older revision than its target and that revision's system is available, never switching a host back, keeping every switch as a host deployment, and holding or replacing a host running a system no revision names as X_NIX_UNKNOWN_SYSTEM says
 - feat(revisions): build and cache per store path, keeping every host's build of each system and every cache's entry for it, building each deployment's newly evaluated system at once where it is absent and pushing it to every cache serving it, and superseding a cache's build only once none of its systems is still a target

@@ -47,9 +47,12 @@ These hold everywhere in the code; a change that breaks one needs a good reason.
 3. **Anything slow is a long run.** Evaluations, builds, switches, updates, checks, installs: each runs in a runner
    process that writes to a folder, so it survives the server, the agent and the connection. The server reads its
    output by offset on each cycle.
-4. **One cycle per thing, one timer per cycle.** Each host, flake, deployment and cache has a `cycle()` that the
-   poller calls on its own timer; a running job shortens the interval to `job_poll`. Actions start a job and call
-   `poller.soon()`; nothing waits on a job inside a request.
+4. **Events first, one timer per cycle as the slow resync.** Each host, flake, deployment and cache has a `cycle()`.
+   What moves the fleet along is events (`events.ts`): a new revision, a job's end, an agent connecting, a pull report
+   or an action has the owners it concerns cycle through `poller.soon()` or `refresh()`. Each owner still has its own
+   timer, `job_poll` while it runs a job, and otherwise its idle interval, which reads only what nothing announces (a
+   host switched by hand, a flake moved without the GitHub App, a cache collected behind X-Nix's back) or wakes it for a
+   hold that ends at a known time. Nothing waits on a job inside a request.
 5. **The store is dumb.** `Store` knows tables, not rules. Each owner class (`Deployment`, `Host`, `Flake`, `Cache`)
    decides what its reading means and saves it whole as JSON.
 6. **Reuse X-App first.** The server itself, accounts, sessions, tokens, single sign-on, the agent hub and client (the
