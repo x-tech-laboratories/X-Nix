@@ -15,7 +15,7 @@ import {
 } from "../src/server/nixos/commands.ts";
 import { github_repository, local_path, short_revision } from "../src/server/nixos/flake.ts";
 import { generation_of, parse_probe, reboot_required } from "../src/server/nixos/probe.ts";
-import { unfetchable_exit_code, type BuildOperation, type EvaluateOperation, type GithubUpdateOperation, type LocalUpdateOperation, type Operation } from "../src/shared/operations.ts";
+import { unfetchable_exit_code, type BuildOperation, type EvaluateOperation, type GithubUpdateOperation, type LocalUpdateOperation, type Operation, type TendPullRequestOperation } from "../src/shared/operations.ts";
 import { current_closure, orbit_settings } from "./fake_agent.ts";
 import { fake_context } from "./helpers/agent_context.ts";
 import { defined } from "./helpers/defined.ts";
@@ -661,7 +661,7 @@ describe("the update", () => {
     const folder = mkdtempSync(join(tmpdir(), "x-nix-tend-"));
     const token_file = join(folder, "nix-access-tokens.conf");
     writeFileSync(token_file, "access-tokens = github.com=test-token\n");
-    const operation = { kind: "tend_pull_request" as const, pull_request: { repository: "owner/config", head: "x-nix/flake-update", token_file, app: null, merge: "squash" as const } };
+    const operation: TendPullRequestOperation = { kind: "tend_pull_request", pull_request: { repository: "owner/config", head: "x-nix/flake-update", token_file, app: null, merge: "squash" } };
 
     // An open pull request as GitHub's GraphQL lists it.
     const open_pull = (state: { merge_state?: string; checks?: string | null; auto_merge?: boolean } = {}) => ({
@@ -721,6 +721,62 @@ describe("the update", () => {
       const conflicting = await tend([open_pull({ merge_state: "BEHIND" })], { status: 422, body: { message: "merge conflict" } });
       expect(conflicting.tended).toMatchObject({ action: "closed" });
       expect(conflicting.requests.at(-1)).toBe("PATCH /repos/owner/config/pulls/9");
+    });
+
+    it("fails, saying why, when GitHub will not list, bring up to date, close or set it to merge", async () => {
+      const failing = (answer: (url: string, body: { query?: string } | undefined) => { status: number; body: unknown } | null) => {
+        const fetcher = (async (url: string, init: RequestInit) => {
+          const body = init.body === undefined ? undefined : JSON.parse(String(init.body));
+          const listed = { status: 200, body: { data: { repository: { pullRequests: { nodes: [open_pull({ merge_state: "BEHIND" })] } } } } };
+          const chosen = answer(url, body) ?? (url.endsWith("/graphql") ? listed : { status: 200, body: {} });
+          return new Response(JSON.stringify(chosen.body), { status: chosen.status });
+        }) as typeof fetch;
+        return fetcher;
+      };
+      const run = async (fetcher: typeof fetch, pull_request = operation.pull_request) => {
+        const { context, output } = fake_context(() => ({}));
+        return { exit_code: await tend_pull_request(context, { ...operation, pull_request }, fetcher), output: output() };
+      };
+
+      const unlisted = await run(failing((url) => (url.endsWith("/graphql") ? { status: 502, body: { message: "Bad gateway" } } : null)));
+      expect(unlisted).toMatchObject({ exit_code: 1 });
+      expect(unlisted.output).toContain("GitHub did not list the open pull requests: 502");
+
+      const stuck = await run(failing((url) => (url.endsWith("/update-branch") ? { status: 500, body: { message: "boom" } } : null)));
+      expect(stuck.exit_code).toBe(1);
+      expect(stuck.output).toContain("GitHub could not bring its branch up to date: 500");
+
+      const unclosable = await run(failing((url, body) => {
+        if (url.endsWith("/graphql") && body?.query?.includes("pullRequests")) return { status: 200, body: { data: { repository: { pullRequests: { nodes: [open_pull({ checks: "ERROR" })] } } } } };
+        return url.endsWith("/pulls/9") ? { status: 403, body: { message: "Resource not accessible by integration" } } : null;
+      }));
+      expect(unclosable.exit_code).toBe(1);
+      expect(unclosable.output).toContain("GitHub refused to close pull request #9: 403");
+
+      const unmergeable = await run(failing((url, body) => {
+        if (url.endsWith("/graphql") && body?.query?.includes("pullRequests")) return { status: 200, body: { data: { repository: { pullRequests: { nodes: [open_pull({ auto_merge: false })] } } } } };
+        return url.endsWith("/graphql") ? { status: 200, body: { errors: [{ message: "Auto merge is not allowed for this repository" }] } } : null;
+      }));
+      expect(unmergeable.exit_code).toBe(1);
+      expect(unmergeable.output).toContain("GitHub refused to set pull request #9 to merge: Auto merge is not allowed for this repository");
+
+      const tokenless = await run(failing(() => null), { ...operation.pull_request, token_file: null });
+      expect(tokenless.exit_code).toBe(1);
+      expect(tokenless.output).toContain("No access_tokens_file holds no github.com access token");
+    });
+
+    it("merges it at once when it has no required check left to wait for", async () => {
+      const fetcher = (async (url: string, init: RequestInit) => {
+        const body = init.body === undefined ? undefined : JSON.parse(String(init.body));
+        const answer = url.endsWith("/graphql") && String(body.query).includes("pullRequests") ? { status: 200, body: { data: { repository: { pullRequests: { nodes: [open_pull({ auto_merge: false, merge_state: "CLEAN" })] } } } } }
+          : url.endsWith("/graphql") ? { status: 200, body: { errors: [{ message: "Pull request is in clean status" }] } }
+          : url.endsWith("/merge") ? { status: 405, body: { message: "Base branch was modified" } }
+          : { status: 200, body: {} };
+        return new Response(JSON.stringify(answer.body), { status: answer.status });
+      }) as typeof fetch;
+      const { context, output } = fake_context(() => ({}));
+      expect(await tend_pull_request(context, operation, fetcher)).toBe(1);
+      expect(output()).toContain("GitHub refused to merge pull request #9: 405");
     });
 
     it("sets it to merge when it is not yet, and otherwise waits", async () => {

@@ -223,6 +223,25 @@ describe("the update's pull request", () => {
     expect(flake.state().retry_update_epoch).toBeNull();
   });
 
+  it("logs merging it", async () => {
+    const { flake, agent, store } = make_flake(merging);
+    agent.answers.unshift(["tend_pull_request", tended("merged")]);
+    await flake.cycle();
+    expect(store.events("config").some((event) => event.message === "Merged pull request #9")).toBe(true);
+  });
+
+  it("logs a failing look once, and again once it works", async () => {
+    const { flake, agent, store } = make_flake(merging);
+    agent.answers.unshift(["tend_pull_request", result(0, "not json\n")]);
+    await flake.cycle();
+    agent.answers.shift();
+    agent.answers.unshift(["tend_pull_request", tended("waiting")]);
+    await flake.cycle();
+    expect(store.events("config").map((event) => event.message)).toEqual(expect.arrayContaining([
+      "Could not look after the update's pull request: not json", "Looking after the update's pull request works again",
+    ]));
+  });
+
   it("logs a failing look once", async () => {
     const { flake, agent, store } = make_flake(merging);
     agent.answers.unshift(["tend_pull_request", result(1, "", "GitHub did not list the open pull requests: 401")]);

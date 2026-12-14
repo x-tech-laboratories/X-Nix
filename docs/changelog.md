@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-14
 
+- test(update): cover the pull request upkeep's failures, keeping statement coverage over 90%
 - feat(update): look after a self-merging update pull request each cycle, bringing it up to date with its base, or closing it once it fails and updating afresh after interval
 - feat(update): set a pull_request update's pull request to merge itself, by merge_pull_request's method, once its required checks pass
 
