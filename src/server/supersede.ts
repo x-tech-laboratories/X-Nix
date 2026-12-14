@@ -68,8 +68,11 @@ export class Supersessions {
 // ── Stopping ─────────────────────────────────────────────────────────────────
 
 // Why a job ended when a newer revision superseded it.
+// How the reason of a job a newer revision stopped begins.
+export const superseded_prefix = "Superseded by revision";
+
 export function superseded_reason(revision: string): string {
-  return `Superseded by revision ${short_revision(revision)}`;
+  return `${superseded_prefix} ${short_revision(revision)}`;
 }
 
 // Stops a superseded job's run and ends the job at once as superseded, so its owner never reads it as a failure;

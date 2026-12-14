@@ -126,9 +126,6 @@ async function stop_wait(d: DeploymentCore, switch_id: number, revision: string)
   d.store.append_output(switching.id, `${reason}\n`);
   d.store.finish_job(switching.id, "failed", null, reason, d.now());
   d.store.add_event(d.id, d.now(), "info", `Automatic switch #${switching.id} ended: ${reason.toLowerCase()}`);
-  const evaluation = d.evaluation();
-  evaluation.auto_switch_target = null;
-  d.store.save_evaluation(d.id, evaluation);
   d.request_evaluation();
 }
 

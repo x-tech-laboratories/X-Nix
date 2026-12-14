@@ -4,7 +4,7 @@ sidebar:
   order: 10
 ---
 
-**Status: design; steps 1 to 3 are built.** This page describes where X-Nix is going; [Flows](/developer/flows/) describes
+**Status: design; steps 1 to 4 are built.** This page describes where X-Nix is going; [Flows](/developer/flows/) describes
 what it does today. [Moving there](#moving-there) says which steps are built and how they differ from this design. The choice behind it is in [decisions](/decisions/#drive-everything-from-flake-revisions).
 
 ## The idea
@@ -62,7 +62,8 @@ rather than per revision:
    revision, both overwritten. A job's revision is recovered by parsing `?rev=` out of its command (`job_revision`).
 2. **"Older" has no meaning.** Drift is the running system differing from the target, so after a force push the
    server can switch a host backwards. Only pull mode checks Git ancestry (`merge-base --is-ancestor` in
-   `src/agent/pull.ts`).
+   `src/agent/pull.ts`). *Step 4 closes this: a host is behind only when it is at a revision placed earlier on the
+   branch, and one ahead is never switched back.*
 3. **An evaluation does not lead to a build.** Builds start only from an automatic switch once drift has lasted
    `auto_switch_after`, the daily `build_at`, a cache's `build_pending`, a fleet run or a person. A deployment that
    does not switch automatically and is in no cache is never built. *Step 3 closes this: an evaluated revision's
@@ -74,21 +75,22 @@ rather than per revision:
    Caches also evaluate their own target lists apart from the deployments. *Step 3 adds `cache_entries` and pushes
    every absent one; caches still evaluate their own target lists.*
 6. **Deploying is timed, not driven by revisions.** Drift must last `auto_switch_after` (30 minutes by default),
-   judged on the deployment's 5-minute probe cycle.
+   judged on the deployment's 5-minute probe cycle. *Step 4 makes it the switch absence: `auto_switch_after` counts
+   from when the target's system became available; the probe cycle still finds the host's running system.*
 7. **New revisions are found by polling.** With the GitHub App connected, the head watcher finds a `github:` flake's
    new commit within seconds ([below](#watching-branch-heads)); without it or a webhook the flake is read every hour. A deployment naming a flake
    reference rather than a declared flake, or a `path:` flake, evaluates every `eval_interval` whatever changed, as the
    slow resync that finds its revisions.
 8. **Superseding is a rule set per owner**, with chains kept in memory and exceptions: a switch someone asked for, a
    fleet run's Build and a push are never stopped. It also stops builds whose system did not change.
-9. **Absences are stored as special states.** `switch_wait`, `held_build`, `superseded_build`, `auto_switch_due`,
-   `pending_build` and the schedule slots each encode something missing, in each owner's own JSON, and a cycle takes
+9. **Absences are stored as special states.** `switch_wait`, `held_build`, `superseded_build`, `auto_switch_due`
+   (gone in step 4), `pending_build` (gone in step 3) and the schedule slots each encode something missing, in each owner's own JSON, and a cycle takes
    only the first step that applies, so evaluation → build → push → switch takes several cycles.
 10. **The job tree has no revision.** There is no way to list every job of a revision.
 11. **Some changes are not announced.** A host's running system changing is seen only by its 5-minute probe, an
     agent reconnecting starts nothing but its pull reports, and a cache's garbage collection is no event.
 12. **A host running a system no revision names** is never switched automatically. The design keeps that as the
-    default and adds `X_NIX_UNKNOWN_SYSTEM=replace` (below).
+    default and adds `X_NIX_UNKNOWN_SYSTEM=replace` (below). *Built in step 4.*
 
 ## Entities
 
@@ -265,7 +267,7 @@ The reconciler can grow beside today's owners, one step at a time, each step shi
 3. Build and cache per store path: `system_builds` and `cache_entries`; the cache's check writes entries rather than
    its own target rows, and Build all becomes the reconciler's build absences. **Built** (see below).
 4. Deploy per revision: `host_deployments` and the switch absence replace drift and the automatic-switch steps of the
-   deployment's state machine.
+   deployment's state machine. **Built** (see below).
 5. Supersede by revision, as above, replacing `supersede.ts`'s per-owner rules.
 6. Drop the owners' cycles down to the slow reads that remain.
 
@@ -367,3 +369,43 @@ name them (`GET /api/caches/:id/entries`). Where it differs from the design abov
   new revision's absences. A deployment's Build whose system another deployment still targets runs on.
 - **No forced evaluation after a job's end** when the target revision is already evaluated, as it would only find the
   same system; a changed running system still asks for one.
+
+### Step 4 as built
+
+`host_deployments` is in the [data model](/developer/data-model/#host_deployments), the switch absence in the
+[flows](/developer/flows/#automatic-switch); the host's system tab says under Target system where the host stands
+against the target revision and what its automatic switch does, and lists its switches (`GET
+/api/deployments/:id/deployments`, and `host` in `GET /api/deployments/:id/target`). Where it differs from the design
+above:
+
+- **Who writes.** Every switch kind but a dry activation (`switch`, `boot`, `test`), started automatically, by a person
+  or by a fleet run, gets a row when its job is made, and each cycle settles the rows whose job moved on. The
+  `activated` state is set from the run's `activated` marker line, so a switch from an agent that prints none goes
+  from `switching` straight to how it ended. A pull-mode switch is added when its agent reports it, at the system the
+  deployment's evaluation of that revision named, or none when it has no such evaluation. The held automatic switch is
+  the deployment's one `waiting` row, made afresh when the target changes and deleted when nothing is absent, so the
+  history keeps switches that ran, not every hold.
+- **Where the host is.** As designed, through `evaluations.out_path` for the deployment, those revisions still on the
+  branch before those abandoned. Two fallbacks keep today's hosts switching: a system no evaluation names but which
+  X-Nix saw the flake build (`flake_system`, from before revisions were kept) is at the revision it was evaluated at,
+  and with no revision on either side (a revision never kept, or a flake with no revisions) the host counts as behind
+  whenever its system differs, as before. A revision not placed on the branch cannot be ordered, so it counts as unknown.
+- **Pins.** A pinned deployment switches to its pin whichever side of it the host is: the pin is a person's choice, and
+  the rule against switching back is about following the branch.
+- **Ahead** is a placed revision later than the target. Since the target is the newest revision still on the branch,
+  only an abandoned revision (after a force push) is ahead of an unpinned target.
+- **Available** means built on a host the deployment builds on (`system_builds`), or held by a cache serving it
+  (`cache_entries`): the build absence's own test. A switch building elsewhere still goes build → push → activate,
+  which with the system built is quick; it skips the build when a serving cache holds the system.
+- **`auto_switch_after`** counts from the first time the absence found the system available, set to when its build
+  ended or its cache entry was learnt; for a deployment whose flake has no revisions, from when the absence was first
+  found, as the drift's start was before. The default stays 30 minutes.
+- **Once per system.** An automatic switch is not run again to a system it already ran to (any end but being
+  superseded), which `auto_switch_target` did before; a switch someone asks for resets nothing, and a newer revision
+  with another system starts afresh.
+- **Same cycle.** The switch starts in the cycle that finds it due, after the build absence (which goes first), rather
+  than being armed for the next cycle; the holds are read once, there.
+- **What stayed.** `drift_target` and `drift_since_epoch` are still written for the page and the metrics, `in_sync`
+  still means the host runs the target's system (which with revisions is the target revision's), and
+  `switch_failure`, `deferred_switch`, `units_failed`, the guarded switch with its watchdog, rollback and fleet runs
+  are unchanged.

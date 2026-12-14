@@ -56,7 +56,9 @@ Several settings let you choose which status a finding raises, such as `drift_st
 
 A deployment is **in sync** when the system running on its host is the store path its flake evaluates to, and has
 **drift** when they differ. Drift means the host is behind the flake (or ahead of it, with changes the flake does not
-have). X-Nix shows how long drift has lasted and can switch by itself once it has lasted long enough.
+have). X-Nix tells the two apart by the revision each system was evaluated from: with `auto_switch` it switches a host
+that is behind once the newer revision's system is built and has been for `auto_switch_after`, and never switches a
+host that is ahead back.
 
 ## Where things run
 

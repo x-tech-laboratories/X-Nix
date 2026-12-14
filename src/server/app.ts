@@ -30,7 +30,7 @@ import { metric_names, sample_retention_in_seconds, type EventRow, type FlakeRev
 import { agent_runs, forget_agent_run, stop_agent_run, stop_job, type AgentRunView } from "./runs.ts";
 import type { NixWorld } from "./services.ts";
 import { coverage_entry, drift_entry, type CoverageEntry, type DriftEntry } from "./summaries.ts";
-import type { ProvisioningView, BuildsAnswer, HealthAnswer, FlakeView, HeadWatchView, HostView, DeploymentView, FleetView, CacheView, DeploymentEvaluations, DeploymentTarget, CacheEntryView } from "../shared/api_types.ts";
+import type { ProvisioningView, BuildsAnswer, HealthAnswer, FlakeView, HeadWatchView, HostView, DeploymentView, FleetView, CacheView, DeploymentEvaluations, DeploymentTarget, CacheEntryView, HostDeploymentView } from "../shared/api_types.ts";
 export type { ProvisioningView, BuildsAnswer, HealthAnswer, ActionView, FlakeUser, FlakeView, GcView, HostView, DeploymentView, FleetView, CacheView } from "../shared/api_types.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
@@ -510,6 +510,12 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   serve(app, "get_deployment_target", async (request, reply): Promise<DeploymentTarget | FastifyReply> => {
     const deployment = find(request.params.id, reply);
     return deployment === null ? reply : deployment.target();
+  });
+
+  // The switches of the deployment's host, the latest first.
+  serve(app, "list_host_deployments", async (request, reply): Promise<HostDeploymentView[] | FastifyReply> => {
+    const deployment = find(request.params.id, reply);
+    return deployment === null ? reply : deployment.host_deployments(Math.min(200, request.query.limit ?? 20));
   });
 
   // ── Fleet ────────────────────────────────────────────────────────────────

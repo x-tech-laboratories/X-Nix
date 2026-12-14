@@ -29,7 +29,7 @@ Despite its name, this is the state of **every owner**: deployments (by id), fla
 
 | Owner        | `evaluation` holds                                            | `reading` holds                     |
 | ------------ | ------------------------------------------------------------- | ----------------------------------- |
-| Deployment   | `Evaluation`: the target store path and the derivation that builds it (`target_drv`), eval and metadata errors and whether the evaluating host never answered (`eval_unreachable`), flake revision, the host that read it (`evaluated_on`) and ages, drift start, the auto-switch target, handled schedule slots, a pin override, the last package diff, a waiting switch (`switch_wait`), a Build held while its host builds another system (`held_build`), a Build a newer revision stopped (`superseded_build`), a Build or automatic switch a newer revision waits to supersede until that revision's evaluation ends (`superseding`), a switch set for the next boot (`deferred_switch`), units that failed in the kept system (`units_failed`), the revision it has run in sync with since when (`in_sync`), the revision its last switch failed at (`switch_failure`), the target an automatic switch was last held for (`auto_switch_held`), the system the flake was last seen to build (`flake_system`), and the operation it last evaluated with (`evaluated_operation`). | `Reading`: status, messages, running/booted system, generation, version, last switch, in sync, reboot required. |
+| Deployment   | `Evaluation`: the target store path and the derivation that builds it (`target_drv`), eval and metadata errors and whether the evaluating host never answered (`eval_unreachable`), flake revision, the host that read it (`evaluated_on`) and ages, drift start (shown and counted by the metrics, no longer what arms an automatic switch), handled schedule slots, a pin override, the last package diff, a waiting switch (`switch_wait`), a Build held while its host builds another system (`held_build`), a Build a newer revision stopped (`superseded_build`), a Build or automatic switch a newer revision waits to supersede until that revision's evaluation ends (`superseding`), a switch set for the next boot (`deferred_switch`), units that failed in the kept system (`units_failed`), the revision it has run in sync with since when (`in_sync`), the revision its last switch failed at (`switch_failure`), the target an automatic switch was last noted as held for by a fleet stage (`auto_switch_held`), the system the flake was last seen to build (`flake_system`), and the operation it last evaluated with (`evaluated_operation`). | `Reading`: status, messages, running/booted system, generation, version, last switch, in sync, reboot required. |
 | Host         | `HostState`: the last collection seen, the last daily collection slot. | `HostReading`: status, the store reading, the boot entries. |
 | Flake        | `FlakeState`: the last update's outcome, the daily slot, the input heads already tried, the last input check error. | `FlakeReading`: status, messages, revision, ages, locked inputs, the host that read it. |
 | Cache        | What the cache remembers between cycles, such as handled slots. | (unused; see `cache_state`)         |
@@ -171,6 +171,34 @@ fails, or ends without a report, writes `failed` or `unknown`. A switch that fin
 starts a check. The cache page's Tracked targets stay the check's `TargetRow` reading, written from the same report.
 Index `cache_entries_by_path (out_path)`.
 
+### `host_deployments`
+
+Each switch of a deployment's host to a revision's system that X-Nix ran, learnt of or waits to run, written through
+`deployment/host_deployments.ts`, `deployment/switch_absence.ts` and `pull_reports.ts`:
+
+| Column                  | Holds                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------- |
+| `id`                    | Its number.                                                                               |
+| `deployment_id`         | The deployment.                                                                           |
+| `revision_id`           | The revision whose system it switches to; null when no kept revision names it.            |
+| `out_path`              | The system it switches to; null for a pull-mode switch whose revision no evaluation names. |
+| `kind`                  | `switch`, `boot` or `test`; a dry activation is not kept.                                 |
+| `trigger`               | What started it: `automatic`, `manual`, a fleet run, `agent pull`.                        |
+| `state`                 | `waiting`, `switching`, `activated`, `confirmed`, `rolled_back` or `failed`.              |
+| `job_id`                | Its switch job; null while waiting, or once the job was pruned.                           |
+| `reason`                | Why a waiting switch is held, or why a switch failed or rolled back.                      |
+| `started_epoch`         | When the absence was first found, or the switch started.                                  |
+| `available_epoch`       | When its system was first found available, which `auto_switch_after` counts from.         |
+| `activated_epoch`, `finished_epoch` | When its marker lines said the new system was active, and when its job ended. |
+
+A deployment has at most one `waiting` row: the automatic switch the switch absence holds, kept while the target stays
+the same system and revision, made afresh when it changes, and deleted once nothing is absent. Starting the automatic
+switch turns it into the switch's row; every other switch (a person's, a fleet run's) adds a row when its job is made,
+`switching`, and each cycle settles the rows whose job moved on: `activated` once the run printed its `activated` marker,
+then `confirmed` when the job succeeded, `rolled_back` when its error says the watchdog rolled it back, else `failed`. A
+switch an agent ran in pull mode is added `confirmed` or `failed` when it reports. Indexes
+`host_deployments_by_deployment (deployment_id, id)` and `host_deployments_by_job (job_id)`.
+
 ### `job_output`
 
 A job's output as the pieces `append_output` added, each at the character it `start`s at (primary key `(job_id,
@@ -250,8 +278,10 @@ job names (`prune_revisions`), after which any `jobs.revision_id` naming a revis
 revision's `evaluations` rows are deleted; an `evaluations.job_id` naming a pruned job is nulled. `system_builds`
 and `cache_entries` rows learnt before the retention whose store path no kept evaluation names are deleted
 (`prune_store_paths`), except a build or push still running; a path still some revision's system stays known, as
-forgetting it would build or push it again. Their `job_id` naming a pruned job is nulled. Samples keep their own
-retention.
+forgetting it would build or push it again. Their `job_id` naming a pruned job is nulled. Finished `host_deployments`
+before the retention beyond each deployment's newest `kept_per_kind` are deleted (`prune_host_deployments`), never a
+waiting or running one; their `job_id` naming a pruned job and `revision_id` naming a pruned revision are nulled.
+Samples keep their own retention.
 
 ## Migrations
 

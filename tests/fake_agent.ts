@@ -270,7 +270,7 @@ export function make_deployment(
   existing: {
     store?: Store; agent?: FakeAgent; http_check?: (url: string) => Promise<string | null>; flakes?: Map<string, FlakeSettings>; caches?: Cache[];
     check_cache?: (cache: Cache) => void; read_flake?: (flake_id: string) => void; auto_switch_hold?: DeploymentOptions["auto_switch_hold"];
-    from_flake?: boolean; siblings?: () => DeploymentCore[]; revisions?: FlakeRevisions;
+    from_flake?: boolean; siblings?: () => DeploymentCore[]; revisions?: FlakeRevisions; unknown_system?: "hold" | "replace";
   } = {},
 ): Harness {
   const store = existing.store ?? new Store(":memory:");
@@ -281,7 +281,7 @@ export function make_deployment(
   const caches = new Map((existing.caches ?? []).map((cache) => [cache.id, cache.settings]));
   const settings = deployment_settings({ id: "host-deploy", flake: "/etc/nixos", ...own }, 0, existing.flakes, () => host.settings, caches);
   const deployment = new Deployment(settings, { store, agents, now: () => clock.now, http_check: existing.http_check, caches: existing.caches, host, check_cache: existing.check_cache, read_flake: existing.read_flake,
-    auto_switch_hold: existing.auto_switch_hold, siblings: existing.siblings, revisions: existing.revisions,
+    auto_switch_hold: existing.auto_switch_hold, siblings: existing.siblings, revisions: existing.revisions, unknown_system: existing.unknown_system,
   });
   // The host starts on the system its flake last built, as after a switch X-Nix ran, unless a test says otherwise.
   if (existing.from_flake !== false) from_flake(store, deployment.id);
@@ -359,10 +359,13 @@ export function rewind_evaluation(harness: Harness, seconds: number): void {
   harness.store.save_evaluation(harness.deployment.id, evaluation);
 }
 
+// Ages the drift and the switch the deployment waits to run by some seconds, as if its system had been available that long.
 export function rewind_drift(harness: Harness, seconds: number): void {
   const evaluation = harness.deployment.evaluation();
   evaluation.drift_since_epoch = clock.now - seconds;
   harness.store.save_evaluation(harness.deployment.id, evaluation);
+  const waiting = harness.store.waiting_host_deployment(harness.deployment.id);
+  if (waiting !== null) harness.store.update_host_deployment(waiting.id, { started_epoch: clock.now - seconds, available_epoch: clock.now - seconds });
 }
 
 // Moves a daily job's handled slot some days back, as if its slots since had passed unrun.

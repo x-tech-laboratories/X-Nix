@@ -6,7 +6,8 @@
 // metadata`, as one long run that outlives a restart of the server; later cycles poll it and judge drift against the
 // stored evaluation until it ends. A failed evaluation is retried after `retry_interval`, backing off, a few times. Build and switch run as long runs on the agent the
 // settings name, one at a time, and every action lands in the job history with its output. With `auto_switch`, drift
-// lasting `auto_switch_after` starts a switch once per target closure, once no earlier fleet stage holds it, and
+// behind its target revision starts a switch once that revision's system has been available for `auto_switch_after`
+// and nothing holds it (see deployment/switch_absence.ts), never switching a host back to an older revision, and
 // `build_at` starts a daily build. Updating the flake's lock is the flake's own job (see flake.ts). The store, boot
 // entries and reboot are the host's own (see host.ts). A pin, from the settings or set on the page, fixes evaluation,
 // build and switch at one commit or tag instead of the branch head.
@@ -38,14 +39,17 @@
 //      Each is cleared once its run starts, or when it fails or is stopped (stop_before_start); force_start starts
 //      either at once, freezing the host's other runs (deployment/force_start.ts). Once any job ends,
 //      the next cycle evaluates afresh.
-//   2. auto_switch_due: start the automatic switch the last cycle armed (deployment/auto_switch.ts).
-//   3. superseded_build: a Build a newer revision stopped starts again once that revision is evaluated
+//   2. superseded_build: a Build a newer revision stopped starts again once that revision is evaluated
 //      (deployment/superseding.ts). A Build or automatic switch a newer revision would supersede first waits for that
 //      revision's evaluation, stepped beside it in step 1, and is stopped only when the system changed.
-//   4. A daily job's slot came round (deployment/daily.ts).
-//   5. Otherwise probe the host, step the evaluation and judge drift (deployment/reading.ts, deployment/evaluation.ts),
-//      then start the Build the target revision's system lacks, unless it is built where the deployment builds or a
-//      cache serving it holds it (deployment/absences.ts).
+//   3. A daily job's slot came round (deployment/daily.ts).
+//   4. Otherwise probe the host, step the evaluation and judge drift and the switch absence (deployment/reading.ts,
+//      deployment/evaluation.ts, deployment/switch_absence.ts), then start the Build the target revision's system lacks,
+//      unless it is built where the deployment builds or a cache serving it holds it (deployment/absences.ts), and else
+//      the automatic switch the absence found due.
+//
+// Every switch is kept in host_deployments from its job's start to its end (deployment/host_deployments.ts), and each
+// cycle ends by settling the rows of the switches that ended.
 //
 // A switch its watchdog set for the next boot leaves deferred_switch, which shows the deployment as waiting on a reboot
 // until the running system changes; units_failed likewise warns until it changes. A failed switch or test leaves
@@ -64,19 +68,20 @@ import type { Job } from "./store.ts";
 import type { ActionId } from "../shared/action_ids.ts";
 import type { ActionOutcome, DiffOutcome, Evaluation, GenerationSize, Message, ScheduledKind } from "../shared/api_types.ts";
 import { resolve_build_absence, target_view } from "./deployment/absences.ts";
-import { launch_auto_switch } from "./deployment/auto_switch.ts";
 import { DeploymentCore, type CoreOptions } from "./deployment/core.ts";
 import { launch_scheduled, scheduled_due } from "./deployment/daily.ts";
 import { cache_check_unread, due_for_evaluation, shared_pass_for, sync_pending } from "./deployment/evaluation.ts";
 import { force_start, thaw_once } from "./deployment/force_start.ts";
 import { hold_build, release_held_build } from "./deployment/held_build.ts";
+import { settle_host_deployments } from "./deployment/host_deployments.ts";
+import { host_view, launch_auto_switch } from "./deployment/switch_absence.ts";
 import { capitalise, is_switch_kind, job_noun, launch_guarded, note_switch_end, operation_for, record_failed_launch } from "./deployment/jobs.ts";
 import * as reads from "./deployment/reads.ts";
 import { probe_cycle } from "./deployment/reading.ts";
 import { action_refusal, ask_about_revision, pin_refusal, revision_refusal } from "./deployment/refusals.ts";
 import { rebuild_due, rebuild_superseded, settle_superseding, supersede, superseding_waits } from "./deployment/superseding.ts";
 import { evaluations_view } from "./deployment/targets.ts";
-import type { DeploymentEvaluations, DeploymentTarget } from "../shared/api_types.ts";
+import type { DeploymentEvaluations, DeploymentTarget, HostDeploymentView } from "../shared/api_types.ts";
 import { poll_job } from "./deployment/switch_run.ts";
 import {
   known_target, known_target_note, known_target_operation, preempt_wait, save_wait, wait_for_dependencies, waiting_build, type KnownTarget,
@@ -116,7 +121,7 @@ export class Deployment extends DeploymentCore {
 
   // Whether the deployment is waiting on a long run, so the poller looks again sooner.
   busy(): boolean {
-    return this.running_job() !== null || this.running_evaluation() !== null || this.auto_switch_due !== null || shared_pass_for(this) !== null;
+    return this.running_job() !== null || this.running_evaluation() !== null || shared_pass_for(this) !== null;
   }
 
   // How soon a busy deployment is polled again: every health_period while a guarded switch may await confirmation.
@@ -143,7 +148,12 @@ export class Deployment extends DeploymentCore {
 
   // What the deployment's target revision has come to: its evaluation, the builds of its system and the caches holding it.
   target(): DeploymentTarget {
-    return target_view(this);
+    return { ...target_view(this), host: host_view(this) };
+  }
+
+  // The switches of the deployment's host, the latest first.
+  host_deployments(limit = 20): HostDeploymentView[] {
+    return this.store.host_deployments(this.id, limit);
   }
 
   due_for_evaluation(): boolean {
@@ -190,26 +200,35 @@ export class Deployment extends DeploymentCore {
   // unless an evaluation is already running.
   cycle(options: { force_eval?: boolean } = {}): Promise<void> {
     return this.serial(async () => {
-      await thaw_once(this.store, this.agents);
-      if (options.force_eval && this.running_evaluation() === null) this.request_evaluation();
-      await settle_superseding(this);
-      const job = this.running_job();
-      if (job !== null) {
-        await this.poll_job(job);
-        // A check the cache finished while the job runs reaches the page now, not once the job ends; and a job a newer
-        // revision waits to supersede has that revision evaluated beside it.
-        if (this.running_job() !== null && (cache_check_unread(this) || superseding_waits(this))) await probe_cycle(this);
-        await settle_superseding(this);
-        return;
+      try {
+        await this.step(options);
+      } finally {
+        settle_host_deployments(this);
       }
-      if (this.auto_switch_due !== null) return launch_auto_switch(this, this.auto_switch_due);
-      if (rebuild_due(this)) return rebuild_superseded(this);
-      const due = scheduled_due(this);
-      if (due !== null) return launch_scheduled(this, due.kind, due.slot);
-      await probe_cycle(this);
-      // The target revision's system, once evaluated, is built where the deployment builds unless it is already.
-      await resolve_build_absence(this);
     });
+  }
+
+  private async step(options: { force_eval?: boolean }): Promise<void> {
+    await thaw_once(this.store, this.agents);
+    if (options.force_eval && this.running_evaluation() === null) this.request_evaluation();
+    await settle_superseding(this);
+    const job = this.running_job();
+    if (job !== null) {
+      await this.poll_job(job);
+      // A check the cache finished while the job runs reaches the page now, not once the job ends; and a job a newer
+      // revision waits to supersede has that revision evaluated beside it.
+      if (this.running_job() !== null && (cache_check_unread(this) || superseding_waits(this))) await probe_cycle(this);
+      await settle_superseding(this);
+      return;
+    }
+    if (rebuild_due(this)) return rebuild_superseded(this);
+    const due = scheduled_due(this);
+    if (due !== null) return launch_scheduled(this, due.kind, due.slot);
+    const switching = await probe_cycle(this);
+    // The target revision's system, once evaluated, is built where the deployment builds unless it is already.
+    if (await resolve_build_absence(this)) return;
+    // A host behind its target revision switches once nothing holds it.
+    if (switching?.state === "due") await launch_auto_switch(this, switching);
   }
 
   // Stops the evaluation, Build, or automatic switch still building, that a newer revision of the flake made stale (see

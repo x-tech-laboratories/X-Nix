@@ -52,10 +52,12 @@ Each cycle first thaws what was frozen for a force-started job that has ended, t
 | 1    | A main job is running                 | Polls it; confirms or rolls back a guarded switch; judges how it ended. While a newer revision waits to supersede it (`evaluation.superseding`), also steps the evaluation beside it and settles the wait once that revision is evaluated. | `deployment/switch_run.ts`, `deployment/superseding.ts` |
 | 1a   | `evaluation.switch_wait` is set       | A switch building elsewhere first moves build → push → its own run.         | `deployment/switch_wait.ts` |
 | 1b   | `evaluation.held_build` is set        | A Build waits for another system build on its host to end.                  | `deployment/held_build.ts` |
-| 2    | The last cycle armed an automatic switch | Starts it.                                                               | `deployment/auto_switch.ts` |
-| 3    | `evaluation.superseded_build` is set  | Starts the stopped Build again once its newer revision is evaluated.        | `deployment/superseding.ts` |
-| 4    | A daily slot came round               | Starts the daily Build.                                                     | `deployment/daily.ts`      |
-| 5    | Otherwise                             | Probes the host, steps the evaluation, takes the target from the target revision's evaluation and judges drift, then starts the Build its system lacks. | `deployment/reading.ts`, `deployment/evaluation.ts`, `deployment/targets.ts`, `deployment/absences.ts` |
+| 2    | `evaluation.superseded_build` is set  | Starts the stopped Build again once its newer revision is evaluated.        | `deployment/superseding.ts` |
+| 3    | A daily slot came round               | Starts the daily Build.                                                     | `deployment/daily.ts`      |
+| 4    | Otherwise                             | Probes the host, steps the evaluation, takes the target from the target revision's evaluation and judges drift and the switch absence, then starts the Build its system lacks, or else the automatic switch the absence found due. | `deployment/reading.ts`, `deployment/evaluation.ts`, `deployment/targets.ts`, `deployment/absences.ts`, `deployment/switch_absence.ts` |
+
+Every cycle ends by settling `host_deployments` (`settle_host_deployments` in `deployment/host_deployments.ts`): each
+switch whose job moved on is marked `activated`, `confirmed`, `rolled_back` or `failed`.
 
 A waiting switch or held Build is a job with no run of its own yet, named by the stored evaluation; it is cleared once
 its run starts, or when it fails or is stopped (`stop_before_start`). Force start starts either at once, freezing the
@@ -87,13 +89,44 @@ failure every `retry_interval`; a declared flake skips it while the flake's own 
 
 ### Automatic switch
 
-![How a found drift becomes an automatic switch, or a note saying why not](/assets/diagrams/automatic-switch.png)
+`judge_switch()` in `deployment/switch_absence.ts`, called by `assemble()` in `deployment/reading.ts` with the running
+system the probe just read; the cycle's step 4 then starts the switch it found due (`launch_auto_switch()`), in the same
+cycle, unless the build absence started a Build. It replaces the drift timer (`drift_since_epoch`), the armed
+`auto_switch_due` and the per-target `auto_switch_target` of before; `drift_target` and `drift_since_epoch` stay only
+for the page and the metrics.
+
+1. **The target.** For a deployment that evaluates per revision, the target revision's successful evaluation, once the
+   stored evaluation has taken its system (`switch_target`); for any other, the stored evaluation's target while it
+   succeeded. None: nothing is absent.
+2. **Where the host stands** (`host_place`). The running system is mapped to the revisions whose successful evaluation
+   for this deployment names it (`Store.revisions_running`, those still on the branch first, then by position); the
+   host *is at* the first. A system no evaluation names but `flake_system` says the flake built is at the revision it was
+   evaluated at, or at none when that revision was never kept. The host runs the target's system (`target`); is at a
+   revision placed later than the target (`ahead`: never switched back); is at an earlier one, or at one nothing can be
+   compared with (a pin, which is followed whichever side the host is; no revision on either side, as before revisions)
+   (`behind`); or runs a system nothing names, or one whose revision is not placed (`unknown`).
+3. **The holds**, in this order, each keeping the deployment's `waiting` row of `host_deployments` with its reason and
+   adding a message to the reading: `auto_switch` off (none is kept); the evaluation's revision disagreeing with the pin
+   or the flake's own read (`revision_refusal`, which asks once); an unknown system while `X_NIX_UNKNOWN_SYSTEM` is
+   `hold` (`NixSettings.unknown_system`, passed to each deployment as `unknown_system`); an automatic switch to this
+   system that ran already (`Store.last_automatic_switch`; one a newer revision superseded does not count); inputs older
+   than `auto_switch_max_input_age`; the system not yet available (`built_where` on a build host, or `held_by_cache`;
+   always available without revisions, where the switch builds); `auto_switch_after` counted from the row's
+   `available_epoch`, set the first time it was found available to the build's end or the cache entry's check, whichever
+   says so; the fleet's freeze; the maintenance windows; `auto_switch_hold` (staged rollout, noted as an event once per
+   system); an agent away; another main job running; a collection on the host.
+4. **Due.** `launch_auto_switch()` starts the switch with `trigger: "automatic"`, its parent the job that made the system
+   available (else `target_found_by`), building elsewhere first through `wait_for_dependencies()` as any switch does.
+   `begin_host_deployment()` (called from `launch`, `record_failed_launch` and `wait_for_dependencies`) turns the
+   waiting row into the switch's own. A host that never answered leaves it waiting.
 
 `Fleet.auto_switch_hold()` answers for the deployment through the `auto_switch_hold` callback `services.ts` passes, so
 `deployment.ts` never imports the fleet. With `fleet.auto_switch_staged`, a deployment of a later stage waits on every
 deployment of an earlier stage that switches automatically, follows the same remote flake and has no pin: each must have
 `evaluation.in_sync` at the same `flake_revision` for the fleet's `soak` without reading failed, and none may have
-`evaluation.switch_failure` at that revision. The revision, not the store path, is compared, as each host's system differs.
+`evaluation.switch_failure` at that revision. The revision, not the store path, is compared, as each host's system
+differs. `in_sync` is written when the host runs the target system, which for a deployment that evaluates per revision
+is the target revision's, so it means the host is at the target revision.
 
 ## Build and switch
 

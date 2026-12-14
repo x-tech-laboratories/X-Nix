@@ -27,11 +27,13 @@ import {
   type Sample, type EventRow, type ProvisionedAgent, type FleetFreeze, revision_sources, type RevisionSource, type FlakeRevision, type FlakeRevisionView,
   evaluation_states, type EvaluationState, type RevisionEvaluation, type RevisionEvaluationView,
   system_build_states, type SystemBuild, type SystemBuildState, cache_entry_states, type CacheEntry, type CacheEntryState,
+  host_deployment_states, type HostDeployment, type HostDeploymentView,
 } from "../shared/api_types.ts";
 import { flag, integer, json, nullable, one_of, parse_json, real, row_decoder, stored_document, text as words } from "./rows.ts";
 export type {
   EventLevel, JobKind, JobState, Job, JobWithOutput, JobWithOutputFrom, BuildRecord, Metric, Sample, EventRow, ProvisionedAgent, FlakeRevision, FlakeRevisionView, RevisionSource,
   EvaluationState, RevisionEvaluation, RevisionEvaluationView, SystemBuild, SystemBuildState, CacheEntry, CacheEntryState,
+  HostDeployment, HostDeploymentState, HostDeploymentView,
 } from "../shared/api_types.ts";
 
 export interface SampleFilter {
@@ -84,6 +86,7 @@ export interface PruneCounts {
   fleet_runs: number;
   // Builds of systems and cache entries whose store path no kept evaluation names any more.
   store_paths: number;
+  host_deployments: number;
 }
 
 // ── Store ────────────────────────────────────────────────────────────────────
@@ -289,6 +292,26 @@ const migrations: MigrationStep[] = [
     )`,
     "CREATE INDEX IF NOT EXISTS cache_entries_by_path ON cache_entries (out_path)",
   ],
+  // Each switch of a deployment's host to a revision's system that X-Nix ran, learnt of or waits to run.
+  [
+    `CREATE TABLE IF NOT EXISTS host_deployments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      deployment_id TEXT NOT NULL,
+      revision_id INTEGER,
+      out_path TEXT,
+      kind TEXT NOT NULL,
+      trigger TEXT NOT NULL,
+      state TEXT NOT NULL,
+      job_id INTEGER,
+      reason TEXT,
+      started_epoch INTEGER NOT NULL,
+      available_epoch INTEGER,
+      activated_epoch INTEGER,
+      finished_epoch INTEGER
+    )`,
+    "CREATE INDEX IF NOT EXISTS host_deployments_by_deployment ON host_deployments (deployment_id, id)",
+    "CREATE INDEX IF NOT EXISTS host_deployments_by_job ON host_deployments (job_id) WHERE job_id IS NOT NULL",
+  ],
 ];
 
 // How a guarded switch that rolled itself back, or failed to, starts its job's error, which the metrics count.
@@ -347,6 +370,17 @@ const cache_entry_row = row_decoder<CacheEntry>("cache_entries", {
 const served_revision_row = row_decoder<{ out_path: string; id: number; commit: string; deployment_id: string }>("evaluations", {
   out_path: words, id: integer, commit: words, deployment_id: words,
 });
+
+const host_deployment_columns = "id, deployment_id, revision_id, out_path, kind, trigger, state, job_id, reason, started_epoch, available_epoch, activated_epoch, finished_epoch";
+
+const host_deployment_fields = {
+  id: integer, deployment_id: words, revision_id: nullable(integer), out_path: nullable(words), kind: words, trigger: words, state: one_of(host_deployment_states),
+  job_id: nullable(integer), reason: nullable(words), started_epoch: integer, available_epoch: nullable(integer), activated_epoch: nullable(integer),
+  finished_epoch: nullable(integer),
+};
+
+const host_deployment_row = row_decoder<HostDeployment>("host_deployments", host_deployment_fields);
+const host_deployment_view_row = row_decoder<HostDeploymentView>("host_deployments", { ...host_deployment_fields, commit: nullable(words), position: nullable(integer) });
 
 const build_row = row_decoder<BuildRecord>("builds", {
   id: integer, job_id: integer, owner_id: words, target: words, agent: nullable(words), store_path: nullable(words), succeeded: flag,
@@ -948,6 +982,72 @@ export class Store {
     return named;
   }
 
+  // ── Host deployments ─────────────────────────────────────────────────────
+
+  host_deployment(id: number): HostDeployment | null {
+    return host_deployment_row.one(this.statement(`SELECT ${host_deployment_columns} FROM host_deployments WHERE id = ?`).get(id));
+  }
+
+  // The deployment's host deployments, the latest first, each with its revision's commit and position.
+  host_deployments(deployment_id: string, limit = 20): HostDeploymentView[] {
+    return host_deployment_view_row.all(this.statement(`SELECT ${host_deployment_columns.split(", ").map((column) => `h.${column}`).join(", ")},
+      r."commit" AS "commit", r.position AS position
+      FROM host_deployments h LEFT JOIN flake_revisions r ON r.id = h.revision_id WHERE h.deployment_id = ? ORDER BY h.id DESC LIMIT ?`)
+      .all(deployment_id, Math.trunc(limit)));
+  }
+
+  // The switch the deployment waits to run, or null.
+  waiting_host_deployment(deployment_id: string): HostDeployment | null {
+    return host_deployment_row.one(this.statement(`SELECT ${host_deployment_columns} FROM host_deployments WHERE deployment_id = ? AND state = 'waiting'
+      ORDER BY id DESC LIMIT 1`).get(deployment_id));
+  }
+
+  // The deployment's switches whose job may still be running: switching or activated.
+  running_host_deployments(deployment_id: string): HostDeployment[] {
+    return host_deployment_row.all(this.statement(`SELECT ${host_deployment_columns} FROM host_deployments WHERE deployment_id = ?
+      AND state IN ('switching', 'activated') ORDER BY id`).all(deployment_id));
+  }
+
+  // The last automatic switch of the deployment to a system that ran, or null.
+  last_automatic_switch(deployment_id: string, out_path: string): HostDeployment | null {
+    return host_deployment_row.one(this.statement(`SELECT ${host_deployment_columns} FROM host_deployments WHERE deployment_id = ? AND out_path = ?
+      AND trigger = 'automatic' AND state != 'waiting' ORDER BY id DESC LIMIT 1`).get(deployment_id, out_path));
+  }
+
+  // Keeps a host deployment, answering its id.
+  add_host_deployment(row: Omit<HostDeployment, "id">): number {
+    return Number(this.run(`INSERT INTO host_deployments (deployment_id, revision_id, out_path, kind, trigger, state, job_id, reason, started_epoch, available_epoch,
+      activated_epoch, finished_epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    row.deployment_id, row.revision_id, row.out_path, row.kind, row.trigger, row.state, row.job_id, row.reason, row.started_epoch, row.available_epoch,
+    row.activated_epoch, row.finished_epoch).lastInsertRowid);
+  }
+
+  // Changes what a host deployment says of itself.
+  update_host_deployment(id: number, fields: Partial<Omit<HostDeployment, "id" | "deployment_id">>): void {
+    const keys = Object.keys(fields) as (keyof typeof fields)[];
+    if (keys.length === 0) return;
+    this.run(`UPDATE host_deployments SET ${keys.map((key) => `${key} = ?`).join(", ")} WHERE id = ?`, ...keys.map((key) => fields[key] ?? null), id);
+  }
+
+  // Forgets the switch the deployment waited to run, as once nothing is absent.
+  forget_waiting_host_deployment(deployment_id: string): void {
+    this.run("DELETE FROM host_deployments WHERE deployment_id = ? AND state = 'waiting'", deployment_id);
+  }
+
+  // The revisions whose successful evaluation for the deployment names the system, newest on the branch first and those
+  // still on it before those abandoned: the revision a host running the system is at comes first.
+  revisions_running(deployment_id: string, out_path: string): FlakeRevision[] {
+    return revision_row.all(this.statement(`SELECT ${revision_columns.split(", ").map((column) => `r.${column}`).join(", ")}
+      FROM flake_revisions r WHERE r.id IN (SELECT revision_id FROM evaluations WHERE deployment_id = ? AND out_path = ? AND state = 'succeeded')
+      ORDER BY r.abandoned, r.position IS NULL, r.position DESC, r.id DESC`).all(deployment_id, out_path));
+  }
+
+  // The system a revision's successful evaluation for the deployment names, whatever its operation, or null.
+  revision_system(revision_id: number, deployment_id: string): string | null {
+    return value_row.one(this.statement(`SELECT out_path AS value FROM evaluations WHERE revision_id = ? AND deployment_id = ? AND state = 'succeeded'
+      AND out_path IS NOT NULL ORDER BY finished_epoch DESC, id DESC LIMIT 1`).get(revision_id, deployment_id))?.value ?? null;
+  }
+
   // ── Provisioned agents ───────────────────────────────────────────────────
 
   provisioned_agents(): ProvisionedAgent[] {
@@ -1125,6 +1225,7 @@ export class Store {
       this.statement("UPDATE evaluations SET job_id = NULL WHERE job_id IS NOT NULL AND job_id NOT IN (SELECT id FROM jobs)").run();
       this.statement("UPDATE system_builds SET job_id = NULL WHERE job_id IS NOT NULL AND job_id NOT IN (SELECT id FROM jobs)").run();
       this.statement("UPDATE cache_entries SET job_id = NULL WHERE job_id IS NOT NULL AND job_id NOT IN (SELECT id FROM jobs)").run();
+      this.statement("UPDATE host_deployments SET job_id = NULL WHERE job_id IS NOT NULL AND job_id NOT IN (SELECT id FROM jobs)").run();
     }
     return pruned;
   }
@@ -1135,6 +1236,7 @@ export class Store {
     const pruned = Number(this.run(`DELETE FROM flake_revisions WHERE abandoned = 1 AND seen_epoch < ?
       AND id NOT IN (SELECT revision_id FROM jobs WHERE revision_id IS NOT NULL)`, limits.before_epoch).changes);
     this.statement("UPDATE jobs SET revision_id = NULL WHERE revision_id IS NOT NULL AND revision_id NOT IN (SELECT id FROM flake_revisions)").run();
+    this.statement("UPDATE host_deployments SET revision_id = NULL WHERE revision_id IS NOT NULL AND revision_id NOT IN (SELECT id FROM flake_revisions)").run();
     // A revision's evaluations go with it.
     this.statement("DELETE FROM evaluations WHERE revision_id NOT IN (SELECT id FROM flake_revisions)").run();
     return pruned;
@@ -1149,6 +1251,14 @@ export class Store {
     const entries = Number(this.run(`DELETE FROM cache_entries WHERE state != 'pushing' AND checked_epoch < ?
       AND out_path NOT IN (SELECT out_path FROM evaluations WHERE out_path IS NOT NULL)`, limits.before_epoch).changes);
     return builds + entries;
+  }
+
+  // Deletes the finished host deployments older than the limit beyond the newest kept of each deployment, answering how
+  // many went; a waiting or running one is kept.
+  prune_host_deployments(limits: PruneLimits): number {
+    return Number(this.run(`DELETE FROM host_deployments WHERE state NOT IN ('waiting', 'switching', 'activated') AND COALESCE(finished_epoch, started_epoch) < ?
+      AND id NOT IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY deployment_id ORDER BY id DESC) AS position FROM host_deployments) WHERE position <= ?)`,
+    limits.before_epoch, limits.kept_per_kind).changes);
   }
 
   // Deletes events older than the limit beyond the newest kept of each owner, answering how many went.

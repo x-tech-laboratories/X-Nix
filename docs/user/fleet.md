@@ -58,7 +58,9 @@ With `auto_switch_staged`, on by default once `stages` is set, the stages also o
 themselves with `auto_switch`. A deployment of a later stage switches by itself only once every deployment of each
 earlier stage that also switches by itself, follows the same remote flake and has no pin runs the same flake revision in
 sync, and has for `soak` without its status turning failed. The revision is compared rather than the system, since each
-host's system differs.
+host's system differs. The stages are one of the holds an automatic switch reads at its last step, after its system is
+available and `auto_switch_after` has passed (see [automatic switch](/user/deployments/#automatic-switch)), so a held
+switch shows on the host's Target system section as waiting, with the stage it waits for.
 
 While it waits, its page says "Not switching automatically: …" naming the deployment it waits for, and its history notes
 the hold once per system. When one of those earlier deployments failed to switch to that revision, or rolled back, the

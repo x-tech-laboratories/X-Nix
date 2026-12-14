@@ -22,6 +22,7 @@ type ServerKey = ReturnType<typeof read_server_key>;
 import { Cache } from "./cache.ts";
 import { host_lookups, parse_config, read_config_file, type Config } from "./config.ts";
 import { Deployment } from "./deployment.ts";
+import type { UnknownSystem } from "./deployment/core.ts";
 import { Fleet } from "./fleet.ts";
 import { Flake } from "./flake.ts";
 import { GithubApp } from "./github_app.ts";
@@ -106,6 +107,8 @@ export interface NixSettings {
   github_app: { app_id: string; key_file: string } | null;
   // How often the head watcher asks GitHub where the followed branches point, in seconds; null never asks.
   head_poll_seconds: number | null;
+  // What an automatic switch does with a host running a system no revision of its flake names: holds, or replaces it.
+  unknown_system: UnknownSystem;
 }
 
 // The page announces changes at most once a second, as a running build writes its output many times a second.
@@ -128,7 +131,15 @@ export function read_nix_settings(variables: NodeJS.ProcessEnv = process.env): N
     local_agent: yes_or_no(variables.X_NIX_LOCAL_AGENT, "no", "X_NIX_LOCAL_AGENT"),
     github_app: github_app_setting(variables.X_NIX_GITHUB_APP_ID, variables.X_NIX_GITHUB_APP_KEY_FILE),
     head_poll_seconds: head_poll_setting(variables.X_NIX_HEAD_POLL || "10s"),
+    unknown_system: unknown_system_setting(variables.X_NIX_UNKNOWN_SYSTEM || "hold"),
   };
+}
+
+// X_NIX_UNKNOWN_SYSTEM: hold or replace.
+function unknown_system_setting(value: string): UnknownSystem {
+  const answer = value.toLowerCase();
+  if (answer !== "hold" && answer !== "replace") throw new Error("X_NIX_UNKNOWN_SYSTEM must be hold or replace");
+  return answer;
 }
 
 // X_NIX_HEAD_POLL: a duration of at least a second, or off.
@@ -228,6 +239,7 @@ export async function nix_services(
     // Deployments evaluating the same flake on the same host share one evaluation pass.
     siblings: (): Deployment[] => deployments,
     revisions,
+    unknown_system: settings.unknown_system,
   }));
   // An update or a push that changed a flake has every deployment and cache naming the flake evaluate afresh, the
   // evaluations naming the update job as their parent. A newer revision first stops the jobs it made stale, as each

@@ -28,6 +28,7 @@ import type { ActionOutcome, SwitchWait } from "../../shared/api_types.ts";
 import { operation_of, quote_markers, unfetchable_exit_code, with_marker_token, type Operation, type SwitchSource } from "../../shared/operations.ts";
 import { held_by_cache, serving_caches } from "./absences.ts";
 import { build_host_gate } from "./build_gate.ts";
+import { begin_host_deployment } from "./host_deployments.ts";
 import type { DeploymentCore } from "./core.ts";
 import { sync_pending } from "./evaluation.ts";
 import { built_by, capitalise, deployment_build_operation, job_noun, launch_guarded, launched_revision, note_switch_end } from "./jobs.ts";
@@ -51,6 +52,7 @@ export async function wait_for_dependencies(
     revision_id: launched_revision(d, kind),
   });
   save_wait(d, { job_id, step, step_job_id: building, target: null, since_epoch: d.now() });
+  begin_host_deployment(d, job_id, kind, trigger, launched_revision(d, kind));
   const words = step_words(d, d.evaluation().switch_wait!);
   await advance_wait(d, d.store.job(job_id)!, d.evaluation().switch_wait!);
   const job = d.store.job(job_id)!;

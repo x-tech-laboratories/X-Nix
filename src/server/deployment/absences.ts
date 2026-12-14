@@ -127,6 +127,11 @@ export async function resolve_build_absence(d: DeploymentCore): Promise<boolean>
 
 // ── View ─────────────────────────────────────────────────────────────────────
 
+// Names joined as a sentence says them: "Main", "Main or Spare", "Main, Spare or Backup".
+function listed(names: string[]): string {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
+}
+
 // What the deployment's target revision has come to, as its page shows it.
 export function target_view(d: DeploymentCore): DeploymentTarget {
   const revision = target_revision(d);
@@ -138,7 +143,7 @@ export function target_view(d: DeploymentCore): DeploymentTarget {
   return {
     revision, evaluation, build_hosts: build_hosts(d), builds: out_path === null ? [] : d.store.system_builds(out_path), caches,
     absence: absence.due ? { kind: "build", note: `To be built on ${absence.host}` }
-      : out_path !== null && missing.length > 0 ? { kind: "push", note: `${absence.note}; not yet in ${missing.map((cache) => cache.name).join(", ")}` }
+      : out_path !== null && missing.length > 0 ? { kind: "push", note: `${absence.note}, not yet in ${listed(missing.map((cache) => cache.name))}` }
         : { kind: "none", note: absence.note },
   };
 }
