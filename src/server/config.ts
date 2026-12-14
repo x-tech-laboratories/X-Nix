@@ -12,7 +12,7 @@ import { read_channels, type Channel } from "@x-tech-laboratories/x-app/server/n
 import type { WakeSettings } from "./agents/wake.ts";
 import { day_names, known_time_zone, type DayName, type MaintenanceWindow } from "./windows.ts";
 import { is_pin, pinned_flake } from "./nixos/flake.ts";
-import { defer_parts, host_command_name, type DeferPart } from "../shared/operations.ts";
+import { defer_parts, host_command_name, type DeferPart, type GithubApp } from "../shared/operations.ts";
 import type { Status, DirectOn } from "../shared/api_types.ts";
 export type { Status, DirectOn } from "../shared/api_types.ts";
 
@@ -100,6 +100,8 @@ export interface FlakeSettings {
   watch_inputs: string[] | null;
   // A nix.conf file on the flake's host holding access-tokens, which nix reads when it reads or updates the flake.
   access_tokens_file: string | null;
+  // A GitHub App that opens a pull_request update's pull request in place of access_tokens_file's token; null uses the token.
+  github_app: GithubApp | null;
   push_ssh_key: string | null;
   // An SSH private key file a github: flake's update commit is signed with, so a host that only takes signed commits can deploy it.
   commit_signing_key: string | null;
@@ -437,8 +439,9 @@ export function flake_settings(entry: unknown, index = 0): FlakeSettings {
   if (!check_update_values.includes(check_update as CheckUpdate)) throw new ConfigError(`\`check_update\` of ${read.owner} must be one of ${check_update_values.join(", ")}`);
   const land_update = read.text("land_update") ?? "push";
   if (!land_update_values.includes(land_update as LandUpdate)) throw new ConfigError(`\`land_update\` of ${read.owner} must be one of ${land_update_values.join(", ")}`);
-  if (land_update === "pull_request" && (!url.startsWith("github:") || read.text("access_tokens_file") === null)) {
-    throw new ConfigError(`\`land_update\` pull_request of ${read.owner} needs a github: flake and an \`access_tokens_file\` with a github.com token that may open pull requests`);
+  const github_app = github_app_settings(values, read);
+  if (land_update === "pull_request" && (!url.startsWith("github:") || (github_app === null && read.text("access_tokens_file") === null))) {
+    throw new ConfigError(`\`land_update\` pull_request of ${read.owner} needs a github: flake and a \`github_app_id\` with its \`github_app_key_file\`, or an \`access_tokens_file\` with a github.com token that may open pull requests`);
   }
   return {
     id,
@@ -454,6 +457,7 @@ export function flake_settings(entry: unknown, index = 0): FlakeSettings {
     input_check_interval: values.input_check_interval === null ? null : read.duration("input_check_interval", "1m"),
     watch_inputs: values.watch_inputs == null ? null : read.list("watch_inputs", []),
     access_tokens_file: read.text("access_tokens_file"),
+    github_app,
     push_ssh_key: read.text("push_ssh_key"),
     commit_signing_key: read.text("commit_signing_key"),
     commit_author: read.text("commit_author") ?? "X-Nix <x-nix@localhost>",
@@ -466,8 +470,19 @@ export function flake_settings(entry: unknown, index = 0): FlakeSettings {
   };
 }
 
+// The GitHub App a flake names by its id and private key file, both or neither; the id may be a number or its digits.
+function github_app_settings(values: Record<string, unknown>, read: Reader): GithubApp | null {
+  const id = values.github_app_id;
+  const key = read.text("github_app_key_file");
+  if ((id === undefined || id === null || id === "") && key === null) return null;
+  const app_id = typeof id === "number" ? String(id) : id;
+  if (typeof app_id !== "string" || !/^[0-9]+$/.test(app_id)) throw new ConfigError(`\`github_app_id\` of ${read.owner} must be the App's numeric id`);
+  if (key === null) throw new ConfigError(`\`github_app_id\` of ${read.owner} needs \`github_app_key_file\`, the App's private key`);
+  return { app_id, private_key_file: key };
+}
+
 // The settings that describe the flake rather than the host, which only a flake under flakes takes.
-const flake_only_keys = ["update_at", "push_ssh_key", "commit_signing_key", "commit_author", "commit_message", "check_update", "land_update", "max_input_age"];
+const flake_only_keys = ["update_at", "push_ssh_key", "github_app_id", "github_app_key_file", "commit_signing_key", "commit_author", "commit_message", "check_update", "land_update", "max_input_age"];
 
 // The settings of a deployment's own build, which its cache takes over when it names one.
 const cache_only_keys = ["cache_url", "build_at", "build_agent", "build_root_dir"];

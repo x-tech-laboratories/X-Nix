@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createVerify, generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -538,7 +538,7 @@ describe("the update", () => {
     it("is asked for per flake, which needs a github: flake and an access_tokens_file", () => {
       const operation = inner_config(update_operation(flake(as_pull_request)).operation) as GithubUpdateOperation;
 
-      expect(operation.pull_request).toEqual({ repository: "owner/config", head: "x-nix/flake-update", token_file });
+      expect(operation.pull_request).toEqual({ repository: "owner/config", head: "x-nix/flake-update", token_file, app: null });
       expect((inner_config(update_operation(flake({ ...github, access_tokens_file: token_file })).operation) as GithubUpdateOperation).pull_request).toBeNull();
       expect(() => flake({ ...github, land_update: "pull_request" })).toThrow(/access_tokens_file/);
       expect(() => flake({ land_update: "pull_request", access_tokens_file: token_file })).toThrow(/github: flake/);
@@ -586,6 +586,71 @@ describe("the update", () => {
       expect(await github_update(tokenless.context, { ...operation, pull_request: { ...operation.pull_request!, token_file: empty } }, fake_github([]).fetcher)).toBe(1);
       expect(tokenless.ran.some((argv) => argv.includes("push"))).toBe(false);
       expect(tokenless.output()).toContain(`${empty} holds no github.com access token`);
+    });
+  });
+
+  describe("landed as a pull request a GitHub App opens", () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-nix-app-"));
+    const key_file = join(folder, "app.pem");
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    writeFileSync(key_file, privateKey.export({ type: "pkcs1", format: "pem" }));
+    const as_app = { ...github, land_update: "pull_request", github_app_id: 12345, github_app_key_file: key_file };
+
+    // A fetch answering the installation lookup, its token and the pull requests as GitHub would, keeping every request.
+    function fake_github(installation: { status: number; body: unknown } = { status: 200, body: { id: 99 } }) {
+      const requests: { url: string; method: string; headers: Record<string, string>; body: unknown }[] = [];
+      const fetcher = (async (url: string, init: RequestInit) => {
+        requests.push({ url, method: init.method!, headers: init.headers as Record<string, string>, body: init.body === undefined ? undefined : JSON.parse(String(init.body)) });
+        const answer = url.endsWith("/installation") ? installation
+          : url.endsWith("/access_tokens") ? { status: 201, body: { token: "ghs_installation" } }
+          : init.method === "GET" ? { status: 200, body: [] }
+          : { status: 201, body: { html_url: "https://github.com/owner/config/pull/9" } };
+        return new Response(JSON.stringify(answer.body), { status: answer.status });
+      }) as typeof fetch;
+      return { fetcher, requests };
+    }
+
+    const changed_lock = (argv: string[]) => {
+      if (argv.includes("rev-parse")) return { stdout: "main\n" };
+      if (argv.includes("update")) return { stderr: "• Updated input 'nixpkgs':\n" };
+      return argv.includes("diff") ? { exit_code: 1 } : {};
+    };
+
+    it("needs no access_tokens_file, and takes the App's id and key file together", () => {
+      const operation = inner_config(update_operation(flake(as_app)).operation) as GithubUpdateOperation;
+
+      expect(operation.pull_request).toEqual({ repository: "owner/config", head: "x-nix/flake-update", token_file: null, app: { app_id: "12345", private_key_file: key_file } });
+      expect(() => flake({ ...github, land_update: "pull_request", github_app_id: 12345 })).toThrow(/github_app_key_file/);
+      expect(() => flake({ ...github, land_update: "pull_request", github_app_id: "my-app", github_app_key_file: key_file })).toThrow(/numeric id/);
+    });
+
+    it("opens the pull request with a token of the App's installation, signed by the App's key", async () => {
+      const operation = inner_config(update_operation(flake(as_app)).operation) as GithubUpdateOperation;
+      const { context, output } = fake_context(changed_lock);
+      const github_api = fake_github();
+
+      expect(await github_update(context, operation, github_api.fetcher)).toBe(0);
+
+      const [found, taken, listed, opened] = github_api.requests;
+      expect(found?.url).toBe("https://api.github.com/repos/owner/config/installation");
+      expect(taken).toMatchObject({ url: "https://api.github.com/app/installations/99/access_tokens", method: "POST", body: { repositories: ["config"] } });
+      const jwt = found!.headers.authorization!.replace(/^Bearer /, "");
+      const [header, claims, signature] = jwt.split(".");
+      expect(createVerify("RSA-SHA256").update(`${header}.${claims}`).verify(publicKey, signature!, "base64url")).toBe(true);
+      expect(JSON.parse(Buffer.from(claims!, "base64url").toString())).toMatchObject({ iss: "12345" });
+      expect(listed?.headers.authorization).toBe("Bearer ghs_installation");
+      expect(opened).toMatchObject({ method: "POST", body: { head: "x-nix/flake-update", base: "main" } });
+      expect(output()).toContain("Opened pull request https://github.com/owner/config/pull/9");
+      expect(output()).not.toContain("ghs_installation");
+    });
+
+    it("fails before pushing when the App is not installed on the repository", async () => {
+      const operation = inner_config(update_operation(flake(as_app)).operation) as GithubUpdateOperation;
+      const { context, ran, output } = fake_context(changed_lock);
+
+      expect(await github_update(context, operation, fake_github({ status: 404, body: { message: "Not Found" } }).fetcher)).toBe(1);
+      expect(ran.some((argv) => argv.includes("push"))).toBe(false);
+      expect(output()).toContain('The GitHub App 12345 could not take a token for owner/config, so the update cannot open a pull request: GitHub found no installation of it there: 404 {"message":"Not Found"}');
     });
   });
 
