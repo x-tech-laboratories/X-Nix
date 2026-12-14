@@ -30,7 +30,7 @@ import { metric_names, sample_retention_in_seconds, type EventRow, type Job, typ
 import { agent_runs, forget_agent_run, stop_agent_run, stop_job, type AgentRunView } from "./runs.ts";
 import type { NixWorld } from "./services.ts";
 import { coverage_entry, drift_entry, type CoverageEntry, type DriftEntry } from "./summaries.ts";
-import type { ProvisioningView, BuildsAnswer, HealthAnswer, FlakeView, HostView, DeploymentView, FleetView, CacheView } from "../shared/api_types.ts";
+import type { ProvisioningView, BuildsAnswer, HealthAnswer, FlakeView, HeadWatchView, HostView, DeploymentView, FleetView, CacheView } from "../shared/api_types.ts";
 export type { ProvisioningView, BuildsAnswer, HealthAnswer, ActionView, FlakeUser, FlakeView, GcView, HostView, DeploymentView, FleetView, CacheView } from "../shared/api_types.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
@@ -188,7 +188,7 @@ function host_view(host: Host, poller: Poller, hub: Hub | undefined, own_host: s
   };
 }
 
-function flake_view(flake: Flake, poller: Poller): FlakeView {
+function flake_view(flake: Flake, poller: Poller, head_watch: HeadWatchView): FlakeView {
   const settings = flake.settings;
   const state = flake.state();
   const users = (entries: Iterable<{ settings: { id: string; name: string; flake_id: string | null } }>) =>
@@ -201,6 +201,9 @@ function flake_view(flake: Flake, poller: Poller): FlakeView {
     interval: settings.interval,
     update_at: clock(settings.update_at),
     scheduled_update: state.scheduled_update ?? null,
+    update_every: settings.update_every,
+    input_heads: flake.input_heads(),
+    head_watch,
     update_refusal: flake.update_refusal(),
     pushes_to: pushes_to_github(settings) ? github_repository(settings.url)!.ssh_url : null,
     commit_author: settings.commit_author,
@@ -243,6 +246,10 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   const poller = lazy(() => world().poller);
   const fleet = lazy(() => world().fleet);
   const server_name = () => world().server_name;
+  // How the server watches branch heads; a world without a head watcher, as in tests, watches none.
+  const head_watch_view = (): HeadWatchView => world().head_watch?.view() ?? {
+    state: "off", detail: "No head watcher runs", interval: null, polled_epoch: null, next_epoch: null, branches: 0, refused: [], rate_remaining: null,
+  };
   // Before the services start, or on a server with no hub, no agent is let in.
   const no_hub = { close: () => undefined, admit: () => ({ error: "X-Nix is still starting", reason: "starting" }), hold_pending_login: () => null } as unknown as NixWorld["hub"];
   await register_agent_route(app, lazy(() => {
@@ -374,11 +381,11 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     return flake;
   };
 
-  serve(app, "list_flakes", async (): Promise<FlakeView[]> => [...poller.flakes.values()].map((flake) => flake_view(flake, poller)));
+  serve(app, "list_flakes", async (): Promise<FlakeView[]> => [...poller.flakes.values()].map((flake) => flake_view(flake, poller, head_watch_view())));
 
   serve(app, "get_flake", async (request, reply) => {
     const flake = find_flake(request.params.id, reply);
-    return flake === null ? reply : flake_view(flake, poller);
+    return flake === null ? reply : flake_view(flake, poller, head_watch_view());
   });
 
   // Reads the flake's metadata now, unless an update is running.
@@ -386,7 +393,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     const flake = find_flake(request.params.id, reply);
     if (flake === null) return reply;
     await poller.refresh(flake);
-    return flake_view(flake, poller);
+    return flake_view(flake, poller, head_watch_view());
   });
 
   serve(app, "update_flake", async (request, reply) => {

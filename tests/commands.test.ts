@@ -388,6 +388,23 @@ describe("the update", () => {
     rmSync(checkout, { recursive: true });
   });
 
+  it("updates only the inputs named, leaving out anything that could read as an option, on the agent too", async () => {
+    const named = update_operation(flake(), [], ["nixpkgs", "--override-input", "apps"]).operation;
+    expect(named).toEqual({ kind: "programs", steps: [{ argv: ["sudo", "-n", ...nix, "flake", "update", "nixpkgs", "apps", "--flake", "/etc/nixos", "--refresh"] }] });
+    expect((update_operation(flake(), attributes, ["nixpkgs"]).operation as LocalUpdateOperation).inputs).toEqual(["nixpkgs"]);
+    expect("inputs" in update_operation(flake(), attributes).operation).toBe(false);
+
+    const operation = { ...(update_operation(flake(github), attributes, ["apps"]).operation as GithubUpdateOperation), inputs: ["apps", "--override-input"] };
+    const { context, ran } = fake_context(() => ({}));
+    await github_update(context, operation);
+    expect(ran.find((argv) => argv.includes("update"))).toEqual([...nix, "flake", "update", "apps", "--refresh", "--flake", expect.stringContaining("repo")]);
+
+    const local = { ...(update_operation(flake({ require_sudo: false }), attributes, ["nixpkgs"]).operation as LocalUpdateOperation) };
+    const checked = fake_context(() => ({}));
+    await local_update(checked.context, local);
+    expect(checked.ran[0]!.slice(nix.length, nix.length + 3)).toEqual(["flake", "update", "nixpkgs"]);
+  });
+
   it("does not push a github: flake's lock that fails its check", async () => {
     const operation = update_operation(flake(github), attributes).operation as GithubUpdateOperation;
     const { context, ran, output } = fake_context((argv) => (argv.includes("diff") ? { exit_code: 1 } : argv.includes("build") ? { exit_code: 1 } : {}));

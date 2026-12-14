@@ -6,7 +6,7 @@
 import type { RunResult } from "../agents/agent.ts";
 import type { DeploymentSettings, FlakeSettings } from "../config.ts";
 import {
-  accepted_prefix, eval_mark, is_derivation, is_store_path, marker_words, type Argv, type BuildOperation, type CacheHoldsOperation, type EvaluateOperation, type Operation, type RemoteHeadsOperation,
+  accepted_prefix, eval_mark, input_names, is_derivation, is_store_path, marker_words, type Argv, type BuildOperation, type CacheHoldsOperation, type EvaluateOperation, type Operation, type RemoteHeadsOperation,
   type Step, type TendPullRequestOperation, type TimedOperation, type UpdateCheck, type UpdatePullRequest,
 } from "../../shared/operations.ts";
 import { github_repository, local_path, refs_to_ask, type InputRemote } from "./flake.ts";
@@ -111,22 +111,23 @@ export function remote_heads_operation(remotes: InputRemote[]): RemoteHeadsOpera
 // The branch a github: flake's update lands on when it opens a pull request; each update replaces it.
 const update_branch = "x-nix/flake-update";
 
-// Updates every input of the lock, refetching each branch it follows rather than trusting nix's cached lookup of it,
-// which may be up to an hour old; with attributes to check, the new lock is written or pushed only once they pass.
-// Stopped once it runs past `update_timeout`.
-export function update_operation(settings: FlakeSettings, attributes: string[] = []): TimedOperation {
-  return timed(settings.update_timeout, untimed_update_operation(settings, attributes));
+// Updates the inputs named, or every input of the lock when none is, refetching each branch it follows rather than
+// trusting nix's cached lookup of it, which may be up to an hour old; with attributes to check, the new lock is written
+// or pushed only once they pass. Stopped once it runs past `update_timeout`.
+export function update_operation(settings: FlakeSettings, attributes: string[] = [], inputs: string[] = []): TimedOperation {
+  return timed(settings.update_timeout, untimed_update_operation(settings, attributes, input_names(inputs)));
 }
 
-function untimed_update_operation(settings: FlakeSettings, attributes: string[]): Operation {
+function untimed_update_operation(settings: FlakeSettings, attributes: string[], inputs: string[]): Operation {
+  const only = inputs.length === 0 ? {} : { inputs };
   const check: UpdateCheck | null = settings.check_update === "none" || attributes.length === 0 ? null : { attributes, build: settings.check_update === "build" };
   // sudo keeps NIX_CONFIG only when asked, so the access tokens reach nix running as root.
   const keep_nix_config = settings.require_sudo && settings.access_tokens_file !== null;
   if (!pushes_to_github(settings) && check !== null) {
-    return with_access_tokens(settings, { kind: "local_update", nix: nix(settings), path: local_path(settings.url)!, sudo: settings.require_sudo, keep_nix_config, check });
+    return with_access_tokens(settings, { kind: "local_update", nix: nix(settings), path: local_path(settings.url)!, sudo: settings.require_sudo, keep_nix_config, check, ...only });
   }
   if (!pushes_to_github(settings)) {
-    const argv = [...sudo(settings), ...(keep_nix_config ? ["--preserve-env=NIX_CONFIG"] : []), ...nix(settings), "flake", "update", "--flake", settings.url, "--refresh"];
+    const argv = [...sudo(settings), ...(keep_nix_config ? ["--preserve-env=NIX_CONFIG"] : []), ...nix(settings), "flake", "update", ...inputs, "--flake", settings.url, "--refresh"];
     return with_access_tokens(settings, { kind: "programs", steps: [{ argv }] });
   }
   const repository = github_repository(settings.url)!;
@@ -136,6 +137,7 @@ function untimed_update_operation(settings: FlakeSettings, attributes: string[])
     author_name: name.trim(), author_email: email.replace(/>\s*$/, "").trim(), message: settings.commit_message, check,
     pull_request: settings.land_update === "pull_request" ? update_pull_request(settings) : null,
     signing_key: settings.commit_signing_key,
+    ...only,
   });
 }
 
