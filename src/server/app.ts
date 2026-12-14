@@ -15,6 +15,7 @@ import type { Cache } from "./cache.ts";
 import { type DeploymentSettings, type TimeOfDay } from "./config.ts";
 import { action_ids, type ActionId, type Deployment } from "./deployment.ts";
 import type { Flake } from "./flake.ts";
+import { GithubAppError } from "./github_app.ts";
 import { host_action_ids, type Host, type HostActionId } from "./host.ts";
 import { serve } from "./route_schema.ts";
 import type { Poller } from "./poller.ts";
@@ -528,6 +529,46 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     // Every deployment judges its automatic switch again, so its page says why it holds or that it goes on.
     for (const deployment of poller.deployments.values()) poller.soon(deployment);
     return { ok: true, freeze: store.fleet_freeze() };
+  });
+
+  // ── GitHub App ───────────────────────────────────────────────────────────
+
+  const github_app = lazy(() => world().github_app);
+  const github_refusal = (error: unknown, reply: FastifyReply) => {
+    if (error instanceof GithubAppError) return reply.code(409).send({ error: error.message });
+    throw error;
+  };
+
+  serve(app, "get_github_app", async () => github_app.view());
+
+  // The page posts the manifest to GitHub itself, in the person's own browser, so the server needs no address GitHub can reach.
+  serve(app, "start_github_app", async (request, reply) => {
+    const { origin, organization = "" } = request.body;
+    try {
+      return github_app.start_manifest(origin, organization.trim() === "" ? null : organization.trim());
+    } catch (error) {
+      return github_refusal(error, reply);
+    }
+  });
+
+  serve(app, "disconnect_github_app", async (_request, reply) => {
+    try {
+      github_app.disconnect();
+      return { ok: true };
+    } catch (error) {
+      return github_refusal(error, reply);
+    }
+  });
+
+  // GitHub sends the browser back here with a one-time code once the person made the App, and the state the page was
+  // handed, which is all that lets this open path in. The App is kept and the browser goes on to install it.
+  app.get<{ Querystring: { code?: string; state?: string } }>("/api/github/app/created", async (request, reply) => {
+    try {
+      return reply.redirect(await github_app.finish_manifest(request.query.code ?? "", request.query.state ?? ""));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return reply.code(error instanceof GithubAppError ? 400 : 502).type("text/plain").send(`X-Nix could not keep the GitHub App: ${message}`);
+    }
   });
 
   serve(app, "get_fleet_run", async (request, reply) => {

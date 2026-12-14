@@ -853,3 +853,32 @@ export interface CacheView {
   // Each tracked target with where its build is rooted and why each action cannot run on it now.
   targets: { name: string; installable: string; build_link: string | null; kept_only_in_cache: boolean; refusals: Record<CacheActionId, string | null> }[];
 }
+
+// ── GitHub App ───────────────────────────────────────────────────────────────
+
+// One account or organisation the App is installed on.
+export interface GithubInstallation {
+  id: number;
+  account: string;
+  repository_selection: "all" | "selected";
+  html_url: string;
+}
+
+// Whether an installation token read a public repository the App is not installed on, as last tried.
+export interface PublicRead {
+  works: boolean;
+  detail: string;
+  checked_epoch: number;
+}
+
+// X-Nix's GitHub App as Settings shows it.
+export interface GithubAppView {
+  connected: boolean;
+  // Where the App came from: the server's environment, made on the page, or none.
+  source: "environment" | "page" | null;
+  app: { id: string; name: string; slug: string; html_url: string; owner: string | null; install_url: string } | null;
+  installations: GithubInstallation[];
+  public_read: PublicRead | null;
+  // Why the App cannot be used, or null.
+  error: string | null;
+}

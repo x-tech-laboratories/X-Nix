@@ -19,14 +19,14 @@ const download_routes = new Set(["/api/builds/:id/products/:index", "/api/provis
 // The routes that change what X-Nix itself is told to do, or reach a machine's disks, rather than run a day-to-day action.
 const admin_routes = new Set([
   "/api/deployments/:id/pin", "/api/provisioning/install", "/api/provisioning/media", "/api/provisioning/media/:id/remove",
-  "/api/provisioning/agents/:host/forget", "/api/fleet/freeze", "/api/history/clear",
+  "/api/provisioning/agents/:host/forget", "/api/fleet/freeze", "/api/history/clear", "/api/github/app/manifest", "/api/github/app/disconnect",
 ]);
 
 // Paths shaped like a download, for a request no route matched.
 const download_shapes = [/^\/api\/builds\/[^/]+\/products\/[^/]+\/?$/, /^\/api\/provisioning\/media\/[^/]+\/download\/?$/];
 
 // The starts of X-Nix's own routes; every other path is the base app's.
-const own_starts = ["/api/agents", "/api/hosts", "/api/flakes", "/api/deployments", "/api/fleet", "/api/caches", "/api/provisioning", "/api/jobs", "/api/samples", "/api/builds", "/api/metrics", "/api/history"];
+const own_starts = ["/api/agents", "/api/hosts", "/api/flakes", "/api/deployments", "/api/fleet", "/api/caches", "/api/provisioning", "/api/jobs", "/api/samples", "/api/builds", "/api/metrics", "/api/history", "/api/github"];
 
 const is_own = (path: string): boolean => own_starts.some((start) => path === start || path.startsWith(`${start}/`));
 

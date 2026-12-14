@@ -108,6 +108,10 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | `POST /api/fleet/runs`            | `{ action, selector or ids, staged?, stages?, parallel?, soak?, approve? }`: starts a run; a staged run soaks each finished stage for `soak` (a duration or seconds) and, with `approve`, waits for approval before the next. |
 | `POST /api/history/clear`         | An admin deletes the whole history, keeping running jobs and the jobs still named; answers how many jobs, builds, events, fleet runs and samples went. |
 | `POST /api/fleet/freeze`          | `{ frozen, reason? }`: an admin freezes or thaws every automatic switch, scheduled build and flake update; `GET /api/fleet` answers it as `freeze`. |
+| `GET /api/github/app`             | X-Nix's GitHub App: whether one is connected and from where (`environment` or `page`), its installations, and whether its token read nixpkgs (`public_read`). |
+| `POST /api/github/app/manifest`   | `{ origin, organization? }`: an admin starts making the App; answers the GitHub `action` the page posts the `manifest` to. |
+| `GET /api/github/app/created`     | Open: GitHub's way back with `code` and `state`; keeps the App and redirects to its installation page. |
+| `POST /api/github/app/disconnect` | An admin forgets the App made on the page.                                  |
 | `GET /api/fleet/runs/:id`         | One run.                                                     |
 | `POST /api/fleet/runs/:id/stop`   | Stops a run after its running hosts; `{jobs: true}` stops their jobs too. |
 | `POST /api/fleet/runs/:id/approve` | Lets a staged run waiting for approval start its next stage. |

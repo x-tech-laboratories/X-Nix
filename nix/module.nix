@@ -325,6 +325,26 @@ in
       '';
     };
 
+    githubApp = {
+      id = mkOption {
+        type = types.nullOr (types.either types.ints.positive types.str);
+        default = null;
+        example = 1234567;
+        description = ''
+          The id of a GitHub App that already exists, which X-Nix reaches GitHub as: it mints installation
+          tokens from it whenever it calls GitHub. Leave null to make the App on the page instead (Settings →
+          GitHub), which keeps its key in the state folder. Needs `keyFile`.
+        '';
+      };
+
+      keyFile = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = lib.literalExpression "config.sops.secrets.x_nix_github_app_key.path";
+        description = "The GitHub App's private key (`.pem`), read at runtime through systemd's credentials, never copied to the store.";
+      };
+    };
+
     webhookSecretFile = mkOption {
       type = types.nullOr types.str;
       default = null;
@@ -411,6 +431,10 @@ in
   config = mkIf cfg.enable {
     assertions = [
       {
+        assertion = (cfg.githubApp.id == null) == (cfg.githubApp.keyFile == null);
+        message = "services.x-nix.githubApp.id and services.x-nix.githubApp.keyFile go together: set both for an App that exists, or neither to make one on the page.";
+      }
+      {
         assertion = cfg.localAgent || agent_enabled;
         message = ''
           services.x-nix needs services.x-nix-agent on this host, with its key under services.x-nix.hosts,
@@ -481,6 +505,10 @@ in
       // lib.optionalAttrs (cfg.serverKeyFile != null) {
         X_NIX_SERVER_KEY_FILE = "${credentials_directory}/server-key";
       }
+      // lib.optionalAttrs (cfg.githubApp.id != null) {
+        X_NIX_GITHUB_APP_ID = toString cfg.githubApp.id;
+        X_NIX_GITHUB_APP_KEY_FILE = "${credentials_directory}/github-app-key";
+      }
       // runtime.sudo_environment cfg;
       serviceConfig =
         lib.optionalAttrs (!cfg.localAgent) {
@@ -499,7 +527,8 @@ in
         // {
           LoadCredential =
             lib.optional (cfg.webhookSecretFile != null) "webhook-secret:${cfg.webhookSecretFile}"
-            ++ lib.optional (cfg.serverKeyFile != null) "server-key:${cfg.serverKeyFile}";
+            ++ lib.optional (cfg.serverKeyFile != null) "server-key:${cfg.serverKeyFile}"
+            ++ lib.optional (cfg.githubApp.id != null) "github-app-key:${cfg.githubApp.keyFile}";
           # The server reads its config file again on SIGHUP, applying what changes without a restart.
           ExecReload = "${pkgs.coreutils}/bin/kill -HUP $MAINPID";
           # A restart stops only the server, so a running switch carries on and is followed again from its output.

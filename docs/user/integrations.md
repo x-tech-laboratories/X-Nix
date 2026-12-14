@@ -27,6 +27,31 @@ signed delivery sent again within a day, by the forge retrying or by anyone who 
   `Bearer <secret>`.
 - **GitLab**: the secret goes in the secret token, which GitLab sends as `X-Gitlab-Token`.
 
+## GitHub App
+
+X-Nix reaches GitHub as a GitHub App of its own rather than with a personal token: the App's private key signs a
+short request for an installation token, which lasts an hour and reaches only the accounts the App is installed on.
+Settings → GitHub shows the App, where it is installed, and whether its token reads public repositories it is not
+installed on, such as nixpkgs, which X-Nix tries on nixpkgs itself; where GitHub refuses, X-Nix reads them anonymously
+with `git ls-remote` instead.
+
+- **Make one on the page.** Settings → GitHub → **Make GitHub App** (admins only) opens GitHub in your browser to make
+  a private App with no webhook, allowed to read and write contents and pull requests and to read checks. Give an
+  organisation to make it under one you administer. GitHub sends your browser back to X-Nix, which keeps the App's id
+  and private key in the state folder (`github-app.json`, `github-app.pem`, readable only by the server), then sends
+  you on to install it on your repositories. Only your browser makes those trips, so this works on a server GitHub
+  cannot reach. Disconnect forgets the App here; delete it on GitHub too.
+- **Use one that exists.** Set `githubApp.id` and `githubApp.keyFile` (`X_NIX_GITHUB_APP_ID`,
+  `X_NIX_GITHUB_APP_KEY_FILE`) to the App's id and private key. The page then shows that App and cannot make or
+  disconnect another.
+
+```nix
+services.x-nix.githubApp = {
+  id = 1234567;
+  keyFile = config.sops.secrets.x_nix_github_app_key.path;
+};
+```
+
 ## Monitoring
 
 A monitoring app reads what X-Nix already knows rather than evaluating the flake again, with a read-only token
