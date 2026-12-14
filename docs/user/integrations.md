@@ -10,7 +10,7 @@ With `webhookSecretFile` (`X_NIX_WEBHOOK_SECRET_FILE`) set, `POST /api/webhook` 
 A push:
 
 - evaluates at once every deployment whose flake follows the pushed repository and branch, instead of waiting for
-  `eval_interval`;
+  `eval_interval` (a deployment of a declared flake evaluates the new revision once the read below records it);
 - reads every such flake again;
 - updates at once every flake with a watched input following the pushed branch, so a webhook on an input's own
   repository skips even the input check's wait.

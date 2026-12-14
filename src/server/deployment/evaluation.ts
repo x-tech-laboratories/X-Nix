@@ -1,6 +1,11 @@
 // Evaluating the deployment's system from its flake: when an evaluation is due, starting and following one as a long run
 // that also reads `nix flake metadata`, or taking the target the cache that evaluates for this deployment found, and
-// folding either into the stored evaluation.
+// folding either into the stored evaluation and into the evaluations table, per revision (see targets.ts).
+//
+// A deployment following a declared remote flake is due when its target revision's evaluation is absent: never made,
+// or failed and due again under the retry back-off. A new revision is therefore evaluated as soon as it is recorded, and
+// nothing is evaluated again on a timer. A deployment naming a plain flake reference or a path: flake learns of new
+// revisions only by evaluating, so it evaluates every eval_interval, as a slow resync.
 
 import type { RunResult } from "../agents/agent.ts";
 import type { Cache } from "../cache.ts";
@@ -8,26 +13,25 @@ import type { FlakeReading } from "../flake.ts";
 import { eval_operation, split_eval_output } from "../nixos/commands.ts";
 import { local_path, parse_metadata } from "../nixos/flake.ts";
 import { sighting_of } from "../revisions.ts";
-import type { Job } from "../store.ts";
+import type { EvaluationKey, Job } from "../store.ts";
 import type { Evaluation } from "../../shared/api_types.ts";
 import { command_marker_token, is_derivation } from "../../shared/operations.ts";
 import { clip } from "../../shared/text.ts";
 import type { DeploymentCore } from "./core.ts";
 import { follow, launch } from "./jobs.ts";
-
-// How long a deployment whose flake is read unchanged goes without evaluating again, in case something outside the flake changed.
-export const unchanged_eval_interval_in_seconds = 86_400;
+import { evaluated_operation, evaluating_settings, launching_key, operation_hash, revision_driven, target_absent } from "./targets.ts";
 
 export function due_for_evaluation(d: DeploymentCore): boolean {
   if (d.evaluating_cache() !== null) return false;
   if (d.force_eval) return true;
+  if (revision_driven(d)) return target_absent(d);
   const evaluation = d.evaluation();
   if (evaluation.evaluated_epoch === null) return true;
   // A failed evaluation waits only retry_interval, so a fix is seen soon.
   const failed = evaluation.eval_error !== null || evaluation.metadata_error !== null;
   const age = d.now() - evaluation.evaluated_epoch;
   if (age < (failed ? d.settings.retry_interval : d.settings.eval_interval)) return false;
-  return failed || age >= unchanged_eval_interval_in_seconds || !flake_unchanged_since(d, evaluation);
+  return failed || !flake_unchanged_since(d, evaluation);
 }
 
 // Whether the deployment waits on a fresh evaluation before its drift can be trusted.
@@ -36,11 +40,12 @@ export function sync_pending(d: DeploymentCore): boolean {
 }
 
 // Whether the flake's own reading, taken after the evaluation, still finds the revision it evaluated, and the same
-// thing would be evaluated, so evaluating again would only find the same target. An update or a push that changes the
-// flake asks for an evaluation of its own.
+// thing would be evaluated, so evaluating again would only find the same target. It applies only to a declared flake
+// none of whose revisions is placed at a commit yet, which evaluates on the timer until one is; an update or a push
+// that changes the flake asks for an evaluation of its own.
 function flake_unchanged_since(d: DeploymentCore, evaluation: Evaluation): boolean {
   if (d.settings.flake_id === null || local_path(d.settings.flake) !== null || evaluation.flake_revision === null) return false;
-  if (evaluation.evaluated_operation !== JSON.stringify(eval_operation(d.effective_settings(), d.attribute()))) return false;
+  if (evaluation.evaluated_operation !== evaluated_operation(d)) return false;
   const reading = d.store.reading<FlakeReading>(d.settings.flake_id);
   if (reading === null || reading.metadata_error !== null || reading.checked_epoch < (evaluation.evaluated_epoch ?? Infinity)) return false;
   return reading.revision === evaluation.flake_revision && reading.last_modified_epoch === evaluation.flake_last_modified_epoch;
@@ -63,6 +68,7 @@ export function fold_cache_check(d: DeploymentCore, cache: Cache, name: string):
   const reading = cache.reading();
   const row = reading?.rows.find((candidate) => candidate.name === name);
   if (reading == null || row === undefined || reading.evaluated_epoch == null) return evaluation;
+  if (evaluation.evaluated_epoch !== reading.evaluated_epoch) keep_cache_row(d, reading.checked_by ?? null, row.target, row.eval_error ?? null, reading.evaluated_epoch);
   evaluation.evaluated_epoch = reading.evaluated_epoch;
   // A row saved before the cache's check evaluated deployments has no eval_error at all.
   const eval_error = row.eval_error ?? null;
@@ -87,6 +93,18 @@ export function fold_cache_check(d: DeploymentCore, cache: Cache, name: string):
   return evaluation;
 }
 
+// Keeps what a cache's check found for this deployment as its evaluation of the revision the check read, under the
+// operation the deployment evaluates with, as the check evaluates the same attribute of the same flake in its place.
+function keep_cache_row(d: DeploymentCore, check_id: number | null, target: string | null, error: string | null, epoch: number): void {
+  const revision_id = check_id === null ? null : d.store.job(check_id)?.revision_id ?? null;
+  if (revision_id === null || (target === null && error === null)) return;
+  const key: EvaluationKey = { revision_id, deployment_id: d.id, operation_hash: operation_hash(evaluated_operation(d)) };
+  const started_epoch = d.store.job(check_id!)?.started_epoch ?? epoch;
+  d.store.finish_revision_evaluation(key, error === null
+    ? { state: "succeeded", out_path: target, job_id: check_id, counted: false, started_epoch, finished_epoch: epoch }
+    : { state: "failed", error: clip(error, 400), job_id: check_id, counted: true, started_epoch, finished_epoch: epoch });
+}
+
 // ── Shared passes ────────────────────────────────────────────────────────────
 //
 // Deployments that evaluate the same flake, at the same pin, with the same nix, on the same host, share one pass: the
@@ -107,7 +125,7 @@ const shared_passes = new Map<string, SharedPass>();
 
 // What deployments must agree on to share a pass: the host that evaluates and everything it evaluates but the attribute.
 function pass_key(d: DeploymentCore): string {
-  return JSON.stringify([d.host_name(d.agent_for("eval")), eval_operation(d.effective_settings(), null)]);
+  return JSON.stringify([d.host_name(d.agent_for("eval")), eval_operation(evaluating_settings(d), null)]);
 }
 
 // The pass another deployment runs that evaluates this one's system, while it is worth waiting for.
@@ -137,21 +155,29 @@ export async function launch_evaluation(d: DeploymentCore): Promise<Evaluation |
   const also = [...new Set(members.map((other) => other.attribute()!))];
   const pass: SharedPass | null = also.length === 0 ? null : { leader: d, attributes: new Set(also), job_id: null, started_epoch: d.now() };
   if (pass !== null) shared_passes.set(key, pass);
-  // What is evaluated for this deployment, which the pass's extra systems leave the same.
-  const evaluated_operation = JSON.stringify(eval_operation(d.effective_settings(), d.attribute()));
-  const operation = eval_operation(d.effective_settings(), d.attribute(), also);
+  // What is evaluated for this deployment, which the pass's extra systems and the commit it is fixed at leave the same.
+  const evaluated = evaluated_operation(d);
+  // The revision it evaluates, when known before it reads the flake: the target, whose commit it is fixed at.
+  const revision = launching_key(d);
+  const operation = eval_operation(evaluating_settings(d), d.attribute(), also);
   const launched = await launch(d, "eval", operation, "schedule", false, cause);
   if (launched.job_id !== null) {
     if (pass !== null) {
       pass.job_id = launched.job_id;
       d.store.append_output(launched.job_id, `Evaluating ${members.map((other) => other.settings.name).join(", ")} in the same pass, so their own evaluations of this commit read nix's evaluation cache\n`);
     }
-    d.store.save_evaluation(d.id, { ...d.evaluation(), evaluated_operation });
+    if (revision !== null) {
+      d.store.set_job_revision(launched.job_id, revision.revision_id);
+      d.store.start_revision_evaluation(revision, launched.job_id, d.now());
+    }
+    d.store.save_evaluation(d.id, { ...d.evaluation(), evaluated_operation: evaluated });
     return null;
   }
   if (pass !== null && shared_passes.get(key) === pass) shared_passes.delete(key);
   const failure: RunResult = { exit_code: launched.unreachable ? -1 : 1, stdout: "", stderr: `Could not start the evaluation: ${launched.error}` };
-  return fold_evaluation(d, failure, failure, d.agent_for("eval"));
+  const folded = fold_evaluation(d, failure, failure, d.agent_for("eval"));
+  if (revision !== null) keep_row(d, revision, null, d.now(), failure, null);
+  return folded;
 }
 
 // Advances the running evaluation, answering with its result once it has ended.
@@ -164,21 +190,46 @@ export async function poll_evaluation(d: DeploymentCore, job: Job): Promise<Eval
   if (followed.outcome === "running") return null;
   const finished = d.store.job(job.id)!;
   const parts = split_eval_output(finished.output, `The evaluation ended before reporting: ${finished.error ?? "no output"}`, command_marker_token(finished.command));
-  await record_revision(d, parts.metadata, job.id);
-  return fold_evaluation(d, parts.eval, parts.metadata, job.agent, parts.drv, job.id);
+  const read = await record_revision(d, parts.metadata, job.id);
+  const folded = fold_evaluation(d, parts.eval, parts.metadata, job.agent, parts.drv, job.id);
+  // The evaluation of the revision it read, else of the one it was started at, under the operation it was started with.
+  const started = d.store.revision_evaluation_by_job(job.id);
+  const revision_id = read ?? started?.revision_id ?? null;
+  if (revision_id !== null) {
+    const hash = started?.operation_hash ?? operation_hash(d.evaluation().evaluated_operation ?? evaluated_operation(d));
+    // A run fixed at one commit that read another (the branch's head, without a target) leaves its started row to be tried again.
+    if (started !== null && started.revision_id !== revision_id) d.store.forget_running_evaluation(job.id);
+    keep_row(d, { revision_id, deployment_id: d.id, operation_hash: hash }, job.id, finished.started_epoch, parts.eval, parts.drv);
+  }
+  return folded;
+}
+
+// Keeps how an evaluation of a revision ended in the evaluations table: the system it names, or why it failed, counted
+// towards the retry cap unless its host never answered.
+function keep_row(d: DeploymentCore, key: EvaluationKey, job_id: number | null, started_epoch: number, eval_result: RunResult, drv_result: RunResult | null): void {
+  const target = eval_result.exit_code === 0 ? eval_result.stdout.trim().split("\n").pop()!.trim() : "";
+  const finished_epoch = d.now();
+  if (target !== "") {
+    const drv = drv_result?.exit_code === 0 ? drv_result.stdout.trim() : "";
+    d.store.finish_revision_evaluation(key, { state: "succeeded", out_path: target, drv_path: is_derivation(drv) ? drv : null, job_id, counted: false, started_epoch, finished_epoch });
+    return;
+  }
+  const error = clip(eval_result.stderr || eval_result.stdout, 400) || `nix eval exited ${eval_result.exit_code}`;
+  d.store.finish_revision_evaluation(key, { state: "failed", error, job_id, counted: eval_result.exit_code !== -1, started_epoch, finished_epoch });
 }
 
 // Keeps the revision of a declared flake the evaluation read, and names it as the evaluation's. It is not placed on
 // the branch here: an evaluation that started before the branch moved reads an older commit than the flake's own read
 // may already have found, which would read as a reset, so only the flake's reads, updates, head watch and pushes place
 // revisions, and a commit an evaluation found first is placed once the flake reads it.
-async function record_revision(d: DeploymentCore, metadata_result: RunResult, job_id: number): Promise<void> {
+async function record_revision(d: DeploymentCore, metadata_result: RunResult, job_id: number): Promise<number | null> {
   const metadata = metadata_result.exit_code === 0 ? parse_metadata(metadata_result.stdout) : null;
-  if (d.revisions === null || d.settings.flake_id === null || metadata === null) return;
+  if (d.revisions === null || d.settings.flake_id === null || metadata === null) return null;
   const sighting = sighting_of(d.settings.flake_id, metadata, "read", job_id, false);
-  if (sighting === null) return;
+  if (sighting === null) return null;
   const revision = await d.revisions.record(sighting);
   d.store.set_job_revision(job_id, revision.id);
+  return revision.id;
 }
 
 // Folds an evaluation and the flake metadata into the stored state, keeping the last good values of a half that failed.

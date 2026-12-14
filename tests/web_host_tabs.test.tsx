@@ -157,11 +157,41 @@ describe("the Store tab", () => {
 // ── System ───────────────────────────────────────────────────────────────────
 
 describe("the System tab", () => {
-  it("reads the deployment's jobs and events", async () => {
-    const calls = serve({ "/api/jobs": [job(1)], "/api/deployments/my%20orbit/events": [] });
+  it("reads the deployment's jobs, events and evaluations", async () => {
+    const evaluations = { mode: "revision", target: null, operation_hash: "h", evaluations: [] };
+    const calls = serve({ "/api/jobs": [job(1)], "/api/deployments/my%20orbit/events": [], "/api/deployments/my%20orbit/evaluations": evaluations });
     const data = await load_system(deployment("my orbit"));
     expect(data.jobs).toHaveLength(1);
-    expect(calls.map((call) => call.url).sort()).toEqual(["/api/deployments/my%20orbit/events", "/api/jobs?deployment=my%20orbit&limit=10"]);
+    expect(data.evaluations).toEqual(evaluations);
+    expect(calls.map((call) => call.url).sort()).toEqual([
+      "/api/deployments/my%20orbit/evaluations?limit=10", "/api/deployments/my%20orbit/events", "/api/jobs?deployment=my%20orbit&limit=10",
+    ]);
+  });
+
+  it("lists the target revision and the evaluations of each revision", async () => {
+    const target = { id: 2, flake_id: "infra", commit: "b".repeat(40), nar_hash: null, last_modified_epoch: null, committed_epoch: null, position: 2, parent_commit: null,
+      seen_epoch: now, seen_by: "read" as const, seen_by_job_id: null, abandoned: false };
+    const row = (id: number, commit: string, values: Record<string, unknown>) => ({
+      id, revision_id: id, deployment_id: "orbit", operation_hash: "h", state: "succeeded" as const, drv_path: null, out_path: null, job_id: null, error: null, attempts: 0,
+      started_epoch: now - 600, finished_epoch: now - 300, commit, ...values,
+    });
+    const evaluations = {
+      mode: "revision" as const, target, operation_hash: "h", evaluations: [
+        row(2, "b".repeat(40), { out_path: "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-nixos-system-orbit", job_id: 12 }),
+        row(1, "a".repeat(40), { state: "failed", error: "attribute missing", attempts: 3, operation_hash: "old" }),
+      ],
+    };
+    const html = await render_loaded(<SystemTab deployment={deployment("orbit")} data={{ jobs: [], events: [], evaluations }} refresh={refresh} />);
+    const text = text_of(html);
+    expect(text).toContain("Target revision bbbbbbbb . Evaluated once per revision");
+    expect(text).toContain("bbbbbbbb Target succeeded bbbbbbbb…-nixos-system-orbit");
+    expect(html).toContain("href=\"#/jobs/12\"");
+    expect(text).toContain("aaaaaaaa failed 3 attempts earlier settings");
+    expect(html).toContain("title=\"attribute missing\"");
+
+    const resync = await render_loaded(<SystemTab deployment={deployment("orbit")} data={{ jobs: [], events: [], evaluations: { mode: "interval", target: null, operation_hash: null, evaluations: [] } }} refresh={refresh} />);
+    expect(text_of(resync)).toContain("No target revision recorded yet. Its revisions are found only by evaluating, so it evaluates every eval_interval.");
+    expect(text_of(resync)).toContain("No evaluations per revision yet.");
   });
 
   it("shows the deployment's state, details, safety and pin", async () => {

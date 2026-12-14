@@ -5,7 +5,7 @@ import { Cache } from "../src/server/cache.ts";
 import { cache_settings } from "../src/server/config.ts";
 import { Store, type Job } from "../src/server/store.ts";
 import { job_revision, Supersessions } from "../src/server/supersede.ts";
-import { clock, collect, FakeAgent, make_deployment, metadata, type Harness } from "./fake_agent.ts";
+import { clock, collect, FakeAgent, make_deployment, metadata, newer_closure, result, target_closure, type Harness } from "./fake_agent.ts";
 
 const older = "a".repeat(40);
 const newer = "b".repeat(40);
@@ -64,7 +64,7 @@ describe("Supersessions", () => {
 // ── Deployments ──────────────────────────────────────────────────────────────
 
 describe("superseding a deployment's jobs", () => {
-  it("stops a Build a newer revision superseded, and builds again once that revision is evaluated", async () => {
+  it("keeps a Build until the newer revision is evaluated beside it, stops it when the system changed, and builds again", async () => {
     const harness = await evaluated_deployment();
     const outcome = await harness.deployment.act("build");
     const run = run_of(harness, outcome.job_id!);
@@ -72,17 +72,62 @@ describe("superseding a deployment's jobs", () => {
 
     await harness.deployment.supersede(newer);
 
+    expect(run.stopped).toBe(false);
+    expect(harness.deployment.evaluation().superseding).toMatchObject({ revision: newer, job_id: outcome.job_id, out_path: target_closure });
+
+    await collect(harness, { evaluation: result(0, `${newer_closure}\n`), metadata: metadata({ revision: newer }) });
+
     expect(run.stopped).toBe(true);
     expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "failed", error: reason });
+    expect(harness.deployment.evaluation().superseding).toBeUndefined();
     expect(harness.deployment.evaluation().superseded_build).toMatchObject({ trigger: "manual", revision: newer });
 
-    await collect(harness, { metadata: metadata({ revision: newer }) });
     await harness.deployment.cycle();
 
     const again = harness.deployment.running_job()!;
     expect(again).toMatchObject({ kind: "build", trigger: "manual" });
     expect(again.id).not.toBe(outcome.job_id);
     expect(harness.deployment.evaluation().superseded_build).toBeUndefined();
+  });
+
+  it("lets a Build run on when the newer revision builds the same system", async () => {
+    const harness = await evaluated_deployment();
+    const outcome = await harness.deployment.act("build");
+    const run = run_of(harness, outcome.job_id!);
+    clock.now += 60;
+
+    await harness.deployment.supersede(newer);
+    await collect(harness, { metadata: metadata({ revision: newer }) });
+
+    expect(run.stopped).toBe(false);
+    expect(harness.store.job(outcome.job_id!)!.state).toBe("running");
+    expect(harness.deployment.evaluation().superseding).toBeUndefined();
+    expect(harness.store.events(harness.deployment.id).map((event) => event.message)).toContain(`Job #${outcome.job_id} (build) runs on: revision ${newer.slice(0, 12)} builds the same system`);
+  });
+
+  it("lets a Build run on when the newer revision's evaluation fails", async () => {
+    const harness = await evaluated_deployment();
+    const outcome = await harness.deployment.act("build");
+    clock.now += 60;
+
+    await harness.deployment.supersede(newer);
+    await collect(harness, { evaluation: result(1, "", "error: broken"), metadata: metadata({ revision: newer }) });
+
+    expect(harness.store.job(outcome.job_id!)!.state).toBe("running");
+    expect(harness.store.events(harness.deployment.id).map((event) => event.message)).toContain(`Job #${outcome.job_id} (build) runs on: the evaluation of revision ${newer.slice(0, 12)} failed`);
+  });
+
+  it("forgets the wait once the Build ends before the newer revision is evaluated", async () => {
+    const harness = await evaluated_deployment();
+    const outcome = await harness.deployment.act("build");
+    clock.now += 60;
+    await harness.deployment.supersede(newer);
+    harness.agent.end(run_of(harness, outcome.job_id!), "", 0);
+
+    await harness.deployment.cycle();
+    await harness.deployment.cycle();
+
+    expect(harness.deployment.evaluation().superseding).toBeUndefined();
   });
 
   it("leaves a Build alone with cancel_superseded off", async () => {
@@ -155,6 +200,13 @@ describe("superseding a switch still building", () => {
     clock.now += 60;
 
     await harness.deployment.supersede(newer);
+    expect(build.stopped).toBe(false);
+    // The cache that evaluates for the deployment checks the newer revision, which names another system.
+    harness.store.save_cache_reading("fleet", {
+      status: "online", checked_epoch: clock.now, messages: [], revision: newer, rows: [{ name: "host", target: newer_closure, eval_error: null, host: null }],
+      build_all: null, evaluated_epoch: clock.now, flake: null, checked_by: null,
+    });
+    await harness.deployment.cycle();
 
     expect(build.stopped).toBe(true);
     expect(harness.store.job(build_job)).toMatchObject({ state: "failed", error: reason });

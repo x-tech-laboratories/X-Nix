@@ -25,9 +25,13 @@ import { array_of } from "../shared/guards.ts";
 import {
   event_levels, job_kinds, job_states, type EventLevel, type JobKind, type JobState, type Job, type JobWithOutput, type JobWithOutputFrom, type BuildRecord, type Metric,
   type Sample, type EventRow, type ProvisionedAgent, type FleetFreeze, revision_sources, type RevisionSource, type FlakeRevision, type FlakeRevisionView,
+  evaluation_states, type EvaluationState, type RevisionEvaluation, type RevisionEvaluationView,
 } from "../shared/api_types.ts";
 import { flag, integer, json, nullable, one_of, parse_json, real, row_decoder, stored_document, text as words } from "./rows.ts";
-export type { EventLevel, JobKind, JobState, Job, JobWithOutput, JobWithOutputFrom, BuildRecord, Metric, Sample, EventRow, ProvisionedAgent, FlakeRevision, FlakeRevisionView, RevisionSource } from "../shared/api_types.ts";
+export type {
+  EventLevel, JobKind, JobState, Job, JobWithOutput, JobWithOutputFrom, BuildRecord, Metric, Sample, EventRow, ProvisionedAgent, FlakeRevision, FlakeRevisionView, RevisionSource,
+  EvaluationState, RevisionEvaluation, RevisionEvaluationView,
+} from "../shared/api_types.ts";
 
 export interface SampleFilter {
   // Every owner's when left out.
@@ -232,6 +236,26 @@ const migrations: MigrationStep[] = [
   ],
   // The revision each job works on, null for a job kept before revisions were recorded and for one no revision names.
   ["ALTER TABLE jobs ADD COLUMN revision_id INTEGER", "CREATE INDEX IF NOT EXISTS jobs_by_revision ON jobs (revision_id) WHERE revision_id IS NOT NULL"],
+  // Each deployment's evaluation of each revision, per evaluation operation, which names the deployment's target.
+  [
+    `CREATE TABLE IF NOT EXISTS evaluations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      revision_id INTEGER NOT NULL,
+      deployment_id TEXT NOT NULL,
+      operation_hash TEXT NOT NULL,
+      state TEXT NOT NULL,
+      drv_path TEXT,
+      out_path TEXT,
+      job_id INTEGER,
+      error TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      started_epoch INTEGER NOT NULL,
+      finished_epoch INTEGER,
+      UNIQUE (revision_id, deployment_id, operation_hash)
+    )`,
+    "CREATE INDEX IF NOT EXISTS evaluations_by_deployment ON evaluations (deployment_id, id)",
+    "CREATE INDEX IF NOT EXISTS evaluations_by_job ON evaluations (job_id) WHERE job_id IS NOT NULL",
+  ],
 ];
 
 // How a guarded switch that rolled itself back, or failed to, starts its job's error, which the metrics count.
@@ -261,8 +285,18 @@ const position_row = row_decoder<{ value: number | null }>("flake_revisions", { 
 const revision_view_row = row_decoder<FlakeRevisionView>("flake_revisions", {
   id: integer, flake_id: words, commit: words, nar_hash: nullable(words), last_modified_epoch: nullable(integer), committed_epoch: nullable(integer),
   position: nullable(integer), parent_commit: nullable(words), seen_epoch: integer, seen_by: one_of(revision_sources), seen_by_job_id: nullable(integer), abandoned: flag,
-  job_count: integer,
+  job_count: integer, evaluations_succeeded: integer, evaluations_failed: integer, evaluations_running: integer,
 });
+
+const evaluation_columns = "id, revision_id, deployment_id, operation_hash, state, drv_path, out_path, job_id, error, attempts, started_epoch, finished_epoch";
+
+const evaluation_fields = {
+  id: integer, revision_id: integer, deployment_id: words, operation_hash: words, state: one_of(evaluation_states), drv_path: nullable(words),
+  out_path: nullable(words), job_id: nullable(integer), error: nullable(words), attempts: integer, started_epoch: integer, finished_epoch: nullable(integer),
+};
+
+const evaluation_row = row_decoder<RevisionEvaluation>("evaluations", evaluation_fields);
+const evaluation_view_row = row_decoder<RevisionEvaluationView>("evaluations", { ...evaluation_fields, commit: words });
 
 const build_row = row_decoder<BuildRecord>("builds", {
   id: integer, job_id: integer, owner_id: words, target: words, agent: nullable(words), store_path: nullable(words), succeeded: flag,
@@ -309,6 +343,26 @@ export interface SeenRevision {
   parent_commit: string | null;
   seen_by: RevisionSource;
   seen_by_job_id: number | null;
+}
+
+// What names one evaluation of a revision: the revision, the deployment and its evaluation operation's hash.
+export interface EvaluationKey {
+  revision_id: number;
+  deployment_id: string;
+  operation_hash: string;
+}
+
+// How an evaluation of a revision ended, as finish_revision_evaluation keeps it.
+export interface EvaluationEnd {
+  state: Exclude<EvaluationState, "running">;
+  out_path?: string | null;
+  drv_path?: string | null;
+  error?: string | null;
+  job_id: number | null;
+  // Whether a failure counts towards the retry cap; one whose host never answered says nothing of the revision.
+  counted: boolean;
+  started_epoch: number;
+  finished_epoch: number;
 }
 
 export class Store {
@@ -661,7 +715,10 @@ export class Store {
   // were seen, each with how many kept jobs work on it.
   revisions(flake_id: string, limit = 50): FlakeRevisionView[] {
     return revision_view_row.all(this.statement(`SELECT ${revision_columns.split(", ").map((column) => `r.${column}`).join(", ")},
-      (SELECT COUNT(*) FROM jobs WHERE jobs.revision_id = r.id) AS job_count
+      (SELECT COUNT(*) FROM jobs WHERE jobs.revision_id = r.id) AS job_count,
+      (SELECT COUNT(*) FROM evaluations e WHERE e.revision_id = r.id AND e.state = 'succeeded') AS evaluations_succeeded,
+      (SELECT COUNT(*) FROM evaluations e WHERE e.revision_id = r.id AND e.state = 'failed') AS evaluations_failed,
+      (SELECT COUNT(*) FROM evaluations e WHERE e.revision_id = r.id AND e.state = 'running') AS evaluations_running
       FROM flake_revisions r WHERE r.flake_id = ? ORDER BY r.position IS NULL, r.position DESC, r.id DESC LIMIT ?`).all(flake_id, Math.trunc(limit)));
   }
 
@@ -688,6 +745,61 @@ export class Store {
   // them off it, answering how many.
   abandon_revisions_after(flake_id: string, position: number): number {
     return Number(this.run("UPDATE flake_revisions SET abandoned = 1 WHERE flake_id = ? AND abandoned = 0 AND position > ?", flake_id, position).changes);
+  }
+
+  // ── Evaluations per revision ─────────────────────────────────────────────
+
+  // The deployment's evaluation of a revision with an operation, or null when it was never evaluated so.
+  revision_evaluation(revision_id: number, deployment_id: string, operation_hash: string): RevisionEvaluation | null {
+    return evaluation_row.one(this.statement(`SELECT ${evaluation_columns} FROM evaluations WHERE revision_id = ? AND deployment_id = ? AND operation_hash = ?`)
+      .get(revision_id, deployment_id, operation_hash));
+  }
+
+  // The deployment's evaluation with an operation that started last, whatever its revision, as a pinned deployment's
+  // target is the revision its pin names.
+  latest_revision_evaluation(deployment_id: string, operation_hash: string): RevisionEvaluation | null {
+    return evaluation_row.one(this.statement(`SELECT ${evaluation_columns} FROM evaluations WHERE deployment_id = ? AND operation_hash = ?
+      ORDER BY started_epoch DESC, id DESC LIMIT 1`).get(deployment_id, operation_hash));
+  }
+
+  // The evaluation a job ran, or null.
+  revision_evaluation_by_job(job_id: number): RevisionEvaluation | null {
+    return evaluation_row.one(this.statement(`SELECT ${evaluation_columns} FROM evaluations WHERE job_id = ? ORDER BY id DESC LIMIT 1`).get(job_id));
+  }
+
+  // The deployment's evaluations, the latest started first, each with its revision's commit.
+  revision_evaluations(deployment_id: string, limit = 20): RevisionEvaluationView[] {
+    return evaluation_view_row.all(this.statement(`SELECT ${evaluation_columns.split(", ").map((column) => `e.${column}`).join(", ")}, r."commit" AS "commit"
+      FROM evaluations e JOIN flake_revisions r ON r.id = e.revision_id WHERE e.deployment_id = ? ORDER BY e.started_epoch DESC, e.id DESC LIMIT ?`)
+      .all(deployment_id, Math.trunc(limit)));
+  }
+
+  // Notes that a job started evaluating a revision; an evaluation that already succeeded keeps its system, as evaluating
+  // a locked revision again only finds the same one.
+  start_revision_evaluation(key: EvaluationKey, job_id: number, started_epoch: number): void {
+    this.run(`INSERT INTO evaluations (revision_id, deployment_id, operation_hash, state, job_id, started_epoch) VALUES (?, ?, ?, 'running', ?, ?)
+      ON CONFLICT (revision_id, deployment_id, operation_hash) DO UPDATE SET state = 'running', job_id = excluded.job_id, started_epoch = excluded.started_epoch,
+        finished_epoch = NULL, error = NULL
+      WHERE state != 'succeeded'`, key.revision_id, key.deployment_id, key.operation_hash, job_id, started_epoch);
+  }
+
+  // Keeps how an evaluation of a revision ended. A success names its system; a failure counts towards the retry cap when
+  // counted, and never overwrites an earlier success, which a locked revision's evaluation cannot undo.
+  finish_revision_evaluation(key: EvaluationKey, ended: EvaluationEnd): void {
+    const succeeded = ended.state === "succeeded";
+    const counted = !succeeded && ended.counted ? 1 : 0;
+    this.run(`INSERT INTO evaluations (revision_id, deployment_id, operation_hash, state, drv_path, out_path, job_id, error, attempts, started_epoch, finished_epoch)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (revision_id, deployment_id, operation_hash) DO UPDATE SET state = excluded.state, drv_path = excluded.drv_path, out_path = excluded.out_path,
+        job_id = excluded.job_id, error = excluded.error, attempts = attempts + excluded.attempts, finished_epoch = excluded.finished_epoch
+      WHERE excluded.state = 'succeeded' OR state != 'succeeded'`,
+    key.revision_id, key.deployment_id, key.operation_hash, ended.state, succeeded ? ended.drv_path ?? null : null, succeeded ? ended.out_path ?? null : null,
+    ended.job_id, succeeded ? null : ended.error ?? null, counted, ended.started_epoch, ended.finished_epoch);
+  }
+
+  // Forgets the running evaluation a job made, as when a newer revision superseded it, so it counts as never tried.
+  forget_running_evaluation(job_id: number): void {
+    this.run("DELETE FROM evaluations WHERE job_id = ? AND state = 'running'", job_id);
   }
 
   // ── Provisioned agents ───────────────────────────────────────────────────
@@ -863,6 +975,7 @@ export class Store {
       // A job whose parent went names no parent rather than one that is gone, and a revision whose finder went names none.
       this.statement("UPDATE jobs SET parent_job_id = NULL WHERE parent_job_id IS NOT NULL AND parent_job_id NOT IN (SELECT id FROM jobs)").run();
       this.statement("UPDATE flake_revisions SET seen_by_job_id = NULL WHERE seen_by_job_id IS NOT NULL AND seen_by_job_id NOT IN (SELECT id FROM jobs)").run();
+      this.statement("UPDATE evaluations SET job_id = NULL WHERE job_id IS NOT NULL AND job_id NOT IN (SELECT id FROM jobs)").run();
     }
     return pruned;
   }
@@ -873,6 +986,8 @@ export class Store {
     const pruned = Number(this.run(`DELETE FROM flake_revisions WHERE abandoned = 1 AND seen_epoch < ?
       AND id NOT IN (SELECT revision_id FROM jobs WHERE revision_id IS NOT NULL)`, limits.before_epoch).changes);
     this.statement("UPDATE jobs SET revision_id = NULL WHERE revision_id IS NOT NULL AND revision_id NOT IN (SELECT id FROM flake_revisions)").run();
+    // A revision's evaluations go with it.
+    this.statement("DELETE FROM evaluations WHERE revision_id NOT IN (SELECT id FROM flake_revisions)").run();
     return pruned;
   }
 

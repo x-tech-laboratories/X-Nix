@@ -29,7 +29,7 @@ Despite its name, this is the state of **every owner**: deployments (by id), fla
 
 | Owner        | `evaluation` holds                                            | `reading` holds                     |
 | ------------ | ------------------------------------------------------------- | ----------------------------------- |
-| Deployment   | `Evaluation`: the target store path and the derivation that builds it (`target_drv`), eval and metadata errors and whether the evaluating host never answered (`eval_unreachable`), flake revision, the host that read it (`evaluated_on`) and ages, drift start, the auto-switch target, handled schedule slots, a pin override, the last package diff, a waiting switch (`switch_wait`), a Build held while its host builds another system (`held_build`), a Build a newer revision stopped (`superseded_build`), a switch set for the next boot (`deferred_switch`), units that failed in the kept system (`units_failed`), the revision it has run in sync with since when (`in_sync`), the revision its last switch failed at (`switch_failure`), the target an automatic switch was last held for (`auto_switch_held`), the system the flake was last seen to build (`flake_system`), and the operation it last evaluated with (`evaluated_operation`). | `Reading`: status, messages, running/booted system, generation, version, last switch, in sync, reboot required. |
+| Deployment   | `Evaluation`: the target store path and the derivation that builds it (`target_drv`), eval and metadata errors and whether the evaluating host never answered (`eval_unreachable`), flake revision, the host that read it (`evaluated_on`) and ages, drift start, the auto-switch target, handled schedule slots, a pin override, the last package diff, a waiting switch (`switch_wait`), a Build held while its host builds another system (`held_build`), a Build a newer revision stopped (`superseded_build`), a Build or automatic switch a newer revision waits to supersede until that revision's evaluation ends (`superseding`), a switch set for the next boot (`deferred_switch`), units that failed in the kept system (`units_failed`), the revision it has run in sync with since when (`in_sync`), the revision its last switch failed at (`switch_failure`), the target an automatic switch was last held for (`auto_switch_held`), the system the flake was last seen to build (`flake_system`), and the operation it last evaluated with (`evaluated_operation`). | `Reading`: status, messages, running/booted system, generation, version, last switch, in sync, reboot required. |
 | Host         | `HostState`: the last collection seen, the last daily collection slot. | `HostReading`: status, the store reading, the boot entries. |
 | Flake        | `FlakeState`: the last update's outcome, the daily slot, the input heads already tried, the last input check error. | `FlakeReading`: status, messages, revision, ages, locked inputs, the host that read it. |
 | Cache        | What the cache remembers between cycles, such as handled slots. | (unused; see `cache_state`)         |
@@ -98,6 +98,32 @@ revision recorded rather than from the branch's root. Without the App, outside G
 the head goes after the largest position yet, and a commit seen before keeps its place. An evaluation's or check's
 sighting never places a revision, since one that started before the branch moved reads an older commit. Index
 `flake_revisions_by_position (flake_id, abandoned, position)`.
+
+### `evaluations`
+
+Each deployment's evaluation of each revision, one row per `(revision_id, deployment_id, operation_hash)`, written by
+`deployment/evaluation.ts` (see `deployment/targets.ts`):
+
+| Column                  | Holds                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------- |
+| `revision_id`           | The revision evaluated (`flake_revisions.id`).                                            |
+| `deployment_id`         | The deployment it was evaluated for.                                                      |
+| `operation_hash`        | The first 16 hex digits of the SHA-256 of `evaluated_operation`: what else shapes the evaluation (attribute, nix, the pin's flake reference, `eval_timeout`), without the commit it is fixed at or a shared pass's `also`. |
+| `state`                 | `running`, `succeeded` or `failed`.                                                       |
+| `drv_path`, `out_path`  | The toplevel's derivation, when the evaluating host named it, and its store path, once it succeeded. |
+| `job_id`                | The job that evaluated it: the deployment's own evaluation, or the check of the cache that evaluates for it. |
+| `error`                 | Why it failed.                                                                            |
+| `attempts`              | Failed attempts counted towards the retry cap; a failure whose host never answered is not counted. |
+| `started_epoch`, `finished_epoch` | When it started and ended.                                                      |
+
+An evaluation of a deployment following a declared remote flake is started at its target revision's commit
+(`?rev=`), so a `running` row is written at launch, and its end writes the result under the revision its metadata read.
+A deployment naming a `path:` flake gets a row at the end only. A cache's check writes the deployment's row from its
+target row, under the revision the check read. A success is final: a later failure or a new start of the same row
+leaves it succeeded. A newer revision superseding a running evaluation deletes its `running` row. The deployment's
+target is its target revision's `succeeded` row for the current `operation_hash`; `Evaluation.target`,
+`target_drv` and `flake_revision` follow it (`align_target`). Pruning a revision deletes its rows, and pruning a job
+clears `job_id`. Indexes `evaluations_by_deployment (deployment_id, id)` and `evaluations_by_job (job_id)`.
 
 ### `job_output`
 
@@ -174,7 +200,8 @@ remaining build names, or a job any number under a key naming a job (`job_id`, `
 `stopped_jobs`) in a state, a reading, a cache reading, a remaining fleet run or a provisioned agent key points at
 (`collect_job_ids`). A pass that deleted jobs then nulls every `parent_job_id` and `flake_revisions.seen_by_job_id`
 naming one that is gone. Flake revisions are kept, except abandoned ones first seen before the retention that no kept
-job names (`prune_revisions`), after which any `jobs.revision_id` naming a revision that is gone is nulled. Samples keep
+job names (`prune_revisions`), after which any `jobs.revision_id` naming a revision that is gone is nulled and that
+revision's `evaluations` rows are deleted; an `evaluations.job_id` naming a pruned job is nulled. Samples keep
 their own retention.
 
 ## Migrations

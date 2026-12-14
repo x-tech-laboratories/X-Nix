@@ -18,7 +18,7 @@ export function job(id: number, values: Partial<Job> = {}): Job {
 export function revision(id: number, commit: string, values: Partial<FlakeRevisionView> = {}): FlakeRevisionView {
   return {
     id, flake_id: "infra", commit, nar_hash: null, last_modified_epoch: null, committed_epoch: null, position: id, parent_commit: null, seen_epoch: now - 600,
-    seen_by: "read", seen_by_job_id: null, abandoned: false, job_count: 0, ...values,
+    seen_by: "read", seen_by_job_id: null, abandoned: false, job_count: 0, evaluations_succeeded: 0, evaluations_failed: 0, evaluations_running: 0, ...values,
   };
 }
 

@@ -11,25 +11,30 @@ import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 import { age, bytes } from "@x-tech-laboratories/x-app/web/format";
 import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { link } from "@x-tech-laboratories/x-app/web/router";
-import { api, type Deployment, type DiffOutcome, type EventRow, type Generation, type GenerationSize, type Job } from "../api.ts";
+import {
+  api, type Deployment, type DeploymentEvaluations, type DiffOutcome, type EventRow, type Generation, type GenerationSize, type Job, type RevisionEvaluationView,
+} from "../api.ts";
 import { ChartTable } from "./chart_text.tsx";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
-import { DiffView, drift_state, error_toast, FlakeLink, JobsTable, MessagesList, TagChips, run_action, good_toast } from "./shared.tsx";
+import { DiffView, drift_state, error_toast, FlakeLink, JobsTable, MessagesList, TagChips, revision_label, run_action, good_toast } from "./shared.tsx";
 
 // ── Tab ──────────────────────────────────────────────────────────────────────
 
 export interface SystemData {
   jobs: Job[];
   events: EventRow[];
+  // Absent from a server older than evaluations per revision.
+  evaluations?: DeploymentEvaluations | null;
 }
 
 export async function load_system(deployment: Deployment): Promise<SystemData> {
   const id = encodeURIComponent(deployment.id);
-  const [jobs, events] = await Promise.all([
+  const [jobs, events, evaluations] = await Promise.all([
     api<Job[]>(`/api/jobs?deployment=${id}&limit=10`),
     api<EventRow[]>(`/api/deployments/${id}/events`),
+    api<DeploymentEvaluations>(`/api/deployments/${id}/evaluations?limit=10`).catch(() => null),
   ]);
-  return { jobs, events };
+  return { jobs, events, evaluations };
 }
 
 export function SystemTab({ deployment, data, refresh }: { deployment: Deployment; data: SystemData; refresh: () => void }) {
@@ -39,6 +44,7 @@ export function SystemTab({ deployment, data, refresh }: { deployment: Deploymen
     <Section title="Details"><Details deployment={deployment} /></Section>
     <ChangesSection deployment={deployment} done={refresh} />
     <Section title="Pin"><PinForm deployment={deployment} done={refresh} /></Section>
+    {data.evaluations != null && <Section title="Evaluations"><EvaluationsSection evaluations={data.evaluations} /></Section>}
     <Section title="Jobs">{data.jobs.length === 0 ? <Empty title="No jobs yet." /> : <JobsTable jobs={data.jobs} show_deployment={false} />}</Section>
     <Section title="Events">{data.events.length === 0 ? <Empty title="No events yet." /> : <EventsList events={data.events} />}</Section>
   </>;
@@ -266,5 +272,52 @@ function GenerationsTable({ deployment, generations, done }: { deployment: Deplo
         </span>
       ) },
     ]} />
+  );
+}
+
+// ── Evaluations ──────────────────────────────────────────────────────────────
+
+const evaluation_tones = { running: "info", succeeded: "good", failed: "bad" } as const;
+
+// A store path as its hash's first characters and its name, such as "bbbbbbbb…-nixos-system-host-26.11".
+export function short_store_path(path: string | null): string {
+  if (path === null) return "—";
+  const name = path.replace(/^\/nix\/store\//, "");
+  const dash = name.indexOf("-");
+  return dash < 0 ? name : `${name.slice(0, 8)}…${name.slice(dash)}`;
+}
+
+// The revision the deployment targets and its evaluations of each revision, latest first.
+export function EvaluationsSection({ evaluations }: { evaluations: DeploymentEvaluations }) {
+  const target = evaluations.target;
+  const current = evaluations.operation_hash;
+  const how = evaluations.mode === "revision"
+    ? "Evaluated once per revision, as soon as the revision is recorded; a failed one is retried a few times, backing off."
+    : "Its revisions are found only by evaluating, so it evaluates every eval_interval.";
+  return (
+    <Stack>
+      <p className="muted">
+        {target === null ? "No target revision recorded yet. " : <>Target revision <code title={target.commit}>{revision_label(target.commit)}</code>. </>}
+        {how}
+      </p>
+      {evaluations.evaluations.length === 0 ? <Empty title="No evaluations per revision yet." /> : (
+        <DataTable<RevisionEvaluationView> caption="Evaluations" rows={evaluations.evaluations} row_key={(row) => String(row.id)} columns={[
+          { label: "Revision", cell: (row) => <>
+            <code title={row.commit}>{revision_label(row.commit)}</code>
+            {target !== null && row.revision_id === target.id && row.operation_hash === current && <> <Badge tone="info" title="The revision this deployment should run">Target</Badge></>}
+          </>, text: (row) => row.commit },
+          { label: "State", cell: (row) => <>
+            <Badge tone={evaluation_tones[row.state]} title={row.error ?? undefined}>{row.state}</Badge>
+            {row.attempts > 0 && row.state === "failed" && <span className="muted"> {row.attempts === 1 ? "1 attempt" : `${row.attempts} attempts`}</span>}
+            {row.operation_hash !== current && <span className="muted" title="Evaluated with settings that have changed since"> earlier settings</span>}
+          </>, text: (row) => row.state },
+          { label: "System", cell: (row) => (row.out_path === null ? <span className="muted">—</span> : <code title={row.out_path}>{short_store_path(row.out_path)}</code>),
+            text: (row) => row.out_path ?? "" },
+          { label: "Age", cell: (row) => <Age epoch={row.finished_epoch ?? row.started_epoch} />, sort: (row) => row.finished_epoch ?? row.started_epoch },
+          { label: "Job", cell: (row) => (row.job_id === null ? <span className="muted">—</span> : <a href={link(["jobs", String(row.job_id)])}>#{row.job_id}</a>),
+            sort: (row) => row.job_id ?? 0 },
+        ]} />
+      )}
+    </Stack>
   );
 }

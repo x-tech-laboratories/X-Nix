@@ -81,7 +81,7 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | `POST /api/flakes/:id/refresh`    | Reads the flake now.                     |
 | `POST /api/flakes/:id/update`     | Starts Update.                           |
 | `GET /api/flakes/:id/events`      | The flake's events.                      |
-| `GET /api/flakes/:id/revisions`   | `?limit=` (50, at most 500): the flake's revisions, newest on the branch first and then those not placed, each with `job_count`. |
+| `GET /api/flakes/:id/revisions`   | `?limit=` (50, at most 500): the flake's revisions, newest on the branch first and then those not placed, each with `job_count` and its deployments' evaluations per state (`evaluations_succeeded`, `evaluations_failed`, `evaluations_running`). |
 
 ### Deployments
 
@@ -98,6 +98,7 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | `POST /api/deployments/:id/rollback`           | `{ generation, reason }`.                                       |
 | `GET /api/deployments/:id/closure`             | `?which=current|target` or `?generation=n`: the closure graph.  |
 | `GET /api/deployments/:id/events`              | The deployment's events.                                        |
+| `GET /api/deployments/:id/evaluations`         | `?limit=`: its evaluations per revision (`DeploymentEvaluations`), the latest started first, with its target revision, the operation hash it evaluates with and whether it is due by absence (`revision`) or every `eval_interval` (`interval`). |
 | `GET /api/drift`                               | Each deployment's drift: `state`, running and target system, since when. |
 
 ### Fleet

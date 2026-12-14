@@ -20,22 +20,36 @@ Defaults that changed, and the line that keeps the earlier behaviour:
 
 ## Drift
 
-Every `interval` X-Nix reads the host's running system, booted system, generation and NixOS version. Every
-`eval_interval` it evaluates `<flake>#nixosConfigurations.<configuration>.config.system.build.toplevel` and compares
-the two store paths:
+Every `interval` X-Nix reads the host's running system, booted system, generation and NixOS version. It evaluates
+`<flake>#nixosConfigurations.<configuration>.config.system.build.toplevel` once per revision of the flake (below) and
+compares the two store paths:
 
 - **In sync**: the running system is the flake's.
 - **Drift**: they differ, which raises `drift_status` (a warning by default) and notes how long it has lasted.
 - **Reboot required**: the booted kernel, initrd or systemd is not the running system's, which raises `reboot_status`.
 
-A deployment whose flake is one of the config's `flakes` skips its timed evaluation while the flake's own read, taken
-since the last evaluation, still finds the revision that evaluation saw, and nothing about what it evaluates changed: the
-same revision gives the same system. It still evaluates at least once a day, after a failed evaluation every
-`retry_interval`, and at once when the flake is updated, pushed to, read at a new revision or re-pinned. A local path
-flake, whose working tree can change under the same revision, is evaluated every `eval_interval` as before.
+### When it evaluates
 
-A failed evaluation is tried again after `retry_interval`. When the running system changes between evaluations, X-Nix
-evaluates again before judging drift, so a switch made by hand does not read as drift.
+A deployment whose flake is one of the config's `flakes` (and not a local path) is evaluated **once per revision**: its
+target is the newest revision on the flake's branch, or the commit its pin names, and it evaluates exactly that commit
+as soon as the revision is recorded, which a read of the flake, an update, the branch-head watch or a push does. The
+evaluation is kept per revision, so a revision evaluated once is never evaluated again on a timer, and when a force push
+takes the newest revision off the branch, the deployment goes back to the older revision's system without evaluating.
+It evaluates the same revision again only when what it evaluates changes (the configuration, the pin, nix or
+`eval_timeout`), when someone asks (**Read now**), or after a job ends or the running system changes. The host system
+tab lists the target revision and the evaluations of each revision with their state and system; the flake's page counts
+them per revision.
+
+A failed evaluation of a revision is tried again after `retry_interval`, then after twice that, and after three failed
+attempts it is shown as failed until a newer revision arrives or someone asks again. An evaluation whose host never
+answered is retried every `retry_interval` without counting towards the three.
+
+A deployment naming a plain flake reference rather than one of the `flakes`, or a `path:` flake, finds its revisions
+only by evaluating, so it still evaluates every `eval_interval`, as a slow resync, and a failed evaluation every
+`retry_interval`. A declared flake none of whose revisions has been read yet does the same until one is.
+
+When the running system changes between evaluations, X-Nix evaluates again before judging drift, so a switch made by
+hand does not read as drift.
 
 ### What an evaluation costs
 
@@ -101,9 +115,11 @@ switches are not held. A switch that began building inside a window runs on if t
 With `cancel_superseded`, on by default, a deployment whose declared flake moves to a newer revision stops what is
 still running at the older one, so the new revision lands without waiting for it:
 
-- a running evaluation, which starts again at once;
-- a Build, which starts again once the new revision is evaluated;
-- an automatic switch still building first, together with its build; the new evaluation finds the switch due again.
+- a running evaluation, which starts again at once at the new revision;
+- a Build, and an automatic switch still building first, are kept until the new revision is evaluated for the
+  deployment, which happens beside them. They are stopped only if the new revision builds a different system: a Build
+  then starts again from the new revision at once, and the new evaluation finds the automatic switch due again. When
+  the new revision builds the same system, or its evaluation fails, they run on to their end, and the history says why.
 
 A switch that has started activating, a push, a switch someone asked for and a fleet run's jobs always run to their end, and a pinned
 deployment is never superseded. A stopped job ends as superseded, not as a failure. When jobs keep being superseded for
@@ -324,8 +340,8 @@ named `configuration`; a switch to a `target_host` always switches.
 | `flake`             | `/etc/nixos`                      | The id of a flake under `flakes`, or a flake reference of its own.   |
 | `configuration`     | the host's hostname               | The `nixosConfigurations` attribute.                                 |
 | `interval`          | `5m`                              | How often the host is read.                                          |
-| `eval_interval`     | `1h`                              | How often the flake is evaluated; Drift says when it is skipped.     |
-| `retry_interval`    | `15m`                             | How soon a failed evaluation is tried again.                         |
+| `eval_interval`     | `1h`                              | How often a deployment with no declared flake, or a `path:` flake, evaluates as a slow resync; a declared flake's deployments evaluate once per revision instead. |
+| `retry_interval`    | `15m`                             | How soon a failed evaluation is tried again; a revision's evaluation doubles it after each failure and stops after three. |
 | `eval_timeout`      | `10m`                             | How long an evaluation may run.                                      |
 | `job_poll`          | `30s`                             | How often a running job is read. New output and the run's end are read at once.                                     |
 | `drift_status`      | `warning`                         | The status drift raises.                                             |
