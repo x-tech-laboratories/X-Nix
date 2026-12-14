@@ -87,6 +87,7 @@ reference](/user/configuration/). The module writes them into the config file th
 | `githubApp.id`, `githubApp.keyFile` | none | A [GitHub App](/user/integrations/#github-app) that exists, which X-Nix reaches GitHub as; without them it is made on the page. |
 | `serverKeyFile`     | none            | The server's own key, which signs what it sends agents; see [step 6](#6-sign-what-the-server-sends-agents). |
 | `webhookDebounce`   | `10s`           | How long after the last push an evaluation starts.                      |
+| `headPoll`          | `10s`           | How often the server asks GitHub, through its GitHub App, where the branches its flakes follow point; `off` never asks. See [Branch heads on GitHub](/user/flakes/#branch-heads-on-github). |
 | `historyRetention`  | `180d`          | How long finished jobs, builds, events and fleet runs are kept; `never` keeps them all. See [Jobs and builds](/user/jobs-and-builds/#how-long-history-is-kept). |
 | `path`              | none            | Extra programs on the PATH of the commands the server runs.             |
 | `signIn.sessionLifetime`, `signIn.rememberedLifetime` | `12h`, `30d` | How long a sign-in lasts without and with Keep me signed in. |
@@ -113,6 +114,7 @@ name (`--host`, `--port`, `--config`, `--password-hash-file`, `--web-folder`); `
 | `X_NIX_GITHUB_APP_ID`, `X_NIX_GITHUB_APP_KEY_FILE` | none | A [GitHub App](/user/integrations/#github-app) that exists and its private key, which go together. |
 | `X_NIX_SERVER_KEY_FILE`      | none          | The server's ed25519 private key, which signs what it sends agents; without it agents tell the server only by its TLS certificate. |
 | `X_NIX_WEBHOOK_DEBOUNCE`     | `10s`         | How long after the last push to a deployment or flake it is evaluated or read. |
+| `X_NIX_HEAD_POLL`            | `10s`         | How often the server asks GitHub where the followed branches point, with the GitHub App's token; `off` never asks. |
 | `X_NIX_HISTORY_RETENTION`    | `180d`        | How long finished jobs, builds, events and fleet runs are kept; `never` keeps them all. |
 | `X_NIX_LOCAL_AGENT`          | `no`          | `yes` to work on this machine from the server itself rather than through its agent. |
 | `X_NIX_OIDC_*`               | none          | [Single sign-on](/user/users-and-access/#single-sign-on).           |

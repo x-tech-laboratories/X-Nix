@@ -53,15 +53,6 @@ The fleet freeze and the maintenance windows stop new automatic work. They do no
 building, a job already running, or a switch an agent in pull mode takes from Git by itself. Hold the waiting switch
 at its switch step, and tell pulling agents about the freeze and their windows.
 
-## GitHub
-
-### Watch branch heads through the App
-
-Find new revisions within seconds without webhooks: one batched GraphQL query every 10 seconds, with the App's token,
-for the head of each flake's branch and every input's branch; read a flake whose branch moved, update at once only the
-`watch_inputs` that moved, and the other inputs every `update_every` (default one day). Repositories the token cannot
-read fall back to anonymous `git ls-remote`.
-
 ## Access
 
 ### Roles scoped by tag

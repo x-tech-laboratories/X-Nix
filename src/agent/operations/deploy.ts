@@ -10,7 +10,7 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import {
-  diff_mark, eval_mark, fresh_lookup, is_derivation, is_store_path, show_argv, toplevel, unfetchable_exit_code, type BuildOperation, type CacheHoldsOperation,
+  diff_mark, eval_mark, fresh_lookup, input_names, is_derivation, is_store_path, show_argv, toplevel, unfetchable_exit_code, type BuildOperation, type CacheHoldsOperation,
   type ClosureDiffOperation, type EvaluateOperation, type GithubUpdateOperation, type GithubApp, type LocalUpdateOperation, type MergeMethod, type TendedPullRequest, type TendPullRequestOperation, type UpdateCheck, type UpdatePullRequest,
 } from "../../shared/operations.ts";
 import { marker, on_path, type Context } from "../programs.ts";
@@ -219,7 +219,7 @@ export async function github_update(context: Context, operation: GithubUpdateOpe
     const commit = () => git(["-C", repository, ...identity, ...signing, "commit", "--quiet", "-m", message, "--", "flake.lock"]);
     // Updates the checkout's lock, checks it and commits it; "current" when no input moved.
     const update = async (): Promise<number | "current"> => {
-      const updated = await context.program(context, [...operation.nix, "flake", "update", "--refresh", "--flake", repository], { echo: true, stdout: "both", stderr: "both" });
+      const updated = await context.program(context, [...operation.nix, "flake", "update", ...input_names(operation.inputs), "--refresh", "--flake", repository], { echo: true, stdout: "both", stderr: "both" });
       if (updated.exit_code !== 0) return 1;
       const unchanged = await context.program(context, ["git", "-C", repository, "diff", "--quiet", "--", "flake.lock"]);
       if (unchanged.exit_code === 0) {
@@ -575,7 +575,7 @@ export async function local_update(context: Context, operation: LocalUpdateOpera
   const lock = join(operation.path, "flake.lock");
   const sudo = operation.sudo ? ["sudo", "-n", ...(operation.keep_nix_config ? ["--preserve-env=NIX_CONFIG"] : [])] : [];
   try {
-    const update = [...sudo, ...operation.nix, "flake", "update", "--flake", operation.path, "--refresh", "--output-lock-file", new_lock];
+    const update = [...sudo, ...operation.nix, "flake", "update", ...input_names(operation.inputs), "--flake", operation.path, "--refresh", "--output-lock-file", new_lock];
     const updated = await context.program(context, update, { echo: true, stdout: "both", stderr: "both" });
     if (updated.exit_code !== 0) return 1;
     const written = read_text(new_lock);

@@ -68,8 +68,11 @@ supplies when it sets no `configuration`.
 Any other flake cannot be updated by X-Nix, and the page says so. Once an update ends well, every deployment and cache
 naming the flake evaluates afresh, so drift shows at once.
 
-Update runs when you press it, daily at `update_at`, when an input check finds an input moved, and on a push to an
-input's repository through the [push webhook](/user/integrations/#push-webhook).
+Update runs when you press it, daily at `update_at`, when an input check or the [head watcher](#branch-heads-on-github)
+finds an input moved, every `update_every` for the inputs that waited, and on a push to an input's repository through
+the [push webhook](/user/integrations/#push-webhook). An update started by an input that moved updates only the inputs
+that moved (`nix flake update <input>…`), so an upstream input such as nixpkgs never rides along with a change being
+landed; one you start, a daily one and one from the webhook update every input.
 
 The flake warns when updates run by themselves with `check_update` set to `none` while deployments naming it switch
 automatically, since nothing then stands between an upstream commit and those hosts. It also notes, without raising its
@@ -87,8 +90,41 @@ Watched: `github:`, `gitlab:`, `sourcehut:`, and `git+https://` or `git+ssh://` 
 tarball, registry (`nixpkgs` without a scheme) and commit-pinned inputs.
 
 `watch_inputs` names the inputs to watch, all of them by default. A channel such as `nixos-unstable` moves several times
-a day, and each move is an update and a commit; leave it out of `watch_inputs` to move it only with `update_at`. Set
-`input_check_interval` to `null` to never check.
+a day, and each move is an update and a commit; leave it out of `watch_inputs` to move it only with `update_at` or
+`update_every`. Set `input_check_interval` to `null` to never check.
+
+## Branch heads on GitHub
+
+With X-Nix's [GitHub App](/user/integrations/#github-app) connected and installed, the server asks GitHub where every
+branch it follows points, every `X_NIX_HEAD_POLL` (the module's `headPoll`, 10 seconds by default), in one GraphQL
+query: each `github:` flake's own branch and the branch of every GitHub input of every flake's lock. An input locked to
+a commit in `flake.nix` is skipped, and one that names no branch follows the repository's default branch. One query
+costs about one point of the App token's 5,000 points an hour however many repositories it names, so polling every 10
+seconds uses about 360.
+
+When a head moves:
+
+- **The flake's own branch:** the flake is read at once, and every deployment and cache naming it evaluates the new
+  revision. This replaces waiting for `interval` or the push webhook.
+- **An input taken at once:** one watched by the input check, that is named in `watch_inputs`, or every input when
+  `watch_inputs` is not set, as long as `input_check_interval` is not `null`. The flake updates at once, only the
+  inputs that moved. The fleet freeze holds it until the fleet thaws, and an update that failed is not retried for the
+  same upstream commit.
+- **Any other input:** nothing updates now. The page notes that it moved and when, such as "moved 3h ago to
+  1a2b3c4d; updates in 9h", and the inputs that waited are updated together, only those, every `update_every` (default
+  `1d`), counted from the last such update or from the first move. With `update_at` set, they wait for the daily update
+  instead. With `update_every` set to `null` and no `update_at`, they wait for you.
+
+The inputs GitHub answers for are no longer asked with `git ls-remote`. A repository GitHub will not read with the
+App's token, such as a public one outside the App's installations, and an input that follows a tag rather than a
+branch, are asked anonymously with `git ls-remote` from the flake's host every five minutes instead, never with a
+sign-in. Inputs outside GitHub keep the check every `input_check_interval`. A query that fails makes the server wait
+twice as long each time, up to 15 minutes, or as long as GitHub's rate limit asks, and after 5 minutes without an
+answer the inputs go back to `git ls-remote` until it answers again.
+
+The flake's page shows, for each input, the latest head seen upstream and whether it moved past the locked revision,
+and under Details how the branch heads are watched: how often and when last, or why the watcher is off. Without an App
+it is off, and flakes check their inputs as described above.
 
 ## The server's GitHub App
 
@@ -169,7 +205,8 @@ services.x-nix.flakes.fleet = {
 | `job_poll`             | `30s`                         | How often a running update is read. New output and the run's end are read at once.                        |
 | `max_input_age`        | none                          | Warn once the oldest locked input is older than this.      |
 | `update_at`            | none                          | Update daily at this local time, such as `02:00`.          |
-| `input_check_interval` | `1m`                          | How often each watched input's remote is asked whether it moved; `null` never asks. |
+| `update_every`         | `1d`                          | How often the inputs not taken at once that the [head watcher](#branch-heads-on-github) saw move are updated together, when `update_at` is not set; `null` leaves them to you. |
+| `input_check_interval` | `1m`                          | How often each watched input's remote is asked whether it moved; `null` never asks, and the head watcher then takes no input at once. |
 | `watch_inputs`         | every input                   | The inputs that the check and the push webhook watch, by name. |
 | `access_tokens_file`   | none                          | A nix.conf file on the flake's host holding `access-tokens`; superseded by the [server's GitHub App](#the-servers-github-app). |
 | `github_app_id`        | none                          | The id of a [flake's own GitHub App](#a-flakes-own-github-app) that opens a `pull_request` update's pull request; superseded by the server's App. |

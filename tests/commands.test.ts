@@ -388,6 +388,23 @@ describe("the update", () => {
     rmSync(checkout, { recursive: true });
   });
 
+  it("updates only the inputs named, leaving out anything that could read as an option, on the agent too", async () => {
+    const named = update_operation(flake(), [], ["nixpkgs", "--override-input", "apps"]).operation;
+    expect(named).toEqual({ kind: "programs", steps: [{ argv: ["sudo", "-n", ...nix, "flake", "update", "nixpkgs", "apps", "--flake", "/etc/nixos", "--refresh"] }] });
+    expect((update_operation(flake(), attributes, ["nixpkgs"]).operation as LocalUpdateOperation).inputs).toEqual(["nixpkgs"]);
+    expect("inputs" in update_operation(flake(), attributes).operation).toBe(false);
+
+    const operation = { ...(update_operation(flake(github), attributes, ["apps"]).operation as GithubUpdateOperation), inputs: ["apps", "--override-input"] };
+    const { context, ran } = fake_context(() => ({}));
+    await github_update(context, operation);
+    expect(ran.find((argv) => argv.includes("update"))).toEqual([...nix, "flake", "update", "apps", "--refresh", "--flake", expect.stringContaining("repo")]);
+
+    const local = { ...(update_operation(flake({ require_sudo: false }), attributes, ["nixpkgs"]).operation as LocalUpdateOperation) };
+    const checked = fake_context(() => ({}));
+    await local_update(checked.context, local);
+    expect(checked.ran[0]!.slice(nix.length, nix.length + 3)).toEqual(["flake", "update", "nixpkgs"]);
+  });
+
   it("does not push a github: flake's lock that fails its check", async () => {
     const operation = update_operation(flake(github), attributes).operation as GithubUpdateOperation;
     const { context, ran, output } = fake_context((argv) => (argv.includes("diff") ? { exit_code: 1 } : argv.includes("build") ? { exit_code: 1 } : {}));
@@ -928,7 +945,7 @@ describe("the server's GitHub App token", () => {
   const both = { repository: true, nix: true };
 
   it("has the update take it from stdin and push over HTTPS, in place of the deploy key, the token file and the flake's App", () => {
-    const update = update_operation(flake({ ...github, land_update: "pull_request", github_app_id: 1, github_app_key_file: "/k.pem" }), [], both);
+    const update = update_operation(flake({ ...github, land_update: "pull_request", github_app_id: 1, github_app_key_file: "/k.pem" }), [], [], both);
     const wrapper = update.operation as GithubTokenOperation;
     const inside = wrapper.operation as GithubUpdateOperation;
 
@@ -939,7 +956,7 @@ describe("the server's GitHub App token", () => {
   });
 
   it("is only for nix on a repository the App is not installed on, which still pushes with its key", () => {
-    const update = update_operation(flake(github), [], { repository: false, nix: true });
+    const update = update_operation(flake(github), [], [], { repository: false, nix: true });
     const inside = (update.operation as GithubTokenOperation).operation as GithubUpdateOperation;
 
     expect(inside).toMatchObject({ kind: "github_update", ssh_key: "/run/secrets/deploy_key" });
@@ -950,7 +967,7 @@ describe("the server's GitHub App token", () => {
   });
 
   it("leaves nix to the token file when installation tokens cannot read public repositories", () => {
-    const update = update_operation(flake(github), [], { repository: true, nix: false });
+    const update = update_operation(flake(github), [], [], { repository: true, nix: false });
     expect(update.operation).toMatchObject({ kind: "github_token", nix: false, operation: { kind: "nix_config", file, operation: { kind: "github_update", ssh_key: null } } });
 
     expect(metadata_operation(flake(github), { repository: true, nix: false })).toMatchObject({ kind: "nix_config", file });
@@ -959,12 +976,12 @@ describe("the server's GitHub App token", () => {
 
   it("goes to nix running a local checkout's update under sudo, which keeps NIX_CONFIG", () => {
     const local = flake({ require_sudo: true });
-    const update = update_operation(local, [], { repository: false, nix: true });
+    const update = update_operation(local, [], [], { repository: false, nix: true });
     expect(update.operation).toMatchObject({ kind: "github_token", nix: true, operation: { kind: "programs" } });
     expect(((update.operation as GithubTokenOperation).operation as { steps: { argv: string[] }[] }).steps[0]?.argv.slice(0, 3)).toEqual(["sudo", "-n", "--preserve-env=NIX_CONFIG"]);
     // A local checkout has nothing to push, so a token only its repository could use is not handed over.
     expect(wants_run_token(local, { repository: true, nix: false })).toBe(false);
-    expect(update_operation(local, [], { repository: true, nix: false }).operation.kind).toBe("programs");
+    expect(update_operation(local, [], [], { repository: true, nix: false }).operation.kind).toBe("programs");
   });
 
   it("tends the pull request with it", () => {
@@ -1001,7 +1018,7 @@ describe("the server's GitHub App token", () => {
     });
 
     it("clones and pushes over HTTPS with the token in a header from the environment, never in an argument or the output", async () => {
-      const update = update_operation(flake({ ...github, land_update: "pull_request" }), [], both);
+      const update = update_operation(flake({ ...github, land_update: "pull_request" }), [], [], both);
       const inside = (update.operation as GithubTokenOperation).operation as GithubUpdateOperation;
       const environments: NodeJS.ProcessEnv[] = [];
       const { context, ran, output } = fake_context((argv, options) => {
@@ -1031,7 +1048,7 @@ describe("the server's GitHub App token", () => {
     });
 
     it("fails before cloning when it pushes over HTTPS but was handed no token", async () => {
-      const inside = (update_operation(flake(github), [], both).operation as GithubTokenOperation).operation as GithubUpdateOperation;
+      const inside = (update_operation(flake(github), [], [], both).operation as GithubTokenOperation).operation as GithubUpdateOperation;
       const { context, ran, output } = fake_context(changed_lock);
 
       expect(await github_update(context, inside)).toBe(1);

@@ -9,6 +9,12 @@
 // `update_at` it also runs daily. Every `input_check_interval` the host asks each input's Git remote where its branch
 // points, with `git ls-remote` rather than a forge's API, and updates as soon as one moved. Once an update ends well, or
 // a read finds the flake changed since the last one, every deployment and cache naming the flake evaluates afresh.
+//
+// With the server's GitHub App connected, the head watcher (head_watch.ts) asks GitHub for the head of the flake's own
+// branch and of every input's branch every few seconds and hands them to the flake: a move of its own branch reads the
+// flake at once, a move of an input it takes at once updates only the inputs that moved, and a move of any other input
+// is noted and updated with the others every `update_every`. The inputs GitHub answered for are no longer asked with
+// `git ls-remote`, and those it refused are asked that way every few minutes instead.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -17,7 +23,7 @@ import { format_age, format_duration } from "@x-tech-laboratories/x-app/duration
 import type { AgentPool } from "./agents/agent.ts";
 import { level_of_status, worse, type FlakeSettings, type Status } from "./config.ts";
 import { fleet_frozen } from "./fleet_freeze.ts";
-import { due_slot } from "./schedule.ts";
+import { due_slot, latest_slot } from "./schedule.ts";
 import type { RemoteHeads, TendedPullRequest } from "../shared/operations.ts";
 import { clip, last_output_line } from "../shared/text.ts";
 import type { JobToken } from "./github_app.ts";
@@ -27,7 +33,7 @@ import {
 import { github_repository, parse_metadata, resolve_ref, short_revision, type LockedInput } from "./nixos/flake.ts";
 import { follow_job, launch_job, record_failed_job, type LaunchRequest, type Launched } from "./runs.ts";
 import type { Job, Store } from "./store.ts";
-import type { FlakeReading, UpdateOutcome, Message } from "../shared/api_types.ts";
+import type { FlakeReading, InputHead, InputHeadView, UpdateOutcome, Message } from "../shared/api_types.ts";
 import { array_of, is_number, is_string, record_of, shape } from "../shared/guards.ts";
 export type { FlakeReading, UpdateOutcome } from "../shared/api_types.ts";
 
@@ -36,6 +42,9 @@ export type { FlakeReading, UpdateOutcome } from "../shared/api_types.ts";
 // How often a watched update pull request is looked at, at most.
 const watched_pull_request_interval_in_seconds = 60;
 
+// How often the inputs GitHub would not answer for are asked with `git ls-remote` instead.
+export const refused_check_interval_in_seconds = 300;
+
 // What the flake remembers between cycles.
 export interface FlakeState {
   // The last daily update slot handled.
@@ -43,6 +52,15 @@ export interface FlakeState {
   last_update?: UpdateOutcome;
   // The commit each input's remote was at when it last started an update, so a failing update is not retried every check.
   input_heads_tried?: Record<string, string>;
+  // The latest head seen on each input's branch, by input name.
+  input_heads?: Record<string, InputHead>;
+  // The head of the flake's own branch the head watcher last read the flake for, so a read that finds another revision
+  // is not repeated every poll.
+  branch_head_read?: string | null;
+  // When the inputs not taken at once were last updated together by update_every.
+  inputs_updated_epoch?: number | null;
+  // When the inputs GitHub refused were last asked with `git ls-remote`.
+  refused_checked_epoch?: number | null;
   // Why the last check of the inputs failed, so one failure is logged once.
   input_check_error?: string | null;
   // When to update again, after X-Nix closed the update's pull request; null or absent when none is due.
@@ -86,6 +104,26 @@ export interface FlakeGithub {
 
 const flake_job_kinds: Job["kind"][] = ["update"];
 
+// A head the head watcher found on GitHub.
+export interface WatchedHead {
+  revision: string;
+  committed_epoch: number | null;
+}
+
+// What one of the head watcher's polls found for the flake: its own branch's head, each input's head GitHub answered
+// for, and the inputs GitHub would not answer for.
+export interface WatchedHeads {
+  own: WatchedHead | null;
+  inputs: Map<string, WatchedHead>;
+  refused: Set<string>;
+}
+
+// A head found for one input, and how.
+interface FoundHead extends WatchedHead {
+  name: string;
+  via: InputHead["via"];
+}
+
 // ── Flake ────────────────────────────────────────────────────────────────────
 
 export class Flake {
@@ -102,6 +140,9 @@ export class Flake {
   private launch_access: AppAccess | null = null;
   // Cycles and actions run one at a time.
   private queue: Promise<unknown> = Promise.resolve();
+  // The inputs the head watcher's last poll answered for, and those it was refused; empty while it is off.
+  private covered = new Set<string>();
+  private refused = new Set<string>();
 
   constructor(settings: FlakeSettings, options: FlakeOptions) {
     this.settings = settings;
@@ -138,7 +179,11 @@ export class Flake {
   // How often the poller cycles the flake while no update runs: at least every minute while its update pull request is
   // watched, so its merge is seen soon.
   idle_interval(): number {
-    const interval = this.checks_inputs() ? Math.min(this.settings.interval, this.settings.input_check_interval!) : this.settings.interval;
+    let interval = this.checks_inputs() ? Math.min(this.settings.interval, this.settings.input_check_interval!) : this.settings.interval;
+    if (this.refused_inputs().length > 0) interval = Math.min(interval, refused_check_interval_in_seconds);
+    // A scheduled update of the inputs not taken at once is started by a cycle, so one comes soon after it is due.
+    const due = this.inputs_update_due_epoch();
+    if (due !== null) interval = Math.max(1, Math.min(interval, due - this.now()));
     const watching = tends_pull_request(this.settings, this.app()) && (this.state().watched_pull_request ?? null) !== null;
     return watching ? Math.min(interval, watched_pull_request_interval_in_seconds) : interval;
   }
@@ -151,6 +196,18 @@ export class Flake {
   watched_inputs(): LockedInput[] {
     const names = this.settings.watch_inputs;
     return (this.reading()?.inputs ?? []).filter((input) => input.remote != null && (names === null || names.includes(input.name)));
+  }
+
+  // Whether a move of the input is taken at once: it is watched by the input check, or by watch_inputs when that names it.
+  takes_at_once(name: string): boolean {
+    const names = this.settings.watch_inputs;
+    return this.checks_inputs() && (names === null || names.includes(name));
+  }
+
+  // The locked inputs GitHub would not answer the head watcher for, which `git ls-remote` asks every few minutes.
+  private refused_inputs(): LockedInput[] {
+    if (!can_update(this.settings, this.app())) return [];
+    return (this.reading()?.inputs ?? []).filter((input) => input.remote != null && this.refused.has(input.name));
   }
 
   // Why Update cannot run now, or null when it can.
@@ -173,8 +230,9 @@ export class Flake {
       if (slot !== null) return this.launch_scheduled(slot);
       if (this.retry_due()) return this.retry_update();
       if ((options.force_eval || this.read_due()) && (await this.read())) this.on_updated(this, null);
+      if (this.inputs_update_due()) return this.update_moved_inputs();
       // A frozen fleet asks no remote, so an input that moved meanwhile starts its update once the fleet thaws.
-      if (this.checks_inputs() && fleet_frozen(this.store) === null) await this.check_inputs();
+      if (fleet_frozen(this.store) === null) await this.check_inputs();
       if (tends_pull_request(this.settings, this.app()) && this.running_job() === null) await this.tend_pull_request();
     });
   }
@@ -306,9 +364,14 @@ export class Flake {
 
   // ── Input check ──────────────────────────────────────────────────────────
 
-  // Asks each watched input's remote where it points, and starts an update when one moved past its locked revision.
+  // Asks each watched input's remote the head watcher does not answer for where it points, every
+  // `input_check_interval`, and each input GitHub refused the head watcher every few minutes, and takes what moved.
   private async check_inputs(): Promise<void> {
-    const inputs = this.watched_inputs();
+    const watched = this.checks_inputs() ? this.watched_inputs().filter((input) => !this.covered.has(input.name) && !this.refused.has(input.name)) : [];
+    const refused_due = this.now() - (this.state().refused_checked_epoch ?? 0) >= refused_check_interval_in_seconds;
+    const refused = refused_due ? this.refused_inputs() : [];
+    if (refused.length > 0) this.store.save_evaluation(this.id, { ...this.state(), refused_checked_epoch: this.now() });
+    const inputs = [...watched, ...refused];
     if (inputs.length === 0) return;
     const operation = remote_heads_operation(inputs.map((input) => input.remote!));
     const result = await this.agents.get(this.settings.host).run(operation, { timeout_in_seconds: this.settings.timeout });
@@ -316,16 +379,121 @@ export class Flake {
     if (answers === null) return this.note_check_error(clip(result.stderr || result.stdout, 400) || `The check exited ${result.exit_code}`);
     const failed = inputs.flatMap((input, index) => (answers[index]?.exit_code === 0 ? [] : [`${input.name}: ${answers[index]?.error || "no answer"}`]));
     this.note_check_error(failed.length === 0 ? null : clip(failed.join("; "), 400));
-    const tried = this.state().input_heads_tried ?? {};
-    const moved = inputs.flatMap((input, index) => {
+    const found = inputs.flatMap((input, index): FoundHead[] => {
       const head = resolve_ref(input.remote!.ref, answers[index]?.heads ?? {});
-      return head !== null && head !== input.revision && head !== tried[input.name] ? [{ name: input.name, head }] : [];
+      return head === null ? [] : [{ name: input.name, revision: head, committed_epoch: null, via: "ls-remote" }];
     });
+    await this.take_input_heads(found);
+  }
+
+  // Notes each input's head, and updates at once the inputs taken at once that moved past their locked revision and
+  // were not tried at that head already, updating only those. Nothing starts while an update runs or the fleet is
+  // frozen, so a later poll or check takes the move once it can.
+  private async take_input_heads(found: FoundHead[]): Promise<void> {
+    const locked = new Map((this.reading()?.inputs ?? []).map((input) => [input.name, input.revision]));
+    this.note_input_heads(found, locked);
+    if (this.running_job() !== null || fleet_frozen(this.store) !== null || !can_update(this.settings, this.app())) return;
+    const tried = this.state().input_heads_tried ?? {};
+    const moved = found.filter((head) => locked.has(head.name) && head.revision !== locked.get(head.name) && head.revision !== tried[head.name] && this.takes_at_once(head.name));
     if (moved.length === 0) return;
-    this.store.save_evaluation(this.id, { ...this.state(), input_heads_tried: { ...tried, ...Object.fromEntries(moved.map((input) => [input.name, input.head])) } });
-    const names = moved.map((input) => input.name).join(", ");
-    this.store.add_event(this.id, this.now(), "info", `${names} moved upstream; updating`);
-    await this.start_update(`input ${names}`);
+    this.store.save_evaluation(this.id, { ...this.state(), input_heads_tried: { ...tried, ...Object.fromEntries(moved.map((head) => [head.name, head.revision])) } });
+    const names = moved.map((head) => head.name);
+    this.store.add_event(this.id, this.now(), "info", `${names.join(", ")} moved upstream; updating`);
+    await this.start_update(`input ${names.join(", ")}`, false, names);
+  }
+
+  // Keeps the latest head seen for each input, saving only what changed, so a poll that finds nothing new writes nothing.
+  private note_input_heads(found: FoundHead[], locked: Map<string, string | null>): void {
+    const kept = this.state().input_heads ?? {};
+    const next = { ...kept };
+    let changed = false;
+    for (const head of found) {
+      if (!locked.has(head.name)) continue;
+      const lock = locked.get(head.name) ?? null;
+      const previous = kept[head.name];
+      const moved = head.revision !== lock;
+      if (previous !== undefined && previous.revision === head.revision && previous.locked === lock && previous.via === head.via) continue;
+      const moved_epoch = !moved ? null : previous?.moved_epoch != null && previous.locked === lock ? previous.moved_epoch : this.now();
+      next[head.name] = {
+        revision: head.revision,
+        committed_epoch: head.committed_epoch ?? (previous?.revision === head.revision ? previous.committed_epoch : null),
+        seen_epoch: previous?.revision === head.revision ? previous.seen_epoch : this.now(),
+        moved_epoch, locked: lock, via: head.via,
+      };
+      changed = true;
+    }
+    if (changed) this.store.save_evaluation(this.id, { ...this.state(), input_heads: next });
+  }
+
+  // ── Head watcher ─────────────────────────────────────────────────────────
+
+  // Takes what the head watcher's poll found, or null once it stops answering, which hands every input back to
+  // `git ls-remote`. A move of the flake's own branch reads the flake at once, unless an update is running, whose end
+  // reads it anyway; a head it read for already is not read for again.
+  take_watched_heads(heads: WatchedHeads | null): Promise<void> {
+    this.covered = new Set(heads?.inputs.keys() ?? []);
+    this.refused = heads?.refused ?? new Set();
+    if (heads === null) return Promise.resolve();
+    return this.serial(async () => {
+      const own = heads.own;
+      const state = this.state();
+      if (own !== null && this.running_job() === null && own.revision !== this.reading()?.revision && own.revision !== state.branch_head_read) {
+        this.store.save_evaluation(this.id, { ...state, branch_head_read: own.revision });
+        this.store.add_event(this.id, this.now(), "info", `The flake's branch moved to ${short_revision(own.revision)}; reading the flake`);
+        if (await this.read()) this.on_updated(this, null);
+      }
+      await this.take_input_heads([...heads.inputs].map(([name, head]) => ({ name, ...head, via: "graphql" })));
+    });
+  }
+
+  // The inputs a move of which waits for the scheduled update: noted past their locked revision and not taken at once.
+  private waiting_inputs(): { name: string; moved_epoch: number }[] {
+    const heads = this.state().input_heads ?? {};
+    return (this.reading()?.inputs ?? []).flatMap((input) => {
+      const head = heads[input.name];
+      const waiting = head !== undefined && head.moved_epoch !== null && head.revision !== input.revision && !this.takes_at_once(input.name);
+      return waiting ? [{ name: input.name, moved_epoch: head.moved_epoch! }] : [];
+    });
+  }
+
+  // When update_every next updates the inputs waiting for it, or null when none waits or update_at schedules updates.
+  private inputs_update_due_epoch(): number | null {
+    if (this.settings.update_at !== null || this.settings.update_every === null || !can_update(this.settings, this.app())) return null;
+    const waiting = this.waiting_inputs();
+    if (waiting.length === 0) return null;
+    const last = this.state().inputs_updated_epoch ?? null;
+    return (last ?? Math.min(...waiting.map((input) => input.moved_epoch))) + this.settings.update_every;
+  }
+
+  private inputs_update_due(): boolean {
+    const due = this.inputs_update_due_epoch();
+    return due !== null && this.now() >= due;
+  }
+
+  // Updates together the inputs that waited for update_every, only those; a frozen fleet skips it to the next one.
+  private async update_moved_inputs(): Promise<void> {
+    const names = this.waiting_inputs().map((input) => input.name);
+    this.store.save_evaluation(this.id, { ...this.state(), inputs_updated_epoch: this.now() });
+    const frozen = fleet_frozen(this.store);
+    if (frozen !== null) {
+      this.store.add_event(this.id, this.now(), "info", `Scheduled update of ${names.join(", ")} skipped: ${frozen}`);
+      return;
+    }
+    await this.start_update(`schedule of ${names.join(", ")}`, false, names);
+  }
+
+  // Each input's latest head and when its move is taken, for the flake's page.
+  input_heads(): InputHeadView[] {
+    const heads = this.state().input_heads ?? {};
+    const due = this.inputs_update_due_epoch();
+    const daily = this.settings.update_at !== null && can_update(this.settings, this.app()) ? latest_slot(this.settings.update_at, this.now()) + 86400 : null;
+    return (this.reading()?.inputs ?? []).flatMap((input): InputHeadView[] => {
+      const head = heads[input.name];
+      if (head === undefined) return [];
+      const moved = head.revision !== input.revision;
+      const pace = this.takes_at_once(input.name) ? "at_once" : daily !== null || (this.settings.update_every !== null && can_update(this.settings, this.app())) ? "scheduled" : "by_hand";
+      return [{ ...head, name: input.name, moved, pace, due_epoch: moved && pace === "scheduled" ? daily ?? due : null }];
+    });
   }
 
   // Logs a check's failure once, and once more when checks work again.
@@ -437,7 +605,8 @@ export class Flake {
     return this.serial(() => this.start_update(trigger, automatic));
   }
 
-  private async start_update(trigger: string, automatic = false): Promise<FlakeActionOutcome> {
+  // Starts an update of the inputs named, or of every input when none is.
+  private async start_update(trigger: string, automatic = false, inputs: string[] = []): Promise<FlakeActionOutcome> {
     const frozen = automatic ? fleet_frozen(this.store) : null;
     if (frozen !== null) {
       this.store.add_event(this.id, this.now(), "info", `Update on ${trigger} skipped: ${frozen}`);
@@ -445,9 +614,9 @@ export class Flake {
     }
     const refusal = this.update_refusal();
     if (refusal !== null) return { ok: false, message: refusal, job_id: null };
-    const launched = await this.launch(trigger);
+    const launched = await this.launch(trigger, inputs);
     if (launched.job_id === null) {
-      const job_id = this.record_failed_launch(trigger, launched.error);
+      const job_id = this.record_failed_launch(trigger, launched.error, inputs);
       return { ok: false, message: `Could not start the update: ${launched.error}`, job_id };
     }
     this.store.add_event(this.id, this.now(), "info", "Update started");
@@ -458,7 +627,7 @@ export class Flake {
 
   // Starts the update, handing its run the server App's token on stdin when it reaches GitHub through the App; the token
   // is taken to last the update's whole timeout where GitHub allows, as the push comes last.
-  private async launch(trigger: string): Promise<Launched> {
+  private async launch(trigger: string, inputs: string[] = []): Promise<Launched> {
     const token = await this.run_token(this.settings.update_timeout);
     const access: AppAccess | null = token === null ? null : { repository: token.repository, nix: token.nix };
     this.launch_access = access;
@@ -467,17 +636,17 @@ export class Flake {
       return { job_id: null, error: `The server's GitHub App is not installed on ${repository?.name ?? this.settings.url}, and the flake names no push_ssh_key`, unreachable: false };
     }
     const stdin = token !== null && wants_run_token(this.settings, access) ? token.token : null;
-    return launch_job(this.store, this.agents, this.now, { ...this.update_request(trigger, access), stdin });
+    return launch_job(this.store, this.agents, this.now, { ...this.update_request(trigger, inputs, access), stdin });
   }
 
   // Keeps an update that could not start in the history, with why.
-  private record_failed_launch(trigger: string, error: string): number {
-    return record_failed_job(this.store, this.now, this.update_request(trigger, this.launch_access), error);
+  private record_failed_launch(trigger: string, error: string, inputs: string[] = []): number {
+    return record_failed_job(this.store, this.now, this.update_request(trigger, inputs, this.launch_access), error);
   }
 
   // The update's job; its operation says how it reaches GitHub, while the token itself only ever travels on the run's stdin.
-  private update_request(trigger: string, access: AppAccess | null): LaunchRequest {
-    const operation = update_operation(this.settings, this.checked_attributes(this), access);
+  private update_request(trigger: string, inputs: string[], access: AppAccess | null): LaunchRequest {
+    const operation = update_operation(this.settings, this.checked_attributes(this), inputs, access);
     return { owner: this.id, kind: "update", noun: "update", agent: this.settings.host, operation, trigger };
   }
 

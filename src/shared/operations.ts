@@ -319,6 +319,12 @@ export interface UpdateCheck {
   build: boolean;
 }
 
+// The names of the inputs an update is limited to, leaving out anything that is not an input's name, so none is ever
+// read as one of nix's options.
+export function input_names(inputs: unknown): string[] {
+  return Array.isArray(inputs) ? inputs.filter((name): name is string => typeof name === "string" && /^[A-Za-z0-9_][A-Za-z0-9_'-]*$/.test(name)) : [];
+}
+
 // Clones a github: flake, updates its lock, and pushes a commit back once the check passes.
 export interface GithubUpdateOperation extends NixSettings {
   kind: "github_update";
@@ -337,6 +343,8 @@ export interface GithubUpdateOperation extends NixSettings {
   pull_request?: UpdatePullRequest | null;
   // An SSH private key file the commit is signed with; absent or null leaves it unsigned.
   signing_key?: string | null;
+  // The inputs to update; absent or empty updates every input.
+  inputs?: string[];
 }
 
 // Where an update's pull request goes, and what opens it: the run's own GitHub token when it has one, else a GitHub App
@@ -391,6 +399,8 @@ export interface LocalUpdateOperation extends NixSettings {
   // sudo keeps NIX_CONFIG, which carries the flake's access tokens.
   keep_nix_config: boolean;
   check: UpdateCheck;
+  // The inputs to update; absent or empty updates every input.
+  inputs?: string[];
 }
 
 // Writes the file that confirms a guarded switch to its watchdog.

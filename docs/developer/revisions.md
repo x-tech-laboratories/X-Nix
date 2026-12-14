@@ -73,7 +73,8 @@ rather than per revision:
    Caches also evaluate their own target lists apart from the deployments.
 6. **Deploying is timed, not driven by revisions.** Drift must last `auto_switch_after` (30 minutes by default),
    judged on the deployment's 5-minute probe cycle.
-7. **New revisions are found by polling.** Without a webhook the flake is read every hour. A deployment naming a flake
+7. **New revisions are found by polling.** With the GitHub App connected, the head watcher finds a `github:` flake's
+   new commit within seconds ([below](#watching-branch-heads)); without it or a webhook the flake is read every hour. A deployment naming a flake
    reference rather than a declared flake, or a `path:` flake, evaluates every `eval_interval` whatever changed, and
    unchanged flakes are still evaluated again once a day.
 8. **Superseding is a rule set per owner**, with chains kept in memory and exceptions: a switch someone asked for, a
@@ -205,7 +206,8 @@ When a head moves and is taken:
   pull request), the next query sees that branch move, and the chain above follows.
 
 An input outside GitHub keeps today's `git ls-remote` check every `input_check_interval`. When the query fails or the
-token runs out of points, the server backs off and the slow resync still finds the move.
+token runs out of points, the server backs off and the slow resync still finds the move. This part is built: `src/server/head_watch.ts`, described in the
+[flows](/developer/flows/#branch-heads-through-the-github-app).
 
 Polling stays only for facts nothing announces: the flake's branch moving without a webhook, a host switched by hand,
 a cache emptied behind X-Nix's back. Each is read on a slow timer, and a difference it finds is an event like any

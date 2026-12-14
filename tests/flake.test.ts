@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { AgentPool } from "../src/server/agents/agent.ts";
 import { flake_settings } from "../src/server/config.ts";
-import { Flake, type FlakeGithub } from "../src/server/flake.ts";
+import { Flake, type FlakeGithub, type WatchedHeads } from "../src/server/flake.ts";
 import type { JobToken } from "../src/server/github_app.ts";
+import type { Operation } from "../src/shared/operations.ts";
 import { Store } from "../src/server/store.ts";
 import type { RunResult } from "../src/server/agents/agent.ts";
 import { clock, collect, FakeAgent, make_deployment, metadata, result, shown_command } from "./fake_agent.ts";
@@ -473,6 +474,139 @@ describe("the input check", () => {
 
     expect(store.events("config").filter((event) => event.message.startsWith("Could not check the inputs"))).toHaveLength(1);
     expect(flake.state().input_check_error).toBe("nixpkgs: fatal: unable to access");
+  });
+});
+
+// ── Head watcher ─────────────────────────────────────────────────────────────
+
+// What a head watcher's poll hands the flake: nixpkgs and home at these heads, unless refused.
+function watched(values: { own?: string; nixpkgs?: string; home?: string; refused?: string[] } = {}): WatchedHeads {
+  const inputs = new Map<string, { revision: string; committed_epoch: number | null }>();
+  if (values.nixpkgs !== undefined) inputs.set("nixpkgs", { revision: values.nixpkgs, committed_epoch: clock.now - 600 });
+  if (values.home !== undefined) inputs.set("home", { revision: values.home, committed_epoch: null });
+  return { own: values.own === undefined ? null : { revision: values.own, committed_epoch: clock.now }, inputs, refused: new Set(values.refused ?? []) };
+}
+
+// The argv of the update a long run started, wherever the operation keeps it.
+function update_argv(operation: Operation): string[] {
+  const inner = operation.kind === "timed" ? operation.operation : operation;
+  return inner.kind === "programs" ? inner.steps[0]!.argv : [];
+}
+
+describe("the head watcher's heads", () => {
+  const moved = "a".repeat(40);
+  const current = "0".repeat(40);
+
+  it("update only the inputs taken at once that moved, once per head, and not while the fleet is frozen", async () => {
+    const { flake, agent, store } = make_flake({ watch_inputs: ["nixpkgs"] });
+    await flake.cycle();
+    store.set_fleet_freeze({ reason: "", by: "ada", since_epoch: 1_799_000_000 });
+    await flake.take_watched_heads(watched({ nixpkgs: moved, home: current }));
+    expect(flake.running_job()).toBeNull();
+
+    store.set_fleet_freeze(null);
+    await flake.take_watched_heads(watched({ nixpkgs: moved, home: current }));
+    expect(flake.running_job()).toMatchObject({ kind: "update", trigger: "input nixpkgs" });
+    expect(update_argv(agent.long_runs[0]!.operation)).toEqual(expect.arrayContaining(["update", "nixpkgs", "--flake", "/etc/nixos"]));
+    expect(update_argv(agent.long_runs[0]!.operation).indexOf("nixpkgs")).toBe(update_argv(agent.long_runs[0]!.operation).indexOf("update") + 1);
+
+    agent.end(agent.last_run()!, "error: cannot write lock\n", 1);
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: moved, home: current }));
+    expect(agent.long_runs).toHaveLength(1);
+  });
+
+  it("are no longer asked with git ls-remote once GitHub answers for them, and those it refused are every few minutes", async () => {
+    const { flake, agent, pass } = make_flake({ url: "/etc/nixos" });
+    await flake.cycle();
+    const asked = () => agent.operations.filter((operation) => operation.kind === "remote_heads").map((operation) => operation.kind === "remote_heads" ? operation.remotes.map((remote) => remote.url) : []);
+    const before = asked().length;
+
+    await flake.take_watched_heads(watched({ nixpkgs: current, refused: ["home"] }));
+    agent.answers.unshift(["remote_heads", result(0, JSON.stringify([{ exit_code: 0, heads: { HEAD: current }, error: "" }]))]);
+    pass(60);
+    await flake.cycle();
+    expect(asked().slice(before)).toEqual([["https://git.example.org/me/home.git"]]);
+
+    pass(60);
+    await flake.cycle();
+    expect(asked().length).toBe(before + 1);
+    expect(flake.idle_interval()).toBe(60);
+
+    pass(300);
+    await flake.cycle();
+    expect(asked().length).toBe(before + 2);
+    expect(flake.input_heads().map((head) => [head.name, head.via, head.moved])).toEqual([["nixpkgs", "graphql", false], ["home", "ls-remote", false]]);
+
+    await flake.take_watched_heads(null);
+    pass(60);
+    await flake.cycle();
+    expect(asked().at(-1)).toEqual(["https://github.com/NixOS/nixpkgs", "https://git.example.org/me/home.git"]);
+  });
+
+  it("note the inputs not taken at once and update them together every update_every", async () => {
+    const { flake, agent, store, pass } = make_flake({ watch_inputs: ["home"] });
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: moved, home: current }));
+    expect(flake.running_job()).toBeNull();
+    const [nixpkgs] = flake.input_heads();
+    expect(nixpkgs).toMatchObject({ name: "nixpkgs", moved: true, pace: "scheduled", moved_epoch: clock.now, due_epoch: clock.now + 86400, committed_epoch: clock.now - 600 });
+    expect(flake.idle_interval()).toBe(60);
+
+    // A poll that finds the same head writes nothing.
+    const kept = JSON.stringify(flake.state());
+    pass(10);
+    await flake.take_watched_heads(watched({ nixpkgs: moved, home: current }));
+    expect(JSON.stringify(flake.state())).toBe(kept);
+
+    pass(86400);
+    await flake.cycle();
+    expect(flake.running_job()).toMatchObject({ trigger: "schedule of nixpkgs" });
+    expect(update_argv(agent.last_run()!.operation)).toEqual(expect.arrayContaining(["update", "nixpkgs"]));
+    expect(update_argv(agent.last_run()!.operation)).not.toContain("home");
+    agent.end(agent.last_run()!, "", 0);
+    await flake.cycle();
+
+    // Frozen, the next one is skipped to the one after.
+    store.set_fleet_freeze({ reason: "", by: "ada", since_epoch: 1_799_000_000 });
+    pass(86400);
+    await flake.cycle();
+    expect(store.events("config").map((event) => event.message)).toContain("Scheduled update of nixpkgs skipped: the fleet is frozen by ada");
+  });
+
+  it("wait for update_at when it is set, and for a person when nothing schedules them", async () => {
+    const daily = make_flake({ watch_inputs: [], update_at: "02:00" });
+    await daily.flake.cycle();
+    await daily.flake.take_watched_heads(watched({ nixpkgs: moved }));
+    const [head] = daily.flake.input_heads();
+    expect(head?.pace).toBe("scheduled");
+    expect(head!.due_epoch! - clock.now).toBeGreaterThan(0);
+    expect(head!.due_epoch! - clock.now).toBeLessThanOrEqual(86400);
+
+    const by_hand = make_flake({ watch_inputs: [], update_every: null });
+    await by_hand.flake.cycle();
+    await by_hand.flake.take_watched_heads(watched({ nixpkgs: moved }));
+    expect(by_hand.flake.input_heads()[0]).toMatchObject({ pace: "by_hand", due_epoch: null });
+  });
+
+  it("read the flake at once when its own branch moved, once per head, and not while an update runs", async () => {
+    const { flake, agent, store, updated } = make_flake({ url: "github:owner/config" });
+    await flake.cycle();
+    const reads = () => agent.operations.filter((operation) => JSON.stringify(operation).includes("metadata")).length;
+    const before = reads();
+
+    await flake.take_watched_heads(watched({ own: "f".repeat(40) }));
+    expect(reads()).toBe(before);
+
+    agent.answers.unshift(["flake metadata", metadata({ revision: "b".repeat(40), originals })]);
+    await flake.take_watched_heads(watched({ own: "b".repeat(40) }));
+    expect(reads()).toBe(before + 1);
+    expect(updated).toEqual(["config"]);
+    expect(store.events("config").map((event) => event.message)).toContain(`The flake's branch moved to ${"b".repeat(12)}; reading the flake`);
+
+    await flake.take_watched_heads(watched({ own: "c".repeat(40) }));
+    await flake.take_watched_heads(watched({ own: "c".repeat(40) }));
+    expect(reads()).toBe(before + 2);
   });
 });
 

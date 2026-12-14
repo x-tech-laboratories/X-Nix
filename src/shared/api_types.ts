@@ -551,6 +551,49 @@ export interface FlakeReading {
   host?: string | null;
 }
 
+// The latest head X-Nix saw on an input's branch, from GitHub's GraphQL API or from `git ls-remote`.
+export interface InputHead {
+  revision: string;
+  // When GitHub says the head commit was made; null from `git ls-remote`, which does not say.
+  committed_epoch: number | null;
+  // When this head was first seen.
+  seen_epoch: number;
+  // When the input was first seen past the revision its lock holds, or null while the lock holds the head.
+  moved_epoch: number | null;
+  // The revision the lock held when the head was last compared with it.
+  locked: string | null;
+  via: "graphql" | "ls-remote";
+}
+
+// An input's latest head as the flake's page shows it.
+export interface InputHeadView extends InputHead {
+  name: string;
+  // Whether the head moved past the locked revision.
+  moved: boolean;
+  // When a move is taken: at once (watch_inputs), with the others on a schedule, or only by hand.
+  pace: "at_once" | "scheduled" | "by_hand";
+  // When the scheduled update takes it, or null when it is not waiting on one.
+  due_epoch: number | null;
+}
+
+// How the server watches branch heads through its GitHub App.
+export interface HeadWatchView {
+  // Off (no App, no installation or X_NIX_HEAD_POLL off), watching, or backing off after a failed query.
+  state: "off" | "watching" | "backing_off";
+  // Why it is off or backing off, or null.
+  detail: string | null;
+  // How often it asks, in seconds, or null when X_NIX_HEAD_POLL is off.
+  interval: number | null;
+  // When a query last succeeded, and when the next one is sent.
+  polled_epoch: number | null;
+  next_epoch: number | null;
+  // How many branches the last query asked for, and the repositories GitHub would not read, which `git ls-remote` asks instead.
+  branches: number;
+  refused: string[];
+  // The points left of the token's hourly budget, as the last query said.
+  rate_remaining: number | null;
+}
+
 // How the last update ended.
 export interface UpdateOutcome {
   job_id: number;
@@ -697,6 +740,11 @@ export interface FlakeView {
   // When the daily update runs, and the last slot handled.
   update_at: string | null;
   scheduled_update: number | null;
+  // How often the inputs not taken at once are updated together, in seconds, or null for never.
+  update_every: number | null;
+  // Each input's latest head, and how the server watches them.
+  input_heads: InputHeadView[];
+  head_watch: HeadWatchView;
   // Why Update cannot run now, or null when it can.
   update_refusal: string | null;
   // The repository an update pushes to, or null when it writes a local checkout or cannot update.
