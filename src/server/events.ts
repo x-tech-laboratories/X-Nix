@@ -14,6 +14,10 @@
 //   an agent connects           its host and every deployment, cache and flake whose work runs there, which read what
 //                               changed while it was away
 //   an agent reports pulls      every deployment on its host
+//   an earlier stage moves      every deployment of a later fleet stage following the same flake, whose automatic
+//                               switch waits on it (auto_switch_staged): after a cycle of a deployment that changed
+//                               what the stages read of it (in sync at a revision, a failed switch set or cleared, its
+//                               reading failed)
 //
 // A job's end is passed on once its owner's cycle that saw it has ended, so what that owner wrote of it (the builds,
 // the cache entries, the evaluation) is there for the owners it concerns. A job that ended outside its owner's cycle,
@@ -50,6 +54,8 @@ export interface EventOptions {
   hosts: () => Iterable<Host>;
   // The server's own host, which a deployment or flake naming no host runs on.
   server_name: string;
+  // The deployments of later fleet stages whose automatic switches wait on this one; none without the fleet.
+  later_stages?: (deployment: Deployment) => Iterable<Deployment>;
 }
 
 // ── Events ───────────────────────────────────────────────────────────────────
@@ -60,6 +66,8 @@ export class Events {
   private readonly options: EventOptions;
   // The jobs that ended and are passed on once their owner's cycle ends, by owner id.
   private readonly ended = new Map<string, Set<number>>();
+  // What the fleet's stages last read of each deployment, to tell after its cycle whether that changed.
+  private readonly stage_marks = new Map<string, string>();
 
   constructor(options: EventOptions) {
     this.options = options;
@@ -70,7 +78,10 @@ export class Events {
   // Listens for jobs that end and cycles that end, until the returned function is called.
   start(): () => void {
     const stop_ends = this.store.on_job_finished((job_id, owner_id) => this.job_finished(job_id, owner_id));
-    const stop_cycles = this.poller.on_cycled((id) => this.pass_on(id));
+    const stop_cycles = this.poller.on_cycled((id) => {
+      this.pass_on(id);
+      this.stage_moved(id);
+    });
     return () => {
       stop_ends();
       stop_cycles();
@@ -167,6 +178,23 @@ export class Events {
     for (const deployment of this.deployments()) {
       if (serving_caches(deployment).includes(cache) || deployment.building_cache()?.cache === cache) this.poller.soon(deployment);
     }
+  }
+
+  // ── Fleet stages ─────────────────────────────────────────────────────────
+
+  // After a deployment's cycle: when what a later stage's automatic switch waits on changed (Fleet.auto_switch_hold
+  // reads it), every deployment of a later stage following the same flake cycles to judge its hold again. Its first
+  // cycle after the server starts counts as a change, as a later stage may have judged its hold before it.
+  private stage_moved(id: string): void {
+    const later_stages = this.options.later_stages;
+    const deployment = later_stages === undefined ? undefined : this.deployments().find((candidate) => candidate.id === id);
+    if (later_stages === undefined || deployment === undefined) return;
+    const evaluation = deployment.evaluation();
+    const mark = JSON.stringify([evaluation.in_sync ?? null, evaluation.switch_failure ?? null, deployment.reading()?.status === "failed"]);
+    const was = this.stage_marks.get(id);
+    this.stage_marks.set(id, mark);
+    if (was === mark) return;
+    for (const later of later_stages(deployment)) this.poller.soon(later);
   }
 
   // ── Lookups ──────────────────────────────────────────────────────────────

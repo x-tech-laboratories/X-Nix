@@ -65,9 +65,9 @@ import { watch_token, type Generation } from "./nixos/switch.ts";
 import { stop_job } from "./runs.ts";
 import type { Job } from "./store.ts";
 import type { ActionId } from "../shared/action_ids.ts";
-import type { ActionOutcome, DiffOutcome, Evaluation, GenerationSize, Message, ScheduledKind } from "../shared/api_types.ts";
+import type { ActionOutcome, DiffOutcome, Evaluation, GenerationSize, ScheduledKind } from "../shared/api_types.ts";
 import { resolve_build_absence, target_view } from "./deployment/absences.ts";
-import { DeploymentCore, type CoreOptions } from "./deployment/core.ts";
+import { DeploymentCore, type AutoSwitchHold, type CoreOptions } from "./deployment/core.ts";
 import { launch_scheduled, scheduled_due } from "./deployment/daily.ts";
 import { next_deadline } from "./deployment/deadlines.ts";
 import { cache_check_unread, due_for_evaluation, shared_pass_for, sync_pending } from "./deployment/evaluation.ts";
@@ -91,26 +91,27 @@ import {
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
 export { action_ids, type ActionId } from "../shared/action_ids.ts";
+export type { AutoSwitchHold } from "./deployment/core.ts";
 export type { Message, Reading, ScheduledKind, Evaluation, SwitchStep, SwitchWait, DiffOutcome, ActionOutcome } from "../shared/api_types.ts";
 export { latest_slot } from "./schedule.ts";
 export { command_text_settings } from "./deployment/reading.ts";
 
 export interface DeploymentOptions extends CoreOptions {
   // Why an automatic switch to this revision waits on other deployments, such as earlier fleet stages, or null when it need not.
-  auto_switch_hold?: (deployment: Deployment, revision: string | null) => Message | null;
+  auto_switch_hold?: (deployment: Deployment, revision: string | null) => AutoSwitchHold | null;
 }
 
 // ── Deployment ───────────────────────────────────────────────────────────────
 
 export class Deployment extends DeploymentCore {
-  private readonly hold_auto_switch: (deployment: Deployment, revision: string | null) => Message | null;
+  private readonly hold_auto_switch: (deployment: Deployment, revision: string | null) => AutoSwitchHold | null;
 
   constructor(settings: DeploymentSettings, options: DeploymentOptions) {
     super(settings, options);
     this.hold_auto_switch = options.auto_switch_hold ?? (() => null);
   }
 
-  auto_switch_hold(revision: string | null): Message | null {
+  auto_switch_hold(revision: string | null): AutoSwitchHold | null {
     return this.hold_auto_switch(this, revision);
   }
 

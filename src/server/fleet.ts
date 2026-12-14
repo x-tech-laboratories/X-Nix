@@ -15,7 +15,7 @@
 import { format_duration, parse_duration } from "@x-tech-laboratories/x-app/durations";
 
 import type { DeploymentSettings, FleetSettings } from "./config.ts";
-import type { Deployment, Message } from "./deployment.ts";
+import type { AutoSwitchHold, Deployment } from "./deployment.ts";
 import { local_path, short_revision } from "./nixos/flake.ts";
 import { switch_verdict } from "./nixos/switch.ts";
 import type { Store } from "./store.ts";
@@ -270,19 +270,15 @@ export class Fleet {
 
   // ── Staged automatic switches ────────────────────────────────────────────
 
-  // Why the deployment's automatic switch to this revision waits on an earlier stage, or null when it need not.
-  auto_switch_hold(deployment: Deployment, revision: string | null): Message | null {
+  // Why the deployment's automatic switch to this revision waits on an earlier stage, or null when it need not. A wait
+  // for an earlier stage's soak names when the soak ends, so the deployment's timer wakes for it.
+  auto_switch_hold(deployment: Deployment, revision: string | null): AutoSwitchHold | null {
     const stages = this.settings.stages;
-    const stage = this.settings.auto_switch_staged ? first_stage(stages, deployment.settings) : null;
-    if (stage === null || stage === 0 || local_path(deployment.settings.flake) !== null) return null;
-    // A pinned deployment switches to its pin, which the earlier stages, following the branch head, may never reach.
-    if (deployment.pin() !== null) return null;
-    // Only deployments that follow the same remote flake by themselves can switch to the same revision first.
-    const earlier = [...this.deployments.values()].flatMap((other) => {
-      const other_stage = first_stage(stages, other.settings);
-      const follows = other.settings.auto_switch && other.settings.flake === deployment.settings.flake && other.pin() === null;
-      return follows && other.id !== deployment.id && other_stage !== null && other_stage < stage ? [{ other, other_stage }] : [];
-    }).sort((first, second) => first.other_stage - second.other_stage);
+    const stage = this.staged_stage(deployment);
+    if (stage === null || stage === 0) return null;
+    const earlier = this.staged_deployments().flatMap(({ other, other_stage }) =>
+      other.id !== deployment.id && other.settings.flake === deployment.settings.flake && other_stage < stage ? [{ other, other_stage }] : [],
+    ).sort((first, second) => first.other_stage - second.other_stage);
     if (earlier.length === 0) return null;
     if (revision === null) return { level: "info", text: "the evaluation names no flake revision to match with the earlier stages" };
     const now = this.now();
@@ -300,9 +296,38 @@ export class Fleet {
         return { level: "warning", text: `${label} reads failed at ${at}${reason === undefined ? "" : `: ${reason}`}` };
       }
       const soaked = now - in_sync.since_epoch;
-      if (soaked < this.settings.soak) return { level: "info", text: `waiting for ${label} to soak at ${at} for ${format_duration(this.settings.soak - soaked)} more` };
+      if (soaked < this.settings.soak) {
+        return { level: "info", text: `waiting for ${label} to soak at ${at} for ${format_duration(this.settings.soak - soaked)} more`, until_epoch: in_sync.since_epoch + this.settings.soak };
+      }
     }
     return null;
+  }
+
+  // The deployments of later stages whose automatic switches wait on this deployment: those following the same flake
+  // by themselves at a stage after its own. None when the deployment's own switches are not staged.
+  later_stages(deployment: Deployment): Deployment[] {
+    const stage = this.staged_stage(deployment);
+    if (stage === null) return [];
+    return this.staged_deployments().flatMap(({ other, other_stage }) =>
+      other.id !== deployment.id && other.settings.flake === deployment.settings.flake && other_stage > stage ? [other] : [],
+    );
+  }
+
+  // The deployment's stage when its automatic switches are ordered by the stages, or null when they are not.
+  private staged_stage(deployment: Deployment): number | null {
+    if (!this.settings.auto_switch_staged || local_path(deployment.settings.flake) !== null) return null;
+    // A pinned deployment switches to its pin, which the earlier stages, following the branch head, may never reach.
+    if (deployment.pin() !== null) return null;
+    return first_stage(this.settings.stages, deployment.settings);
+  }
+
+  // Every deployment whose automatic switches the stages order: it switches by itself, follows a remote flake without a
+  // pin, and a stage names it. Only deployments of the same flake can switch to the same revision first.
+  private staged_deployments(): { other: Deployment; other_stage: number }[] {
+    return [...this.deployments.values()].flatMap((other) => {
+      const other_stage = other.settings.auto_switch ? this.staged_stage(other) : null;
+      return other_stage === null ? [] : [{ other, other_stage }];
+    });
   }
 
   // ── Advancing ────────────────────────────────────────────────────────────

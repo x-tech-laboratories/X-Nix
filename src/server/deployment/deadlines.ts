@@ -5,6 +5,8 @@
 //
 //   - the waiting automatic switch's auto_switch_after runs out, counted from when its system became available;
 //   - the next maintenance window opens, while the waiting switch is held outside them;
+//   - an earlier fleet stage's soak at the waiting switch's revision runs out (auto_switch_staged); what else an
+//     earlier stage changes (its switch, its failure) is an event (events.ts);
 //   - a failed evaluation of the target revision is tried again;
 //   - a failed build of the target's system on the deployment's build host is tried again;
 //   - the next slot of a daily job (build_at) comes round.
@@ -27,6 +29,8 @@ export function next_deadline(d: DeploymentCore): number | null {
     const opening = next_opening_epoch(d.settings.auto_switch_windows, now, d.settings.time_zone);
     if (opening !== null) deadlines.push(opening);
   }
+  const soaked = waiting === null ? null : d.auto_switch_hold(d.evaluation().flake_revision ?? null)?.until_epoch;
+  if (soaked != null) deadlines.push(soaked);
   if (revision_driven(d)) {
     const row = target_evaluation(d);
     if (row?.state === "failed" && row.attempts < evaluation_attempts) {

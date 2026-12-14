@@ -58,13 +58,14 @@ cycle, as one a person stopped, has its owner cycle first.
 | Any other job of a deployment ends       | That deployment                                                                                     |
 | An agent connects                        | Its host, and every deployment, cache and flake whose work runs there                               |
 | An agent reports the switches it pulled  | Every deployment on its host                                                                        |
+| A cycle of a deployment changes what later fleet stages wait on (`in_sync` at a revision, `switch_failure` set or cleared, its reading failed) | Every deployment of a later stage following the same flake by itself (`Fleet.later_stages`), whose automatic switch waits on it with `fleet.auto_switch_staged`; heard through `Poller.on_cycled`, and the first cycle after a start counts as a change |
 | A config reload                          | Every owner whose settings changed                                                                  |
 
 Each owner's idle timer is the backup for what nothing announces, and turns what it finds into the same events:
 
 | Owner      | Its idle timer                                                                                                          |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Deployment | `interval` (5 minutes): the probe, which finds a running system changed by hand. Sooner when a hold on it ends at a known time (`deployment/deadlines.ts`): `auto_switch_after` running out, the next maintenance window opening, a failed evaluation or build tried again, the next `build_at`. `eval_interval` stays the slow resync of a deployment whose revisions only an evaluation finds. |
+| Deployment | `interval` (5 minutes): the probe, which finds a running system changed by hand. Sooner when a hold on it ends at a known time (`deployment/deadlines.ts`): `auto_switch_after` running out, the next maintenance window opening, an earlier fleet stage's `soak` at the waiting switch's revision running out, a failed evaluation or build tried again, the next `build_at`. `eval_interval` stays the slow resync of a deployment whose revisions only an evaluation finds. |
 | Flake      | `interval` (1 hour) after the last read: the read that finds a new revision without the GitHub App or a webhook; `input_check_interval` for the inputs outside GitHub; the scheduled updates. |
 | Cache      | `interval` (1 hour) after the last check: the check that finds what a garbage collection behind X-Nix's back removed. Sooner when a failed push is tried again. Any other cycle only resolves absences, and checks only when asked (a new revision, Check now, a collection's end). |
 | Host       | `interval`: the store and boot probes.                                                                                  |
@@ -160,6 +161,13 @@ deployment of an earlier stage that switches automatically, follows the same rem
 `evaluation.switch_failure` at that revision. The revision, not the store path, is compared, as each host's system
 differs. `in_sync` is written when the host runs the target system, which for a deployment that evaluates per revision
 is the target revision's, so it means the host is at the target revision.
+
+A held deployment is judged again exactly when it can go, not at its next probe. A wait for an earlier stage's soak
+names when the soak ends (`AutoSwitchHold.until_epoch`), which `deployment/deadlines.ts` adds to the deployment's
+deadlines, so its timer wakes then. Anything else an earlier stage does that a later one waits on (its switch reaching
+`in_sync` at the revision, a `switch_failure` set or cleared, its reading turning failed or back) is an event:
+`Events` notes what the stages read of each deployment after each of its cycles and, when that changed, cycles every
+deployment `Fleet.later_stages()` names, those of a later stage following the same flake by themselves.
 
 ## Build and switch
 
