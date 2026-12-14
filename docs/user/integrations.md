@@ -59,6 +59,14 @@ whose branch moved is read at once, and an input that moved is updated at once o
 [Branch heads on GitHub](/user/flakes/#branch-heads-on-github) describes. That needs no webhook, so it works on a
 server GitHub cannot reach.
 
+Once the App is connected, every flake job that reaches GitHub goes through it: the server takes an installation token
+right before each read, update or pull request upkeep and hands it to that run alone, on the run's standard input,
+never in the job's stored command or output. Nix fetches with it, the update pushes its lock over HTTPS with it in
+place of the deploy key, and the update's pull request is opened and merged with it. Install the App on each flake's
+repository with **Contents** and **Pull requests** set to read and write. Where it is not installed, a flake's own
+`push_ssh_key`, `github_app_id` and `access_tokens_file` still apply; see
+[the server's GitHub App](/user/flakes/#the-servers-github-app) for the details.
+
 ## Monitoring
 
 A monitoring app reads what X-Nix already knows rather than evaluating the flake again, with a read-only token

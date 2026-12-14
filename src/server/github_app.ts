@@ -18,6 +18,15 @@ import type { GithubAppView, GithubInstallation, PublicRead } from "../shared/ap
 
 export type { GithubAppView, GithubInstallation, PublicRead } from "../shared/api_types.ts";
 
+// The token a flake's job is handed for one run: `repository` when it is the token of the App's installation on the
+// flake's own repository, so it may push the lock and open the update's pull request; `nix` when nix may fetch every
+// github.com input with it, because such a token reads public repositories outside the installation too.
+export interface JobToken {
+  token: string;
+  repository: boolean;
+  nix: boolean;
+}
+
 export interface GithubAppCredentials {
   app_id: string;
   private_key: string;
@@ -55,8 +64,14 @@ const probe_repository = { owner: "NixOS", name: "nixpkgs" };
 const probe_lifetime_in_seconds = 600;
 const manifest_lifetime_in_seconds = 3600;
 
-// An installation token is renewed this long before GitHub says it expires.
+// How long the App's installations, and the installation found on a repository, are known before GitHub is asked again.
+const installations_lifetime_in_seconds = 300;
+
+// An installation token is renewed this long before GitHub says it expires, unless the caller needs it longer.
 const token_margin_in_seconds = 300;
+
+// The longest an installation token can be asked to last: GitHub gives each one an hour.
+const token_lifetime_in_seconds = 3600;
 
 // The files a page-made App is kept in.
 const app_file = "github-app.json";
@@ -117,8 +132,11 @@ export class GithubApp {
   // Manifest states handed out and not yet used, with when each was made.
   private readonly states = new Map<string, number>();
   // Installation tokens by installation id, with when each must be renewed.
-  private readonly tokens = new Map<number, { token: string; renew_epoch: number }>();
+  private readonly tokens = new Map<number, { token: string; expires_epoch: number }>();
   private probe: PublicRead | null = null;
+  // The installations last listed, and the installation found on each repository, null where there is none, with when each was asked.
+  private listed: { installations: GithubInstallation[]; epoch: number } | null = null;
+  private readonly repositories = new Map<string, { installation: number | null; epoch: number }>();
 
   constructor(options: GithubAppOptions) {
     this.options = options;
@@ -134,6 +152,11 @@ export class GithubApp {
     }
     const stored = this.stored();
     return stored === null ? null : { app_id: String(stored.id), private_key: read_key(join(this.options.state_directory, key_file)), source: "page" };
+  }
+
+  // Whether the server holds an App, read without asking GitHub or reading its key.
+  connected(): boolean {
+    return this.options.environment !== null || this.stored() !== null;
   }
 
   private stored(): Omit<Conversion, "pem"> | null {
@@ -164,13 +187,15 @@ export class GithubApp {
     }
   }
 
-  // An installation token, from the cache while it has more than a few minutes left.
-  async installation_token(installation_id: number): Promise<string> {
+  // An installation token, from the cache while it has more than a few minutes left, or `lasting` seconds when asked,
+  // up to the hour GitHub gives each token.
+  async installation_token(installation_id: number, lasting = token_margin_in_seconds): Promise<string> {
     const kept = this.tokens.get(installation_id);
-    if (kept !== undefined && kept.renew_epoch > this.now()) return kept.token;
+    const needed = Math.min(Math.max(lasting, token_margin_in_seconds), token_lifetime_in_seconds - token_margin_in_seconds);
+    if (kept !== undefined && kept.expires_epoch - this.now() > needed) return kept.token;
     const taken = await this.call<{ token: string; expires_at: string }>(`/app/installations/${installation_id}/access_tokens`, { method: "POST", bearer: this.jwt() });
     const expires = Math.floor(Date.parse(taken.expires_at) / 1000);
-    this.tokens.set(installation_id, { token: taken.token, renew_epoch: (Number.isNaN(expires) ? this.now() + 3600 : expires) - token_margin_in_seconds });
+    this.tokens.set(installation_id, { token: taken.token, expires_epoch: Number.isNaN(expires) ? this.now() + token_lifetime_in_seconds : expires });
     return taken.token;
   }
 
@@ -178,6 +203,38 @@ export class GithubApp {
   async token_for(owner: string): Promise<string | null> {
     const installation = (await this.installations()).find((candidate) => candidate.account.toLowerCase() === owner.toLowerCase());
     return installation === undefined ? null : this.installation_token(installation.id);
+  }
+
+  // The token a flake's job is handed, taken just before each run and lasting at least `lasting` seconds where GitHub
+  // allows: the installation's on the flake's repository when the App is installed there, else, when installation tokens
+  // read public repositories, any installation's for nix to fetch with; null when the server holds no App or neither
+  // applies, so the flake's own settings are used as before.
+  async job_token(repository: string | null, lasting = token_margin_in_seconds): Promise<JobToken | null> {
+    if (!this.connected()) return null;
+    const own = repository === null ? null : await this.installation_on(repository);
+    const installations = await this.known_installations();
+    const nix = (await this.public_read(installations))?.works === true;
+    const chosen = own ?? (nix ? (installations[0]?.id ?? null) : null);
+    if (chosen === null) return null;
+    return { token: await this.installation_token(chosen, lasting), repository: own !== null, nix };
+  }
+
+  // The App's installation on a repository, such as "x-tech-laboratories/X-Nix", or null when it is not installed there.
+  private async installation_on(repository: string): Promise<number | null> {
+    const known = this.repositories.get(repository.toLowerCase());
+    if (known !== undefined && this.now() - known.epoch < installations_lifetime_in_seconds) return known.installation;
+    const answer = await this.fetcher(`${api}/repos/${repository.split("/").map(encodeURIComponent).join("/")}/installation`, { headers: { ...api_version, authorization: `Bearer ${this.jwt()}` } });
+    if (!answer.ok && answer.status !== 404) throw new GithubAppError(`GitHub answered ${answer.status} to GET /repos/${repository}/installation: ${(await answer.text()).slice(0, 300)}`);
+    const installation = answer.ok ? ((await answer.json()) as { id: number }).id : null;
+    this.repositories.set(repository.toLowerCase(), { installation, epoch: this.now() });
+    return installation;
+  }
+
+  private async known_installations(): Promise<GithubInstallation[]> {
+    if (this.listed !== null && this.now() - this.listed.epoch < installations_lifetime_in_seconds) return this.listed.installations;
+    const installations = await this.installations();
+    this.listed = { installations, epoch: this.now() };
+    return installations;
   }
 
   async installations(): Promise<GithubInstallation[]> {
@@ -260,8 +317,7 @@ export class GithubApp {
     const conversion = await this.call<Conversion>(`/app-manifests/${code}/conversions`, { method: "POST" });
     writeFileSync(join(this.options.state_directory, key_file), conversion.pem, { mode: 0o600 });
     writeFileSync(join(this.options.state_directory, app_file), JSON.stringify({ id: conversion.id, slug: conversion.slug, html_url: conversion.html_url }), { mode: 0o600 });
-    this.tokens.clear();
-    this.probe = null;
+    this.forget();
     return `${conversion.html_url}/installations/new`;
   }
 
@@ -270,8 +326,15 @@ export class GithubApp {
     if (this.options.environment !== null) throw new GithubAppError("The server's environment names its GitHub App; remove X_NIX_GITHUB_APP_ID to disconnect it");
     rmSync(join(this.options.state_directory, key_file), { force: true });
     rmSync(join(this.options.state_directory, app_file), { force: true });
+    this.forget();
+  }
+
+  // Forgets every token and answer kept from the App the server held before.
+  private forget(): void {
     this.tokens.clear();
     this.probe = null;
+    this.listed = null;
+    this.repositories.clear();
   }
 }
 

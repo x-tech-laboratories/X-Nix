@@ -191,6 +191,16 @@ export interface NixConfigOperation {
   operation: Operation;
 }
 
+// Hands the operation a GitHub token the run reads from its stdin, never from the operation, which the server keeps and
+// shows: a token of the server's GitHub App, taken just before the run starts. With `nix`, every program the operation
+// runs has nix fetch from github.com with it, through NIX_CONFIG; a github_update or tend_pull_request inside pushes
+// and calls GitHub's API with it when it asks to.
+export interface GithubTokenOperation {
+  kind: "github_token";
+  nix: boolean;
+  operation: Operation;
+}
+
 // ── Deployments ──────────────────────────────────────────────────────────────
 
 // The nix command a deployment or cache runs, with its arguments.
@@ -320,7 +330,10 @@ export interface GithubUpdateOperation extends NixSettings {
   kind: "github_update";
   ssh_url: string;
   branch: string | null;
-  ssh_key: string;
+  // The SSH private key the clone and push use; null when they go over HTTPS with the run's GitHub token instead.
+  ssh_key: string | null;
+  // Clones and pushes over HTTPS with the GitHub token the run was handed, rather than over SSH; absent or null uses SSH.
+  https_url?: string | null;
   author_name: string;
   author_email: string;
   message: string;
@@ -334,8 +347,8 @@ export interface GithubUpdateOperation extends NixSettings {
   inputs?: string[];
 }
 
-// Where an update's pull request goes, and what opens it: a GitHub App when one is given, else the github.com access
-// token of a nix.conf.
+// Where an update's pull request goes, and what opens it: the run's own GitHub token when it has one, else a GitHub App
+// when one is given, else the github.com access token of a nix.conf.
 export interface UpdatePullRequest {
   // The repository's owner and name, such as "x-tech-laboratories/X-Nix".
   repository: string;
@@ -343,6 +356,8 @@ export interface UpdatePullRequest {
   head: string;
   token_file: string | null;
   app?: GithubApp | null;
+  // Opens and tends it with the GitHub token the run was handed, ahead of `app` and `token_file`; absent means it does not.
+  run_token?: boolean;
   // How the pull request merges once the checks the branch requires pass; absent or null leaves it to be merged by hand.
   merge?: MergeMethod | null;
 }
@@ -505,7 +520,7 @@ export interface Marked {
 export type Operation = (
   | ProbeOperation | StoreProbeOperation | BootProbeOperation | GenerationsOperation | ProductsOperation | LocateOperation | PieceOperation
   | DerivationsOperation | CacheHoldsOperation | FreezeRunsOperation | ClosureDiffOperation | RemoteHeadsOperation | CacheStorageOperation | ProgramsOperation | WakeOperation | KeptAwakeOperation | TimedOperation
-  | NixConfigOperation | EvaluateOperation | BuildOperation | SwitchOperation | GithubUpdateOperation | LocalUpdateOperation | ConfirmSwitchOperation | SignalRollbackOperation
+  | NixConfigOperation | GithubTokenOperation | EvaluateOperation | BuildOperation | SwitchOperation | GithubUpdateOperation | LocalUpdateOperation | ConfirmSwitchOperation | SignalRollbackOperation
   | CacheCheckOperation | CacheBuildOperation | CachePushOperation | CacheBuildAllOperation | InstallOperation | MediaOperation | TendPullRequestOperation
 ) & Marked;
 
@@ -513,7 +528,7 @@ export type OperationKind = Operation["kind"];
 
 const operation_kinds: OperationKind[] = [
   "probe", "store_probe", "boot_probe", "generations", "products", "locate", "piece", "derivations", "cache_holds", "freeze_runs", "closure_diff", "remote_heads", "cache_storage", "programs", "wake",
-  "kept_awake", "timed", "nix_config", "evaluate", "build", "switch", "github_update", "local_update", "confirm_switch", "signal_rollback", "cache_check", "cache_build",
+  "kept_awake", "timed", "nix_config", "github_token", "evaluate", "build", "switch", "github_update", "local_update", "confirm_switch", "signal_rollback", "cache_check", "cache_build",
   "cache_push", "cache_build_all", "install", "media", "tend_pull_request",
 ];
 
@@ -534,10 +549,15 @@ export function operation_of(command: string): Operation | null {
   }
 }
 
+// Whether the operation only wraps another, which it runs in some way.
+function is_wrapper(operation: Operation): operation is KeptAwakeOperation | TimedOperation | NixConfigOperation | GithubTokenOperation {
+  return operation.kind === "kept_awake" || operation.kind === "timed" || operation.kind === "nix_config" || operation.kind === "github_token";
+}
+
 // The operation inside any wrappers.
 export function innermost(operation: Operation): Operation {
   let current = operation;
-  while (current.kind === "kept_awake" || current.kind === "timed" || current.kind === "nix_config") current = current.operation;
+  while (is_wrapper(current)) current = current.operation;
   return current;
 }
 
@@ -634,7 +654,7 @@ const marker_token_bytes = 16;
 
 // The operation with a fresh marker token on the operation inside any wrappers.
 export function with_marker_token(operation: Operation): Operation {
-  if (operation.kind === "kept_awake" || operation.kind === "timed" || operation.kind === "nix_config") {
+  if (is_wrapper(operation)) {
     return { ...operation, operation: with_marker_token(operation.operation) };
   }
   return { ...operation, marker_token: randomBytes(marker_token_bytes).toString("hex") };

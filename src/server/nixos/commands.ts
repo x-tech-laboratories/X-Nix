@@ -5,8 +5,9 @@
 
 import type { RunResult } from "../agents/agent.ts";
 import type { DeploymentSettings, FlakeSettings } from "../config.ts";
+import type { JobToken } from "../github_app.ts";
 import {
-  accepted_prefix, eval_mark, input_names, is_derivation, is_store_path, marker_words, type Argv, type BuildOperation, type CacheHoldsOperation, type EvaluateOperation, type Operation, type RemoteHeadsOperation,
+  accepted_prefix, eval_mark, input_names, is_derivation, is_store_path, marker_words, type Argv, type BuildOperation, type CacheHoldsOperation, type EvaluateOperation, type GithubUpdateOperation, type Operation, type RemoteHeadsOperation,
   type Step, type TendPullRequestOperation, type TimedOperation, type UpdateCheck, type UpdatePullRequest,
 } from "../../shared/operations.ts";
 import { github_repository, local_path, refs_to_ask, type InputRemote } from "./flake.ts";
@@ -16,13 +17,19 @@ export { eval_mark, is_store_path, timed_out_exit_code } from "../../shared/oper
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 
-// Whether Update can write the flake's lock: a local checkout, or a github: flake it may push to.
-export function can_update(settings: FlakeSettings): boolean {
-  return local_path(settings.url) !== null || pushes_to_github(settings);
+// How a flake's job reaches GitHub through the server's GitHub App, when it does: the run is handed a token on its stdin,
+// never in the operation, which is the installation's on the flake's own repository when `repository`, and which nix
+// fetches with when `nix`. Null leaves the flake's own access_tokens_file, github_app_id and push_ssh_key to it.
+export type AppAccess = Pick<JobToken, "repository" | "nix">;
+
+// Whether Update can write the flake's lock: a local checkout, or a github: flake it may push to, with its push_ssh_key
+// or, with `app`, the server's GitHub App.
+export function can_update(settings: FlakeSettings, app = false): boolean {
+  return local_path(settings.url) !== null || pushes_to_github(settings, app);
 }
 
-export function pushes_to_github(settings: FlakeSettings): boolean {
-  return local_path(settings.url) === null && github_repository(settings.url) !== null && settings.push_ssh_key !== null;
+export function pushes_to_github(settings: FlakeSettings, app = false): boolean {
+  return local_path(settings.url) === null && github_repository(settings.url) !== null && (settings.push_ssh_key !== null || app);
 }
 
 export function nix(settings: Pick<DeploymentSettings, "nix_bin" | "nix_args">): Argv {
@@ -93,14 +100,27 @@ export function split_eval_output(output: string, missing: string, token: string
 // ── Flake ────────────────────────────────────────────────────────────────────
 
 // Reads the flake's metadata and lock, fetching a remote flake afresh.
-export function metadata_operation(settings: FlakeSettings): Operation {
+export function metadata_operation(settings: FlakeSettings, access: AppAccess | null = null): Operation {
   const refresh = refreshes(settings.url) ? ["--refresh"] : [];
-  return with_access_tokens(settings, { kind: "programs", steps: [{ argv: [...nix(settings), "flake", "metadata", "--json", "--no-write-lock-file", ...refresh, settings.url] }] });
+  const read: Operation = { kind: "programs", steps: [{ argv: [...nix(settings), "flake", "metadata", "--json", "--no-write-lock-file", ...refresh, settings.url] }] };
+  return access?.nix === true ? with_run_token(access, read) : with_access_tokens(settings, read);
 }
 
-// Has nix read the flake's access_tokens_file, so forges count its API calls against the account rather than the address.
-function with_access_tokens(settings: Pick<FlakeSettings, "access_tokens_file">, operation: Operation): Operation {
-  return settings.access_tokens_file === null ? operation : { kind: "nix_config", file: settings.access_tokens_file, operation };
+// Has nix read the flake's access_tokens_file, so forges count its API calls against the account rather than the address;
+// nix fetching with the server App's token reads no file.
+function with_access_tokens(settings: Pick<FlakeSettings, "access_tokens_file">, operation: Operation, access: AppAccess | null = null): Operation {
+  return settings.access_tokens_file === null || access?.nix === true ? operation : { kind: "nix_config", file: settings.access_tokens_file, operation };
+}
+
+// Has the run take the server App's token from its stdin, for nix and for the GitHub calls inside that ask for it.
+function with_run_token(access: AppAccess, operation: Operation): Operation {
+  return { kind: "github_token", nix: access.nix, operation };
+}
+
+// Whether the job needs the token on its stdin at all: when nix fetches with it, or the update pushes or opens its pull
+// request with it.
+export function wants_run_token(settings: FlakeSettings, access: AppAccess | null): access is AppAccess {
+  return access !== null && (access.nix || (access.repository && pushes_to_github(settings, true)));
 }
 
 // Asks where each input's remote ref points, without fetching anything.
@@ -113,48 +133,62 @@ const update_branch = "x-nix/flake-update";
 
 // Updates the inputs named, or every input of the lock when none is, refetching each branch it follows rather than
 // trusting nix's cached lookup of it, which may be up to an hour old; with attributes to check, the new lock is written
-// or pushed only once they pass. Stopped once it runs past `update_timeout`.
-export function update_operation(settings: FlakeSettings, attributes: string[] = [], inputs: string[] = []): TimedOperation {
-  return timed(settings.update_timeout, untimed_update_operation(settings, attributes, input_names(inputs)));
+// or pushed only once they pass. Stopped once it runs past `update_timeout`. With `access`, the run is handed the server
+// App's token on its stdin.
+export function update_operation(settings: FlakeSettings, attributes: string[] = [], inputs: string[] = [], access: AppAccess | null = null): TimedOperation {
+  const update = untimed_update_operation(settings, attributes, input_names(inputs), access);
+  return timed(settings.update_timeout, wants_run_token(settings, access) ? with_run_token(access, update) : update);
 }
 
-function untimed_update_operation(settings: FlakeSettings, attributes: string[], inputs: string[]): Operation {
+function untimed_update_operation(settings: FlakeSettings, attributes: string[], inputs: string[], access: AppAccess | null): Operation {
   const only = inputs.length === 0 ? {} : { inputs };
   const check: UpdateCheck | null = settings.check_update === "none" || attributes.length === 0 ? null : { attributes, build: settings.check_update === "build" };
   // sudo keeps NIX_CONFIG only when asked, so the access tokens reach nix running as root.
-  const keep_nix_config = settings.require_sudo && settings.access_tokens_file !== null;
-  if (!pushes_to_github(settings) && check !== null) {
-    return with_access_tokens(settings, { kind: "local_update", nix: nix(settings), path: local_path(settings.url)!, sudo: settings.require_sudo, keep_nix_config, check, ...only });
+  const keep_nix_config = settings.require_sudo && (settings.access_tokens_file !== null || access?.nix === true);
+  const app_pushes = access?.repository === true;
+  if (!pushes_to_github(settings, app_pushes) && check !== null) {
+    return with_access_tokens(settings, { kind: "local_update", nix: nix(settings), path: local_path(settings.url)!, sudo: settings.require_sudo, keep_nix_config, check, ...only }, access);
   }
-  if (!pushes_to_github(settings)) {
+  if (!pushes_to_github(settings, app_pushes)) {
     const argv = [...sudo(settings), ...(keep_nix_config ? ["--preserve-env=NIX_CONFIG"] : []), ...nix(settings), "flake", "update", ...inputs, "--flake", settings.url, "--refresh"];
-    return with_access_tokens(settings, { kind: "programs", steps: [{ argv }] });
+    return with_access_tokens(settings, { kind: "programs", steps: [{ argv }] }, access);
   }
   const repository = github_repository(settings.url)!;
   const [name, email] = split_once(settings.commit_author, "<");
+  // The server App's installation on the repository pushes over HTTPS in place of the push_ssh_key.
+  const remote: Pick<GithubUpdateOperation, "ssh_key" | "https_url"> = app_pushes
+    ? { ssh_key: null, https_url: `https://github.com/${repository.name}.git` }
+    : { ssh_key: settings.push_ssh_key! };
   return with_access_tokens(settings, {
-    kind: "github_update", nix: nix(settings), ssh_url: repository.ssh_url, branch: repository.branch, ssh_key: settings.push_ssh_key!,
+    kind: "github_update", nix: nix(settings), ssh_url: repository.ssh_url, branch: repository.branch, ...remote,
     author_name: name.trim(), author_email: email.replace(/>\s*$/, "").trim(), message: settings.commit_message, check,
-    pull_request: settings.land_update === "pull_request" ? update_pull_request(settings) : null,
+    pull_request: settings.land_update === "pull_request" ? update_pull_request(settings, app_pushes) : null,
     signing_key: settings.commit_signing_key,
     ...only,
-  });
+  }, access);
 }
 
-// Where a github: flake's update pull request goes and what opens it.
-function update_pull_request(settings: FlakeSettings): UpdatePullRequest {
-  return { repository: github_repository(settings.url)!.name, head: update_branch, token_file: settings.access_tokens_file, app: settings.github_app, merge: settings.merge_pull_request };
+// Where a github: flake's update pull request goes and what opens it: the run's token from the server App when
+// `run_token`, else the flake's own github_app_id or access_tokens_file.
+function update_pull_request(settings: FlakeSettings, run_token: boolean): UpdatePullRequest {
+  return {
+    repository: github_repository(settings.url)!.name, head: update_branch, token_file: settings.access_tokens_file, app: settings.github_app, merge: settings.merge_pull_request,
+    ...(run_token ? { run_token: true } : {}),
+  };
 }
 
 // Whether the flake's update pull request is one X-Nix merges itself, and so looks after until it does.
-export function tends_pull_request(settings: FlakeSettings): boolean {
-  return pushes_to_github(settings) && settings.land_update === "pull_request" && settings.merge_pull_request !== null;
+export function tends_pull_request(settings: FlakeSettings, app = false): boolean {
+  return pushes_to_github(settings, app) && settings.land_update === "pull_request" && settings.merge_pull_request !== null;
 }
 
 // Looks after the flake's open update pull request: up to date with its base, set to merge, or closed once it fails;
-// with none open, asks how the one last seen open, `watched`, ended.
-export function tend_pull_request_operation(settings: FlakeSettings, watched: number | null = null): TendPullRequestOperation {
-  return { kind: "tend_pull_request", pull_request: update_pull_request(settings), watched };
+// with none open, asks how the one last seen open, `watched`, ended. With the server App's installation on the
+// repository, the run is handed its token on stdin and tends the pull request with it.
+export function tend_pull_request_operation(settings: FlakeSettings, watched: number | null = null, access: AppAccess | null = null): Operation {
+  const run_token = access?.repository === true;
+  const tend: TendPullRequestOperation = { kind: "tend_pull_request", pull_request: update_pull_request(settings, run_token), watched };
+  return run_token ? with_run_token({ repository: true, nix: false }, tend) : tend;
 }
 
 // ── Build ────────────────────────────────────────────────────────────────────

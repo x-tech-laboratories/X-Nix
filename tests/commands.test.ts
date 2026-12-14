@@ -5,17 +5,17 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { build, cache_holds, evaluate, github_update, local_update, tend_pull_request } from "../src/agent/operations/deploy.ts";
+import { build, cache_holds, evaluate, github_update, https_token_env, local_update, tend_pull_request } from "../src/agent/operations/deploy.ts";
 import { perform } from "../src/agent/operations/index.ts";
 import { announce_marker_token, type ProgramResult } from "../src/agent/programs.ts";
 import { ConfigError, deployment_settings, flake_settings, parse_config } from "../src/server/config.ts";
 import {
-  build_operation, cache_holds_operation, cache_switch_steps, eval_operation, metadata_operation, post_switch_argv, rebuild_steps, split_eval_output,
-  update_operation,
+  build_operation, cache_holds_operation, cache_switch_steps, can_update, eval_operation, metadata_operation, post_switch_argv, rebuild_steps, split_eval_output,
+  tend_pull_request_operation, update_operation, wants_run_token,
 } from "../src/server/nixos/commands.ts";
 import { github_repository, local_path, short_revision } from "../src/server/nixos/flake.ts";
 import { generation_of, parse_probe, reboot_required } from "../src/server/nixos/probe.ts";
-import { unfetchable_exit_code, type BuildOperation, type EvaluateOperation, type GithubUpdateOperation, type LocalUpdateOperation, type Operation, type TendPullRequestOperation } from "../src/shared/operations.ts";
+import { unfetchable_exit_code, type BuildOperation, type EvaluateOperation, type GithubTokenOperation, type GithubUpdateOperation, type LocalUpdateOperation, type Operation, type TendPullRequestOperation } from "../src/shared/operations.ts";
 import { current_closure, orbit_settings } from "./fake_agent.ts";
 import { fake_context } from "./helpers/agent_context.ts";
 import { defined } from "./helpers/defined.ts";
@@ -557,7 +557,8 @@ describe("the update", () => {
 
       expect(operation.pull_request).toEqual({ repository: "owner/config", head: "x-nix/flake-update", token_file, app: null, merge: null });
       expect((inner_config(update_operation(flake({ ...github, access_tokens_file: token_file })).operation) as GithubUpdateOperation).pull_request).toBeNull();
-      expect(() => flake({ ...github, land_update: "pull_request" })).toThrow(/access_tokens_file/);
+      // The server's GitHub App may open it, so a github: flake alone is enough.
+      expect(flake({ ...github, land_update: "pull_request" }).land_update).toBe("pull_request");
       expect(() => flake({ land_update: "pull_request", access_tokens_file: token_file })).toThrow(/github: flake/);
       expect(() => flake({ ...github, land_update: "sometimes" })).toThrow(ConfigError);
     });
@@ -934,6 +935,154 @@ describe("an access_tokens_file", () => {
     await perform(context, metadata_operation(flake(tokens)));
 
     expect(environments[0]?.endsWith(`include ${file}`)).toBe(true);
+  });
+});
+
+describe("the server's GitHub App token", () => {
+  const token = "ghs_secret0123456789abcdefABCDEF";
+  const file = "/run/secrets/nix-access-tokens.conf";
+  const github = { url: "github:owner/config", push_ssh_key: "/run/secrets/deploy_key", access_tokens_file: file };
+  const both = { repository: true, nix: true };
+
+  it("has the update take it from stdin and push over HTTPS, in place of the deploy key, the token file and the flake's App", () => {
+    const update = update_operation(flake({ ...github, land_update: "pull_request", github_app_id: 1, github_app_key_file: "/k.pem" }), [], [], both);
+    const wrapper = update.operation as GithubTokenOperation;
+    const inside = wrapper.operation as GithubUpdateOperation;
+
+    expect(wrapper).toMatchObject({ kind: "github_token", nix: true });
+    expect(inside).toMatchObject({ kind: "github_update", ssh_url: "git@github.com:owner/config.git", ssh_key: null, https_url: "https://github.com/owner/config.git" });
+    expect(inside.pull_request).toMatchObject({ repository: "owner/config", run_token: true });
+    expect(JSON.stringify(update)).not.toContain("ghs_");
+  });
+
+  it("is only for nix on a repository the App is not installed on, which still pushes with its key", () => {
+    const update = update_operation(flake(github), [], [], { repository: false, nix: true });
+    const inside = (update.operation as GithubTokenOperation).operation as GithubUpdateOperation;
+
+    expect(inside).toMatchObject({ kind: "github_update", ssh_key: "/run/secrets/deploy_key" });
+    expect(inside.https_url).toBeUndefined();
+    // Not installed and no key: nothing can push, so the flake cannot be updated.
+    expect(can_update(flake({ url: "github:owner/config" }), true)).toBe(true);
+    expect(can_update(flake({ url: "github:owner/config" }))).toBe(false);
+  });
+
+  it("leaves nix to the token file when installation tokens cannot read public repositories", () => {
+    const update = update_operation(flake(github), [], [], { repository: true, nix: false });
+    expect(update.operation).toMatchObject({ kind: "github_token", nix: false, operation: { kind: "nix_config", file, operation: { kind: "github_update", ssh_key: null } } });
+
+    expect(metadata_operation(flake(github), { repository: true, nix: false })).toMatchObject({ kind: "nix_config", file });
+    expect(metadata_operation(flake(github), both)).toMatchObject({ kind: "github_token", nix: true, operation: { kind: "programs" } });
+  });
+
+  it("goes to nix running a local checkout's update under sudo, which keeps NIX_CONFIG", () => {
+    const local = flake({ require_sudo: true });
+    const update = update_operation(local, [], [], { repository: false, nix: true });
+    expect(update.operation).toMatchObject({ kind: "github_token", nix: true, operation: { kind: "programs" } });
+    expect(((update.operation as GithubTokenOperation).operation as { steps: { argv: string[] }[] }).steps[0]?.argv.slice(0, 3)).toEqual(["sudo", "-n", "--preserve-env=NIX_CONFIG"]);
+    // A local checkout has nothing to push, so a token only its repository could use is not handed over.
+    expect(wants_run_token(local, { repository: true, nix: false })).toBe(false);
+    expect(update_operation(local, [], [], { repository: true, nix: false }).operation.kind).toBe("programs");
+  });
+
+  it("tends the pull request with it", () => {
+    const settings = flake({ ...github, land_update: "pull_request", merge_pull_request: "squash" });
+    expect(tend_pull_request_operation(settings, 9, both)).toMatchObject({ kind: "github_token", nix: false, operation: { kind: "tend_pull_request", watched: 9, pull_request: { run_token: true } } });
+    expect(tend_pull_request_operation(settings, 9, { repository: false, nix: true }).kind).toBe("tend_pull_request");
+  });
+
+  describe("on the agent", () => {
+    const changed_lock = (argv: string[]) => {
+      if (argv.includes("rev-parse")) return { stdout: "main\n" };
+      if (argv.includes("update")) return { stderr: "• Updated input 'nixpkgs':\n" };
+      return argv.includes("diff") ? { exit_code: 1 } : {};
+    };
+
+    it("gives nix the token through NIX_CONFIG, and the operation inside no stdin", async () => {
+      const environments: (string | undefined)[] = [];
+      const { context, output } = fake_context((_argv, options) => {
+        environments.push(options.env?.NIX_CONFIG);
+        return {};
+      });
+
+      expect(await perform({ ...context, stdin: `${token}\n` }, metadata_operation(flake(github), both))).toBe(0);
+      expect(environments[0]).toBe(`access-tokens = github.com=${token}`);
+      expect(output()).not.toContain(token);
+
+      const without = fake_context();
+      const tokenless: GithubTokenOperation = { kind: "github_token", nix: false, operation: { kind: "programs", steps: [{ argv: ["true"] }] } };
+      expect(await perform({ ...without.context, stdin: `${token}\n` }, tokenless)).toBe(0);
+      expect(await perform({ ...without.context, stdin: null }, tokenless)).toBe(1);
+      expect(await perform({ ...without.context, stdin: "access-tokens = github.com=x\nextra" }, tokenless)).toBe(1);
+      expect(without.output()).toContain("The server handed this run no GitHub token on its stdin");
+      expect(without.ran).toEqual([["true"]]);
+    });
+
+    it("clones and pushes over HTTPS with the token in a header from the environment, never in an argument or the output", async () => {
+      const update = update_operation(flake({ ...github, land_update: "pull_request" }), [], [], both);
+      const inside = (update.operation as GithubTokenOperation).operation as GithubUpdateOperation;
+      const environments: NodeJS.ProcessEnv[] = [];
+      const { context, ran, output } = fake_context((argv, options) => {
+        if (argv.includes("clone") || argv.includes("push")) environments.push(options.env ?? {});
+        return changed_lock(argv);
+      });
+      const requests: { url: string; authorization: string }[] = [];
+      const fetcher = (async (url: string, init: RequestInit) => {
+        requests.push({ url, authorization: (init.headers as Record<string, string>).authorization! });
+        const body = init.method === "GET" ? [] : { number: 8, node_id: "PR_node8", html_url: "https://github.com/owner/config/pull/8" };
+        return new Response(JSON.stringify(body), { status: 200 });
+      }) as typeof fetch;
+
+      expect(await github_update({ ...context, github_token: token }, inside, fetcher)).toBe(0);
+
+      expect(ran[0]).toEqual(["git", "clone", "--quiet", "--depth", "1", "https://github.com/owner/config.git", expect.any(String)]);
+      expect(ran.flat().join(" ")).not.toContain(token);
+      expect(output()).not.toContain(token);
+      const header = `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
+      expect(environments).toHaveLength(2);
+      for (const env of environments) {
+        expect(env.GIT_SSH_COMMAND).toBeUndefined();
+        expect(Object.entries(env).filter(([key]) => key.startsWith("GIT_CONFIG_")).map(([, value]) => value)).toEqual(expect.arrayContaining(["http.https://github.com/.extraheader", header]));
+      }
+      expect(requests.every((request) => request.authorization === `Bearer ${token}`)).toBe(true);
+      expect(output()).toContain("Opened pull request https://github.com/owner/config/pull/8");
+    });
+
+    it("fails before cloning when it pushes over HTTPS but was handed no token", async () => {
+      const inside = (update_operation(flake(github), [], [], both).operation as GithubTokenOperation).operation as GithubUpdateOperation;
+      const { context, ran, output } = fake_context(changed_lock);
+
+      expect(await github_update(context, inside)).toBe(1);
+      expect(ran).toEqual([]);
+      expect(output()).toContain("the run was handed none");
+
+      const keyless = fake_context(changed_lock);
+      expect(await github_update(keyless.context, { ...inside, https_url: null })).toBe(1);
+      expect(keyless.output()).toContain("The update names no SSH key to push with");
+    });
+
+    it("tends the pull request with the run's token, and says so when it has none", async () => {
+      const settings = flake({ ...github, land_update: "pull_request", merge_pull_request: "squash" });
+      const tend = (tend_pull_request_operation(settings, null, both) as GithubTokenOperation).operation as TendPullRequestOperation;
+      const authorizations: string[] = [];
+      const fetcher = (async (_url: string, init: RequestInit) => {
+        authorizations.push((init.headers as Record<string, string>).authorization!);
+        return new Response(JSON.stringify({ data: { repository: { pullRequests: { nodes: [] } } } }), { status: 200 });
+      }) as typeof fetch;
+
+      const handed = fake_context();
+      expect(await tend_pull_request({ ...handed.context, github_token: token }, tend, fetcher)).toBe(0);
+      expect(authorizations).toEqual([`Bearer ${token}`]);
+
+      const missing = fake_context();
+      expect(await tend_pull_request(missing.context, tend, fetcher)).toBe(1);
+      expect(missing.output()).toContain("the run was handed none");
+    });
+
+    it("adds its header after any git config the environment already holds", () => {
+      expect(https_token_env({ GIT_CONFIG_COUNT: "2" }, "t")).toEqual({
+        GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_2: "http.https://github.com/.extraheader", GIT_CONFIG_VALUE_2: `Authorization: Basic ${Buffer.from("x-access-token:t").toString("base64")}`,
+      });
+    });
   });
 });
 

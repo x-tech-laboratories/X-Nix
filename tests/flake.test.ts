@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { AgentPool } from "../src/server/agents/agent.ts";
 import { flake_settings } from "../src/server/config.ts";
-import { Flake, type WatchedHeads } from "../src/server/flake.ts";
+import { Flake, type FlakeGithub, type WatchedHeads } from "../src/server/flake.ts";
+import type { JobToken } from "../src/server/github_app.ts";
 import type { Operation } from "../src/shared/operations.ts";
 import { Store } from "../src/server/store.ts";
 import type { RunResult } from "../src/server/agents/agent.ts";
@@ -17,7 +18,7 @@ const originals = {
 };
 
 // `also` hears each change too, as the deployments and caches naming the flake do.
-function make_flake(values: Record<string, unknown> = {}, auto_switched_by: string[] = [], also: (flake: Flake, job_id: number | null) => void = () => {}) {
+function make_flake(values: Record<string, unknown> = {}, auto_switched_by: string[] = [], also: (flake: Flake, job_id: number | null) => void = () => {}, github?: FlakeGithub) {
   const store = new Store(":memory:");
   const agent = new FakeAgent();
   agent.answers.push(["flake metadata", metadata({ inputs: { nixpkgs: clock.now - 86400, home: clock.now - 3 * 86400 }, originals })]);
@@ -27,7 +28,7 @@ function make_flake(values: Record<string, unknown> = {}, auto_switched_by: stri
   let passed = 0;
   const flake = new Flake(flake_settings({ id: "config", url: "/etc/nixos", ...values }), {
     store, agents: new AgentPool("host", agent), now: () => clock.now + passed, on_updated: (changed, job_id) => void (updated.push(changed.id), causes.push(job_id), also(changed, job_id)),
-    auto_switched_by: () => auto_switched_by,
+    auto_switched_by: () => auto_switched_by, ...(github === undefined ? {} : { github }),
   });
   // Moves this flake's clock on.
   const pass = (seconds: number) => void (passed += seconds);
@@ -188,6 +189,96 @@ describe("the update", () => {
     expect(flake.reading()?.status).toBe("warning");
     expect(flake.reading()?.messages.some((message) => message.text.startsWith("The last update failed"))).toBe(true);
     expect(updated).toEqual([]);
+  });
+});
+
+// ── The server's GitHub App ──────────────────────────────────────────────────
+
+describe("with the server's GitHub App", () => {
+  const token = "ghs_secret0123456789abcdefABCDEF";
+
+  // A GitHub App that answers every job with the token given, or fails with the error, keeping what each job asked.
+  function fake_app(answer: JobToken | null | Error) {
+    const asked: { repository: string | null; lasting: number | undefined }[] = [];
+    const github: FlakeGithub = {
+      connected: () => true,
+      job_token: async (repository, lasting) => {
+        asked.push({ repository, lasting });
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+    };
+    return { github, asked };
+  }
+
+  const installed = { token, repository: true, nix: true };
+  const pull_request = { url: "github:owner/config", land_update: "pull_request", merge_pull_request: "squash", input_check_interval: null };
+
+  it("hands a github: flake's update the token on its stdin and keeps it out of the job's command, output and history", async () => {
+    const app = fake_app(installed);
+    const { flake, agent, store } = make_flake({ url: "github:owner/config" }, [], () => {}, app.github);
+
+    const outcome = await flake.update();
+
+    expect(outcome.ok).toBe(true);
+    expect(app.asked.at(-1)).toEqual({ repository: "owner/config", lasting: 7200 });
+    const run = agent.long_runs.at(-1)!;
+    expect(run.stdin).toBe(token);
+    expect(run.operation).toMatchObject({ kind: "timed", operation: { kind: "github_token", nix: true, operation: { kind: "github_update", https_url: "https://github.com/owner/config.git", ssh_key: null } } });
+    agent.end(run, "Opened pull request https://github.com/owner/config/pull/8\n", 0);
+    await flake.cycle();
+    const job = store.job(outcome.job_id!)!;
+    expect(job.state).toBe("succeeded");
+    expect(job.command).not.toContain(token);
+    expect(job.output).not.toContain(token);
+    expect(JSON.stringify(store.events("config"))).not.toContain(token);
+  });
+
+  it("reads the flake with the token, for nix alone, and tends the pull request with it", async () => {
+    const app = fake_app(installed);
+    const { flake, agent } = make_flake(pull_request, [], () => {}, app.github);
+
+    await flake.cycle();
+
+    const read = agent.operations.findIndex((operation) => operation.kind === "github_token" && operation.operation.kind === "programs");
+    expect(read).toBeGreaterThanOrEqual(0);
+    expect(agent.stdins[read]).toBe(token);
+    const tend = agent.operations.findIndex((operation) => operation.kind === "github_token" && operation.operation.kind === "tend_pull_request");
+    expect(agent.operations[tend]).toMatchObject({ nix: false, operation: { pull_request: { run_token: true } } });
+    expect(agent.stdins[tend]).toBe(token);
+    expect(agent.commands.join("\n")).not.toContain(token);
+  });
+
+  it("uses the flake's own settings when the App gives no token, and refuses an update with nothing to push with", async () => {
+    const app = fake_app(null);
+    const { flake, agent, store } = make_flake({ ...pull_request, access_tokens_file: "/etc/x-nix/tokens.conf" }, [], () => {}, app.github);
+
+    await flake.cycle();
+    expect(agent.operations[0]).toMatchObject({ kind: "nix_config", file: "/etc/x-nix/tokens.conf" });
+    expect(agent.stdins.every((stdin) => stdin === null)).toBe(true);
+    // Neither the App's installation nor a push_ssh_key opened a pull request, so none is looked after.
+    expect(agent.operations.some((operation) => operation.kind === "tend_pull_request")).toBe(false);
+
+    const outcome = await flake.update();
+    expect(outcome.ok).toBe(false);
+    expect(outcome.message).toBe("Could not start the update: The server's GitHub App is not installed on owner/config, and the flake names no push_ssh_key");
+    expect(store.job(outcome.job_id!)?.state).toBe("failed");
+    expect(agent.long_runs).toHaveLength(0);
+  });
+
+  it("logs once that the App gave no token, and goes on with the flake's own settings", async () => {
+    const app = fake_app(new Error("GitHub answered 401"));
+    const { flake, agent, store, pass } = make_flake({ url: "github:owner/config", push_ssh_key: "/k" }, [], () => {}, app.github);
+
+    await flake.cycle();
+    pass(7200);
+    await flake.cycle();
+
+    const warnings = store.events("config").filter((event) => event.message.startsWith("Could not take a token from the server's GitHub App"));
+    expect(warnings).toHaveLength(1);
+    expect(agent.operations[0]?.kind).toBe("programs");
+    expect((await flake.update()).ok).toBe(true);
+    expect(agent.long_runs.at(-1)).toMatchObject({ stdin: null, operation: { operation: { kind: "github_update", ssh_key: "/k" } } });
   });
 });
 

@@ -30,16 +30,18 @@ flake's host:
 
 - **A local checkout**, such as `/etc/nixos`, has its `flake.lock` written in place, under `sudo -n` when
   `require_sudo` is on.
-- **A `github:` flake with a `push_ssh_key`** is cloned, updated, committed with `commit_author` and `commit_message`,
-  and pushed back over SSH. github.com's host key comes from the system's known hosts. If the branch moved while the new
+- **A `github:` flake** is cloned, updated, committed with `commit_author` and `commit_message`, and pushed back: over
+  HTTPS with a token of the [server's GitHub App](#the-servers-github-app) when it is installed on the repository,
+  otherwise over SSH with `push_ssh_key`, github.com's host key then coming from the system's known hosts. If the branch moved while the new
   lock was being checked, the update puts its lock on the branch's new tip and pushes again, up to three times, as long
   as the branch's own `flake.lock` is unchanged; a branch that changed its lock is left to the next update.
 
 With `land_update` set to `pull_request`, a `github:` flake's update pushes its commit to the `x-nix/flake-update` branch
 instead and opens a pull request from it to the branch the flake follows, so CI and a reviewer see the new lock before
 deployments build it. There is only ever one: a later update replaces that branch and brings the open pull request up to
-date, so commit nothing of your own there. A [GitHub App](#github-app) opens it when `github_app_id` is set, otherwise
-the `github.com` token in `access_tokens_file`, which needs permission to write pull requests and contents; the job's
+date, so commit nothing of your own there. The [server's GitHub App](#the-servers-github-app) opens it when it is
+installed on the repository; otherwise the flake's own [GitHub App](#a-flakes-own-github-app) does when `github_app_id`
+is set, or else the `github.com` token in `access_tokens_file`, which needs permission to write pull requests and contents; the job's
 last line links the pull request. With `merge_pull_request` set to `merge`, `squash` or `rebase`, the update also
 turns on the pull request's auto-merge with that method, so GitHub merges it once the checks the branch requires pass,
 or merges it at once when none are left to wait for. Auto-merge must be allowed in the repository's settings, and the
@@ -124,7 +126,38 @@ The flake's page shows, for each input, the latest head seen upstream and whethe
 and under Details how the branch heads are watched: how often and when last, or why the watcher is off. Without an App
 it is off, and flakes check their inputs as described above.
 
+## The server's GitHub App
+
+When the server holds a [GitHub App](/user/integrations/#github-app), every flake job that reaches GitHub goes through
+it, and the settings below are needed only where it does not reach. Right before the flake's host reads the flake,
+updates it or looks after its pull request, the server takes an installation token and hands it to that one run:
+
+- **Nix fetches with it.** The agent gives nix `access-tokens = github.com=<token>` through `NIX_CONFIG`, so reading and
+  updating `github:` inputs counts against the App's allowance rather than the host's address, and private inputs the
+  App is installed on can be fetched. A repository the App is not installed on is fetched with any installation's token,
+  as long as Settings → GitHub shows that such a token reads public repositories; where GitHub refuses that, nix is left
+  to `access_tokens_file` or to no token, so public inputs such as nixpkgs still fetch.
+- **The lock is pushed over HTTPS with it,** when the App is installed on the flake's repository, in place of
+  `push_ssh_key`. The commit is still signed with `commit_signing_key`.
+- **The update's pull request is opened, set to merge and looked after with it,** in place of `github_app_id` and
+  `access_tokens_file`.
+
+The token is a secret and is never kept. It travels to the agent on the run's standard input, never in the operation
+that the job keeps and shows. Nix reads it from its environment, and git sends it in a header passed through its
+environment, so it is never a program argument anyone on the host can list, never written into the clone's
+`.git/config`, and never printed in the job's output. An update's token is taken to last its `update_timeout`, up to the
+hour GitHub gives a token at most, so an update whose check runs longer than about 55 minutes may find the token expired
+when it pushes; give such a flake a `push_ssh_key` and leave the App off its repository, or shorten the check.
+
+When the server holds no App, or it is not installed on the flake's repository and the flake has a `push_ssh_key`, the
+flake's own settings work exactly as before. A `github:` flake with neither cannot be updated, and its update says the
+App is not installed there. When the server cannot take a token, the flake's history says so once and its own settings
+are used. `access_tokens_file`, `github_app_id` with `github_app_key_file`, and `push_ssh_key` are superseded by the
+server's App: keep them only for flakes it is not installed on.
+
 ## Access tokens
+
+Superseded by [the server's GitHub App](#the-servers-github-app) where it reaches.
 
 Updating a `github:` input asks GitHub's API, which allows 60 calls an hour per address without a token.
 `access_tokens_file` names a file in nix.conf syntax on the flake's host, such as `access-tokens = github.com=<token>`.
@@ -139,8 +172,9 @@ sops.templates."nix-access-tokens".owner = "x-nix-agent";
 services.x-nix.flakes.fleet.access_tokens_file = config.sops.templates."nix-access-tokens".path;
 ```
 
-## GitHub App
+## A flake's own GitHub App
 
+Superseded by [the server's GitHub App](#the-servers-github-app), which opens the pull request where it is installed.
 A pull request opened by a GitHub App is the App's, not a person's, and its access is scoped to the repositories it is
 installed on rather than to an account's token. Create an App with the **Pull requests: Read and write** repository
 permission and no webhook, generate its private key, and install it on the flake's repository. Set `github_app_id` to
@@ -174,15 +208,15 @@ services.x-nix.flakes.fleet = {
 | `update_every`         | `1d`                          | How often the inputs not taken at once that the [head watcher](#branch-heads-on-github) saw move are updated together, when `update_at` is not set; `null` leaves them to you. |
 | `input_check_interval` | `1m`                          | How often each watched input's remote is asked whether it moved; `null` never asks, and the head watcher then takes no input at once. |
 | `watch_inputs`         | every input                   | The inputs that the check and the push webhook watch, by name. |
-| `access_tokens_file`   | none                          | A nix.conf file on the flake's host holding `access-tokens`. |
-| `github_app_id`        | none                          | The id of a [GitHub App](#github-app) that opens a `pull_request` update's pull request. |
-| `github_app_key_file`  | none                          | The App's private key file on the flake's host.            |
-| `push_ssh_key`         | none                          | The key a `github:` flake's update pushes with.            |
+| `access_tokens_file`   | none                          | A nix.conf file on the flake's host holding `access-tokens`; superseded by the [server's GitHub App](#the-servers-github-app). |
+| `github_app_id`        | none                          | The id of a [flake's own GitHub App](#a-flakes-own-github-app) that opens a `pull_request` update's pull request; superseded by the server's App. |
+| `github_app_key_file`  | none                          | That App's private key file on the flake's host.           |
+| `push_ssh_key`         | none                          | The key a `github:` flake's update pushes with where the server's App is not installed on its repository. |
 | `commit_signing_key`   | none                          | An SSH private key file a `github:` flake's update commit is signed with, so an agent's pull mode with `allowedSignersFile` can deploy it. |
 | `commit_author`        | `X-Nix <x-nix@localhost>`     | The update commit's author.                                |
 | `commit_message`       | `chore(flake): update inputs` | The update commit's message.                               |
 | `check_update`         | `build`                       | What an update does to everything naming the flake before it writes the lock: `evaluate`, `build` or `none`. |
-| `land_update`          | `push`                        | How a `github:` flake's update lands: `push` to its branch, or `pull_request`, which needs `github_app_id` or `access_tokens_file`. |
+| `land_update`          | `push`                        | How a `github:` flake's update lands: `push` to its branch, or `pull_request`, opened by the server's GitHub App, `github_app_id` or `access_tokens_file`. |
 | `merge_pull_request`   | none                          | `merge`, `squash` or `rebase`: how a `pull_request` update's pull request merges itself once its required checks pass. |
 | `require_sudo`         | `true`                        | Update a local checkout under `sudo -n`.                   |
 | `nix_bin`              | `nix`                         | The nix program.                                           |

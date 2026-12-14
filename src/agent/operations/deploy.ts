@@ -204,15 +204,14 @@ export async function closure_diff(context: Context, operation: ClosureDiffOpera
 
 // Clones the flake's repository, updates its lock and pushes a commit back once the check passes, as the agent's user rather than root.
 export async function github_update(context: Context, operation: GithubUpdateOperation, fetcher: typeof fetch = fetch): Promise<number> {
+  const remote = git_remote(context, operation);
+  if (remote === null) return 1;
   const folder = mkdtempSync(join(tmpdir(), "x-nix-update-"));
   const repository = join(folder, "repo");
-  // Host keys come from the system known_hosts, so an unpinned github.com fails rather than being trusted.
-  const ssh = ["ssh", "-i", operation.ssh_key, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"];
-  const env = { ...process.env, GIT_SSH_COMMAND: show_argv(ssh) };
-  const git = (args: string[], options: { stdout?: "show" | "keep" } = {}) => context.program(context, ["git", ...args], { echo: true, env, ...options });
+  const git = (args: string[], options: { stdout?: "show" | "keep" } = {}) => context.program(context, ["git", ...args], { echo: true, env: remote.env, ...options });
   try {
     const branch = operation.branch === null ? [] : ["--branch", operation.branch];
-    const cloned = await git(["clone", "--quiet", "--depth", "1", ...branch, operation.ssh_url, repository]);
+    const cloned = await git(["clone", "--quiet", "--depth", "1", ...branch, remote.url, repository]);
     if (cloned.exit_code !== 0) return cloned.exit_code;
     const identity = ["-c", `user.name=${operation.author_name}`, "-c", `user.email=${operation.author_email}`];
     const signing = operation.signing_key == null ? [] : ["-c", "gpg.format=ssh", "-c", `user.signingkey=${operation.signing_key}`, "-c", "commit.gpgsign=true"];
@@ -242,6 +241,37 @@ export async function github_update(context: Context, operation: GithubUpdateOpe
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+}
+
+// Where the update clones from and pushes to, and the environment git reaches it with: over HTTPS with the run's GitHub
+// token, or over SSH with the flake's key; null, said why, when the run lacks what it needs.
+function git_remote(context: Context, operation: GithubUpdateOperation): { url: string; env: NodeJS.ProcessEnv } | null {
+  if (operation.https_url != null) {
+    if (context.github_token === undefined) {
+      context.out.write("The update pushes with the server's GitHub token, but the run was handed none\n");
+      return null;
+    }
+    return { url: operation.https_url, env: { ...process.env, ...https_token_env(process.env, context.github_token), GIT_TERMINAL_PROMPT: "0" } };
+  }
+  if (operation.ssh_key === null) {
+    context.out.write("The update names no SSH key to push with\n");
+    return null;
+  }
+  // Host keys come from the system known_hosts, so an unpinned github.com fails rather than being trusted.
+  const ssh = ["ssh", "-i", operation.ssh_key, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"];
+  return { url: operation.ssh_url, env: { ...process.env, GIT_SSH_COMMAND: show_argv(ssh) } };
+}
+
+// Has git send the token to github.com in a header given through its environment, so the token is never an argument
+// anyone on the host can list, never written into the clone's .git/config, and never part of a URL git prints.
+export function https_token_env(env: NodeJS.ProcessEnv, token: string): Record<string, string> {
+  const index = Number(env.GIT_CONFIG_COUNT ?? 0) || 0;
+  const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+  return {
+    GIT_CONFIG_COUNT: String(index + 1),
+    [`GIT_CONFIG_KEY_${index}`]: "http.https://github.com/.extraheader",
+    [`GIT_CONFIG_VALUE_${index}`]: `Authorization: Basic ${basic}`,
+  };
 }
 
 const push_attempts = 3;
@@ -292,7 +322,7 @@ async function land_as_pull_request(
   message: string, fetcher: typeof fetch,
 ): Promise<number> {
   const say = (line: string) => context.out.write(`${line}\n`);
-  const token = await pull_request_token(request, fetcher, say);
+  const token = await pull_request_token(context, request, fetcher, say);
   if (token === null) return 1;
   const base = (await git(["-C", repository, "rev-parse", "--abbrev-ref", "HEAD"], { stdout: "keep" })).stdout.trim();
   const pushed = await git(["-C", repository, "push", "--force", "origin", `HEAD:refs/heads/${request.head}`]);
@@ -330,9 +360,14 @@ async function land_as_pull_request(
   return set === "refused" ? 1 : 0;
 }
 
-// The token that opens and tends the pull request: a GitHub App installation's when one is given, else the github.com
-// token of the nix.conf; null, said why, when there is none.
-async function pull_request_token(request: UpdatePullRequest, fetcher: typeof fetch, say: (line: string) => void): Promise<string | null> {
+// The token that opens and tends the pull request: the run's own, handed by the server's GitHub App, when it asks for
+// it; else a GitHub App installation's when one is given, else the github.com token of the nix.conf; null, said why,
+// when there is none.
+async function pull_request_token(context: Context, request: UpdatePullRequest, fetcher: typeof fetch, say: (line: string) => void): Promise<string | null> {
+  if (request.run_token === true) {
+    if (context.github_token === undefined) say("The pull request is opened with the server's GitHub token, but the run was handed none");
+    return context.github_token ?? null;
+  }
   if (request.app != null) {
     const minted = await installation_token(request.app, request.repository, fetcher);
     if ("refusal" in minted) {
@@ -420,7 +455,7 @@ export async function tend_pull_request(context: Context, operation: TendPullReq
     context.out.write(`${JSON.stringify(tended)}\n`);
     return 0;
   };
-  const token = await pull_request_token(request, fetcher, say);
+  const token = await pull_request_token(context, request, fetcher, say);
   if (token === null) return 1;
   const api = github_api(token, request.repository, fetcher);
   const [owner, name] = request.repository.split("/");

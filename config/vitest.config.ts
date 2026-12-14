@@ -13,7 +13,7 @@ export default mergeConfig(
         thresholds: {
           autoUpdate: (new_threshold) => Math.floor(new_threshold),
           lines: 93,
-          statements: 90,
+          statements: 91,
           functions: 88,
           branches: 86,
         },

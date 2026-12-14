@@ -167,6 +167,81 @@ describe("an App the environment names", () => {
   });
 });
 
+// ── A flake job's token ─────────────────────────────────────────────────────
+
+describe("a flake job's token", () => {
+  const nixpkgs_read = { data: { repository: { defaultBranchRef: { name: "master", target: { oid: "0123456789abcdef" } } } } };
+
+  it("is the installation's on the flake's repository, which nix also fetches with once tokens read public repositories", async () => {
+    const { app, github } = environment_app({
+      "GET /repos/someone/config/installation": { id: 11 },
+      "GET /app/installations?per_page=100": installations_answer,
+      "POST /app/installations/11/access_tokens": token_answer,
+      "POST /graphql": nixpkgs_read,
+    });
+
+    expect(app.connected()).toBe(true);
+    expect(await app.job_token("someone/config")).toEqual({ token: "ghs_installation", repository: true, nix: true });
+    // The installation found on the repository and the list of installations are kept for five minutes.
+    await app.job_token("someone/config");
+    expect(github.calls.filter((call) => call.path === "/repos/someone/config/installation")).toHaveLength(1);
+    expect(github.calls.filter((call) => call.path.startsWith("/app/installations?"))).toHaveLength(1);
+  });
+
+  it("is any installation's, for nix alone, on a repository the App is not installed on, and none when tokens cannot read public repositories", async () => {
+    const reads = environment_app({
+      "GET /app/installations?per_page=100": installations_answer,
+      "POST /app/installations/11/access_tokens": token_answer,
+      "POST /graphql": nixpkgs_read,
+    });
+    expect(await reads.app.job_token("elsewhere/config")).toEqual({ token: "ghs_installation", repository: false, nix: true });
+    expect(await reads.app.job_token(null)).toEqual({ token: "ghs_installation", repository: false, nix: true });
+
+    const refused = environment_app({
+      "GET /repos/someone/config/installation": { id: 11 },
+      "GET /app/installations?per_page=100": installations_answer,
+      "POST /app/installations/11/access_tokens": token_answer,
+      "POST /graphql": { data: { repository: null }, errors: [{ message: "Could not resolve" }] },
+    });
+    expect(await refused.app.job_token("elsewhere/config")).toBeNull();
+    expect(await refused.app.job_token("someone/config")).toEqual({ token: "ghs_installation", repository: true, nix: false });
+  });
+
+  it("is none without an App, and fails with GitHub's answer when GitHub cannot say where the App is installed", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-nix-github-app-"));
+    const none = new GithubApp({ environment: null, state_directory: folder, server_name: "fleet" });
+    expect(none.connected()).toBe(false);
+    expect(await none.job_token("someone/config")).toBeNull();
+
+    const { app } = environment_app({});
+    const failing = new GithubApp({
+      environment: { app_id: "1234567", key_file: join(key_folder(), "app.pem") }, state_directory: folder, server_name: "fleet", now: () => now,
+      fetcher: (async () => new Response("Bad credentials", { status: 401 })) as typeof fetch,
+    });
+    await expect(failing.job_token("someone/config")).rejects.toThrow("GitHub answered 401 to GET /repos/someone/config/installation: Bad credentials");
+    expect(app.connected()).toBe(true);
+  });
+
+  it("lasts as long as the job asks, up to the hour GitHub gives a token", async () => {
+    const clock = { now };
+    const { app, github } = environment_app({
+      "GET /repos/someone/config/installation": { id: 11 },
+      "GET /app/installations?per_page=100": installations_answer,
+      "POST /app/installations/11/access_tokens": token_answer,
+      "POST /graphql": nixpkgs_read,
+    }, clock);
+    const minted = () => github.calls.filter((call) => call.path === "/app/installations/11/access_tokens").length;
+
+    await app.job_token("someone/config");
+    clock.now = now + 1200;
+    await app.job_token("someone/config");
+    expect(minted()).toBe(1);
+    // An update that may run two hours takes a token with as long left as GitHub gives, 55 minutes at least.
+    await app.job_token("someone/config", 7200);
+    expect(minted()).toBe(2);
+  });
+});
+
 // ── An App made on the page ──────────────────────────────────────────────────
 
 describe("an App made on the page", () => {
