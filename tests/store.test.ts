@@ -144,6 +144,48 @@ describe("pruning the history", () => {
 
 // ── Changes ──────────────────────────────────────────────────────────────────
 
+describe("chains of jobs", () => {
+  // A running job of the web deployment, started by the parent when one is given.
+  const started = (store: Store, kind: JobKind, parent_job_id: number | null = null) => store.create_job({
+    deployment_id: "web", kind, command: "{}", agent: null, run_id: null, trigger: "manual", started_epoch: now, parent_job_id,
+  });
+
+  it("keeps the job that started each, lists a job's children oldest first, and finds a chain's root", () => {
+    const store = new Store(":memory:");
+    const update = started(store, "update");
+    const check = started(store, "check", update);
+    const build_all = started(store, "build-all", check);
+    const push = started(store, "push", check);
+
+    expect(store.job(update)?.parent_job_id).toBeNull();
+    expect(store.job(build_all)?.parent_job_id).toBe(check);
+    expect(store.child_jobs(check).map((job) => job.id)).toEqual([build_all, push]);
+    expect(store.job_from(check, 0, 0)?.children).toEqual([
+      { id: build_all, deployment_id: "web", kind: "build-all", state: "running", trigger: "manual", started_epoch: now, finished_epoch: null },
+      { id: push, deployment_id: "web", kind: "push", state: "running", trigger: "manual", started_epoch: now, finished_epoch: null },
+    ]);
+    expect(store.chain_root(push)?.id).toBe(update);
+    expect(store.chain_root(update)?.id).toBe(update);
+    expect(store.chain_root(push, 1)?.id).toBe(check);
+    expect(store.chain_root(999)).toBeNull();
+    // A parent that is gone ends the walk at the last job found.
+    expect(store.chain_root(started(store, "switch", 998))?.kind).toBe("switch");
+  });
+
+  it("forgets a parent once pruning deletes it, so no job names one that is gone", () => {
+    const store = new Store(":memory:");
+    const old = now - 200 * day;
+    const parents = Array.from({ length: kept_per_kind + 1 }, () => finished_job(store, "web", "update", old));
+    const parent = defined(parents[0]);
+    const child = started(store, "check", parent);
+
+    prune_history(store, 180 * day, now);
+
+    expect(store.job(parent)).toBeNull();
+    expect(store.job(child)?.parent_job_id).toBeNull();
+  });
+});
+
 describe("telling the pages of a change", () => {
   it("is quiet for a reading, evaluation or fleet run saved again with nothing new but when it was checked", () => {
     const store = new Store(":memory:");
@@ -191,7 +233,7 @@ describe("an existing database", () => {
     const path = old_database();
     const store = new Store(path);
     try {
-      expect(store.job_by_run("run-1")).toMatchObject({ deployment_id: "web", live: null, output_length: 5 });
+      expect(store.job_by_run("run-1")).toMatchObject({ deployment_id: "web", live: null, output_length: 5, parent_job_id: null });
       // Its output moved into pieces, and goes on from there.
       const id = store.job_by_run("run-1")!.id;
       store.append_output(id, "more\n");

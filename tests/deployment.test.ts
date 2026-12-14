@@ -252,6 +252,18 @@ describe("evaluation timing", () => {
     expect(harness.deployment.evaluation()).toMatchObject({ target: target_closure, target_drv: null });
   });
 
+  it("names the job that asked for an evaluation as its parent, once, whatever asks after it", async () => {
+    const harness = make_deployment();
+    harness.deployment.request_evaluation(31);
+    harness.deployment.request_evaluation();
+    await collect(harness);
+    expect(harness.store.jobs({ kind: "eval" })[0]?.parent_job_id).toBe(31);
+
+    harness.deployment.request_evaluation();
+    await collect(harness);
+    expect(harness.store.jobs({ kind: "eval" }).map((job) => job.parent_job_id)).toEqual([null, 31]);
+  });
+
   it("evaluates again once eval_interval has passed", async () => {
     const harness = make_deployment();
     await collect(harness);
@@ -666,6 +678,22 @@ describe("automatic switch", () => {
     const job = harness.deployment.running_job()!;
     expect([job.kind, job.trigger]).toEqual(["switch", "automatic"]);
     expect(shown_command(job.command)).toContain("nixos-rebuild switch --flake /etc/nixos");
+  });
+
+  it("names the evaluation that first found its target as its parent, which a later evaluation of the same target leaves", async () => {
+    const harness = make_deployment(automatic);
+    await collect(harness, { metadata: newer_flake() });
+    const [found] = harness.store.jobs({ kind: "eval" });
+    harness.deployment.request_evaluation();
+    await collect(harness, { metadata: newer_flake() });
+    expect(harness.store.jobs({ kind: "eval" })).toHaveLength(2);
+    rewind_drift(harness, 1801);
+    await collect(harness);
+
+    await cycle(harness);
+
+    expect(harness.deployment.evaluation().target_found_by).toBe(found?.id);
+    expect(harness.deployment.running_job()).toMatchObject({ kind: "switch", trigger: "automatic", parent_job_id: found?.id });
   });
 
   it("never retries the same target", async () => {
@@ -1492,6 +1520,25 @@ describe("a deployment its cache builds", () => {
     expect(harness.deployment.evaluation()).toMatchObject({ target: target_closure, eval_error: null });
   });
 
+  it("switches automatically as a child of the cache job that found its target", async () => {
+    const harness = fed({ auto_switch: true, auto_switch_after: "0" });
+    harness.save_check({ target: target_closure, checked_by: undefined });
+    harness.store.save_cache_reading("fleet", { ...harness.cache.reading()!, checked_by: 77 });
+
+    await collect(harness);
+    await cycle(harness);
+
+    expect(harness.deployment.evaluation().target_found_by).toBe(77);
+    expect(harness.deployment.running_job()).toMatchObject({ kind: "switch", trigger: "automatic", parent_job_id: 77 });
+  });
+
+  it("passes the job that asked it to evaluate on to its cache's next check", async () => {
+    const harness = fed();
+    harness.deployment.request_evaluation(12);
+    await harness.cache.cycle();
+    expect(harness.store.jobs({ kind: "check" })[0]?.parent_job_id).toBe(12);
+  });
+
   it("asks the cache to check when asked to evaluate, and evaluates on its own once pinned", async () => {
     const harness = fed();
     harness.deployment.request_evaluation();
@@ -1607,7 +1654,9 @@ describe("the evaluated revision", () => {
     await collect(harness);
     await cycle(harness);
     const job = harness.store.jobs({ kind: "switch" })[0];
-    expect(job).toMatchObject({ trigger: "automatic", state: "running" });
+    expect(job).toMatchObject({ trigger: "automatic", state: "running", parent_job_id: harness.store.jobs({ kind: "eval" })[0]?.id });
+    // The build it starts on the builder first is its own child.
+    expect(harness.store.jobs({ kind: "build" })[0]?.parent_job_id).toBe(job?.id);
 
     builder.end(builder.last_run('"kind":"build"')!, `${newer_closure}\n`, 0);
     await harness.deployment.cycle();

@@ -52,8 +52,9 @@ export interface FlakeActionOutcome {
 export interface FlakeOptions {
   store: Store;
   agents: AgentPool;
-  // Tells every deployment and cache naming the flake to evaluate afresh, once an update or a push has changed it.
-  on_updated?: (flake: Flake) => void;
+  // Tells every deployment and cache naming the flake to evaluate afresh, once an update or a push has changed it; job_id
+  // is the update job that changed it, which the evaluations it causes name as their parent, or null for a read.
+  on_updated?: (flake: Flake, job_id: number | null) => void;
   // The attributes of the flake that deployments and caches naming it build, which an update checks before it writes the lock.
   checked_attributes?: (flake: Flake) => string[];
   // The names of the deployments naming the flake that switch to it by themselves.
@@ -71,7 +72,7 @@ export class Flake {
   settings: FlakeSettings;
   private readonly store: Store;
   private readonly agents: AgentPool;
-  private readonly on_updated: (flake: Flake) => void;
+  private readonly on_updated: (flake: Flake, job_id: number | null) => void;
   private readonly checked_attributes: (flake: Flake) => string[];
   private readonly auto_switched_by: (flake: Flake) => string[];
   private readonly now: () => number;
@@ -143,7 +144,7 @@ export class Flake {
       const slot = this.update_due();
       if (slot !== null) return this.launch_scheduled(slot);
       if (this.retry_due()) return this.retry_update();
-      if ((options.force_eval || this.read_due()) && (await this.read())) this.on_updated(this);
+      if ((options.force_eval || this.read_due()) && (await this.read())) this.on_updated(this, null);
       // A frozen fleet asks no remote, so an input that moved meanwhile starts its update once the fleet thaws.
       if (this.checks_inputs() && fleet_frozen(this.store) === null) await this.check_inputs();
       if (tends_pull_request(this.settings) && this.running_job() === null) await this.tend_pull_request();
@@ -394,7 +395,7 @@ export class Flake {
     this.store.save_evaluation(this.id, { ...this.state(), last_update: { job_id: job.id, succeeded, finished_epoch: this.now(), summary } });
     this.store.add_event(this.id, this.now(), succeeded ? "info" : "error", succeeded ? `Update finished: ${summary}` : `Update failed: ${summary}`);
     const changed = await this.read();
-    if (succeeded || changed) this.on_updated(this);
+    if (succeeded || changed) this.on_updated(this, job.id);
   }
 }
 

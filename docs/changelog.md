@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-14
 
+- feat(jobs): remember the job whose end started each job, and show the Jobs page as trees of what started what, with Started after and Led to on a job's page
 - feat(cache): show the cache server's disk usage, retention and last garbage collection, read with gc_unit and storage_path on the cache's host, and start its collection with Collect now
 - test(update): cover the pull request upkeep's failures, keeping statement coverage over 90%
 - feat(update): look after a self-merging update pull request each cycle, bringing it up to date with its base, or closing it once it fails and updating afresh after interval

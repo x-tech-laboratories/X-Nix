@@ -19,15 +19,17 @@ import type { DeploymentCore } from "./core.ts";
 // The actions that run as a job of their own kind.
 export type JobAction = Exclude<ActionId, "reboot">;
 
+// Launches a job on the host agent_for names; parent_job_id names the job whose end started it, when one did.
 export async function launch(
-  d: DeploymentCore, kind: JobKind, operation: Operation, trigger: string, announce: boolean, wake = kind !== "eval",
+  d: DeploymentCore, kind: JobKind, operation: Operation, trigger: string, announce: boolean, parent_job_id: number | null = null,
 ): Promise<Launched> {
+  const wake = kind !== "eval";
   // A job the host's collection and reboot wait for holds them off from before its run starts until its job is kept.
   const release = busy_deployment_kinds.includes(kind) ? d.host?.hold_for_deployment() ?? null : null;
   let launched: Launched;
   try {
     // A sleeping host is woken for any job but the periodic evaluation, which would keep it from ever sleeping.
-    launched = await launch_job(d.store, d.agents, d.now, { owner: d.id, kind, noun: job_noun(kind), agent: d.agent_for(kind), operation, trigger, wake });
+    launched = await launch_job(d.store, d.agents, d.now, { owner: d.id, kind, noun: job_noun(kind), agent: d.agent_for(kind), operation, trigger, wake, parent_job_id });
   } finally {
     release?.();
   }
@@ -37,15 +39,15 @@ export async function launch(
 
 // Launches a job, holding a build's host from other builds until its job names the run.
 export function launch_guarded(
-  d: DeploymentCore, kind: JobKind, operation: Operation, trigger: string, announce: boolean,
+  d: DeploymentCore, kind: JobKind, operation: Operation, trigger: string, announce: boolean, parent_job_id: number | null = null,
 ): Promise<{ job_id: number | null; error: string; unreachable: boolean }> {
-  if (kind !== "build") return launch(d, kind, operation, trigger, announce);
-  return build_host_gate.hold(d.host_name(d.agent_for("build")), () => launch(d, kind, operation, trigger, announce));
+  if (kind !== "build") return launch(d, kind, operation, trigger, announce, parent_job_id);
+  return build_host_gate.hold(d.host_name(d.agent_for("build")), () => launch(d, kind, operation, trigger, announce, parent_job_id));
 }
 
 // Keeps a job that could not start in the history, with why.
-export function record_failed_launch(d: DeploymentCore, kind: JobKind, operation: Operation, trigger: string, error: string): number {
-  const job_id = record_failed_job(d.store, d.now, { owner: d.id, kind, noun: job_noun(kind), agent: d.agent_for(kind), operation, trigger }, error);
+export function record_failed_launch(d: DeploymentCore, kind: JobKind, operation: Operation, trigger: string, error: string, parent_job_id: number | null = null): number {
+  const job_id = record_failed_job(d.store, d.now, { owner: d.id, kind, noun: job_noun(kind), agent: d.agent_for(kind), operation, trigger, parent_job_id }, error);
   note_switch_end(d, kind, `Could not start the ${job_noun(kind)}: ${error}`);
   return job_id;
 }

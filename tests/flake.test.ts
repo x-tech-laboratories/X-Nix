@@ -20,14 +20,16 @@ function make_flake(values: Record<string, unknown> = {}, auto_switched_by: stri
   const agent = new FakeAgent();
   agent.answers.push(["flake metadata", metadata({ inputs: { nixpkgs: clock.now - 86400, home: clock.now - 3 * 86400 }, originals })]);
   const updated: string[] = [];
+  // The job each change names as having caused it, null for a read.
+  const causes: (number | null)[] = [];
   let passed = 0;
   const flake = new Flake(flake_settings({ id: "config", url: "/etc/nixos", ...values }), {
-    store, agents: new AgentPool("host", agent), now: () => clock.now + passed, on_updated: (changed) => updated.push(changed.id),
+    store, agents: new AgentPool("host", agent), now: () => clock.now + passed, on_updated: (changed, job_id) => void (updated.push(changed.id), causes.push(job_id)),
     auto_switched_by: () => auto_switched_by,
   });
   // Moves this flake's clock on.
   const pass = (seconds: number) => void (passed += seconds);
-  return { flake, agent, store, updated, pass };
+  return { flake, agent, store, updated, causes, pass };
 }
 
 // What the remote heads read answers when nixpkgs's branch is at the commit and home is where its lock has it.
@@ -129,7 +131,7 @@ describe("a flake", () => {
   });
 
   it("has everything naming it evaluate once a read finds it changed", async () => {
-    const { flake, agent, updated, pass } = make_flake();
+    const { flake, agent, updated, causes, pass } = make_flake();
     await flake.cycle();
     pass(3600);
     await flake.cycle();
@@ -140,6 +142,7 @@ describe("a flake", () => {
     await flake.cycle();
 
     expect(updated).toEqual(["config"]);
+    expect(causes).toEqual([null]);
   });
 });
 
@@ -147,7 +150,7 @@ describe("a flake", () => {
 
 describe("the update", () => {
   it("writes a local checkout's lock, then has everything naming the flake evaluate", async () => {
-    const { flake, agent, updated } = make_flake();
+    const { flake, agent, updated, causes } = make_flake();
 
     const outcome = await flake.update();
     expect(outcome.ok).toBe(true);
@@ -158,6 +161,8 @@ describe("the update", () => {
     expect(flake.running_job()).toBeNull();
     expect(flake.state().last_update).toMatchObject({ succeeded: true, summary: "• Updated input 'nixpkgs'" });
     expect(updated).toEqual(["config"]);
+    // What the update makes evaluate names it as their parent.
+    expect(causes).toEqual([outcome.job_id]);
   });
 
   it("pushes a github: flake back with its key, and refuses one without", async () => {

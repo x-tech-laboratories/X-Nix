@@ -167,7 +167,8 @@ Registered only when the server has a provisioner.
 ### A job's output, read on
 
 `GET /api/jobs/:id` answers the job with `output_length` (its whole output's length in JavaScript characters),
-`output_cuts` (how many times its middle was cut) and `output_from` (where the `output` given starts). Without a query
+`output_cuts` (how many times its middle was cut), `output_from` (where the `output` given starts), `parent_job_id` and
+`children` (the jobs it started: id, owner, kind, state, trigger, start and end). Without a query
 it gives the whole output from 0. With `?from=<length>&cuts=<count>`, the length and count a client last had, it gives
 only what follows; when the middle was cut since, or `from` is past the end, it gives the whole again from 0. The job
 page (`job_loader` in `src/web/views/jobs.tsx`) appends what follows to what it has.

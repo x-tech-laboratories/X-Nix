@@ -209,7 +209,7 @@ const cache_job_kinds = new Set<Job["kind"]>(["check", "build-target", "build-al
 const provision_job_kinds = new Set<Job["kind"]>(["install", "media"]);
 
 // The page a job's owner is shown on.
-export function job_owner_link(job: Job): string {
+export function job_owner_link(job: Pick<Job, "kind" | "deployment_id">): string {
   if (provision_job_kinds.has(job.kind)) return link(["provision"]);
   if (job.kind === "update") return link(["flakes", job.deployment_id]);
   if (job.deployment_id.startsWith("host:")) return link(["hosts", job.deployment_id.slice("host:".length)]);
@@ -217,7 +217,7 @@ export function job_owner_link(job: Job): string {
 }
 
 // The page a job's owner is shown on, linked under its id.
-export function JobOwner({ job }: { job: Job }) {
+export function JobOwner({ job }: { job: Pick<Job, "kind" | "deployment_id"> }) {
   return <a href={job_owner_link(job)}>{job.deployment_id}</a>;
 }
 

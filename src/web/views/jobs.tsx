@@ -3,18 +3,18 @@
 
 import { Badge, StateBadge, type Tone } from "@x-tech-laboratories/x-app/web/react/badges";
 import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
-import { JobDetails, StopJobButton } from "@x-tech-laboratories/x-app/web/react/jobs";
+import { JobBadge, JobDetails, StopJobButton } from "@x-tech-laboratories/x-app/web/react/jobs";
 import { Crumbs, PageHeading, Section, Stack, Tabs, Tile, Tiles, type Fact } from "@x-tech-laboratories/x-app/web/react/layout";
 import { ProgressBar } from "@x-tech-laboratories/x-app/web/react/progress";
 import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
 import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
-import { use_now } from "@x-tech-laboratories/x-app/web/react/time";
+import { Age, use_now } from "@x-tech-laboratories/x-app/web/react/time";
 import { duration } from "@x-tech-laboratories/x-app/web/format";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useMemo, useState } from "react";
 import { plan_tree, type PlannedPath, type PlannedState, type PlanRow } from "../../shared/build_plan.ts";
-import { api, type BuildProgress, type Job, type JobWithOutput } from "../api.ts";
-import { JobOwner, JobsTable, live, run_action, plain_toast } from "./shared.tsx";
+import { api, type BuildProgress, type Job, type JobLink, type JobWithOutput } from "../api.ts";
+import { JobOwner, live, run_action, plain_toast } from "./shared.tsx";
 
 // The tabs over the job history: every job, or the finished builds with what they made.
 export function JobsTabs({ active }: { active: "jobs" | "builds" }) {
@@ -37,11 +37,56 @@ export function JobsView({ show_evaluations }: { show_evaluations: boolean }) {
           <Loaded resource={jobs}>
             {(found) => (found.length === 0
               ? <Empty title="No jobs yet." hint="Updates, builds, switches, reboots, collections, cache builds and pushes show here with their output." />
-              : <JobsTable jobs={found} show_deployment />)}
+              : <JobsTree jobs={found} />)}
           </Loaded>
         </Stack>
       </Section>
     </div>
+  );
+}
+
+// ── Chains ───────────────────────────────────────────────────────────────────
+
+// A job of the list with the jobs it started that the list also holds.
+export interface JobNode {
+  job: Job;
+  children: JobNode[];
+}
+
+// The jobs as trees of what started what: a job whose parent the list holds sits under it, oldest child first, and
+// every other job stays at the top in the list's own order.
+export function job_tree(jobs: Job[]): JobNode[] {
+  const nodes = new Map(jobs.map((job) => [job.id, { job, children: [] } as JobNode]));
+  const roots: JobNode[] = [];
+  for (const job of jobs) {
+    const node = nodes.get(job.id)!;
+    const parent = job.parent_job_id === null ? undefined : nodes.get(job.parent_job_id);
+    if (parent === undefined) roots.push(node);
+    else parent.children.push(node);
+  }
+  for (const node of nodes.values()) node.children.sort((first, second) => first.job.id - second.job.id);
+  return roots;
+}
+
+// The job history as trees of what started what, each chain open at first; a job started by one the page does not show
+// links to it.
+function JobsTree({ jobs }: { jobs: Job[] }) {
+  const rows = useMemo(() => job_tree(jobs), [jobs]);
+  const shown = useMemo(() => new Set(jobs.map((job) => job.id)), [jobs]);
+  const [expanded, set_expanded] = useState<string[] | true>(true);
+  return (
+    <DataTable<JobNode> caption="Jobs" rows={rows} row_key={(row) => String(row.job.id)} get_children={(row) => (row.children.length > 0 ? row.children : undefined)}
+      expanded={expanded} on_expanded_change={set_expanded} columns={[
+        { label: "Job", cell: ({ job }) => <>
+          <a href={link(["jobs", String(job.id)])}>{job.kind} #{job.id}</a>
+          {job.parent_job_id !== null && !shown.has(job.parent_job_id) && <> <a className="muted small" href={link(["jobs", String(job.parent_job_id)])}>from job {job.parent_job_id}</a></>}
+        </>, text: ({ job }) => `${job.kind} #${job.id}` },
+        { label: "For", cell: ({ job }) => <JobOwner job={job} /> },
+        { label: "State", cell: ({ job }) => <JobBadge state={job.state} />, text: ({ job }) => job.state },
+        { label: "Started", cell: ({ job }) => <Age epoch={job.started_epoch} />, sort: ({ job }) => job.started_epoch },
+        { label: "By", cell: ({ job }) => job.trigger },
+        { label: "Last line", cell: ({ job }) => <span className="muted small">{job.error ?? job.progress ?? ""}</span>, text: ({ job }) => job.error ?? job.progress ?? "" },
+      ]} />
   );
 }
 
@@ -101,8 +146,13 @@ export function JobView({ id }: { id: number }) {
             const operation = operation_text(found.command);
             return (
               <JobDetails job={found} owner={<JobOwner job={found} />}
-                facts={[["Runs on", found.agent ?? "this server"], ...(found.frozen_by === null ? [] : [["Frozen for", <a href={link(["jobs", String(found.frozen_by)])}>job {found.frozen_by}</a>] as Fact])]}
+                facts={[
+                  ["Runs on", found.agent ?? "this server"],
+                  ...(found.parent_job_id === null ? [] : [["Started after", <a href={link(["jobs", String(found.parent_job_id)])}>job {found.parent_job_id}</a>] as Fact]),
+                  ...(found.frozen_by === null ? [] : [["Frozen for", <a href={link(["jobs", String(found.frozen_by)])}>job {found.frozen_by}</a>] as Fact]),
+                ]}
                 command={operation === null ? undefined : { title: "Operation", text: operation }}>
+                {found.children.length > 0 && <Section title="Led to"><ChildJobs jobs={found.children} /></Section>}
                 {found.live && <LiveProgress progress={JSON.parse(found.live) as BuildProgress} running={found.state === "running"} />}
               </JobDetails>
             );
@@ -110,6 +160,20 @@ export function JobView({ id }: { id: number }) {
         </Loaded>
       </Stack>
     </div>
+  );
+}
+
+// The jobs one job started, each with its owner and how it went.
+function ChildJobs({ jobs }: { jobs: JobLink[] }) {
+  return (
+    <ul className="activities">
+      {jobs.map((job) => (
+        <li key={job.id}>
+          <JobBadge state={job.state} /><a href={link(["jobs", String(job.id)])}>{job.kind} #{job.id}</a>
+          <span className="muted small">for <JobOwner job={job} />, {job.trigger}, <Age epoch={job.started_epoch} /></span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

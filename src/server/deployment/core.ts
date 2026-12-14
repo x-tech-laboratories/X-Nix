@@ -55,6 +55,8 @@ export abstract class DeploymentCore {
   readonly siblings: () => DeploymentCore[];
   // Set when a job ends or the running closure changes, so the next cycle evaluates at once.
   force_eval = false;
+  // The job whose end asked for the next evaluation, such as a flake update, which that evaluation names as its parent.
+  eval_cause: number | null = null;
   // The target an automatic switch is due for on the next cycle.
   auto_switch_due: string | null = null;
   // The disagreement between the evaluation's revision and the flake's own reading last asked about, so each is asked about once.
@@ -147,11 +149,15 @@ export abstract class DeploymentCore {
     return this.settings.configuration ?? this.reading()?.hostname ?? null;
   }
 
-  // Asks for an evaluation on the next cycle, even one that follows an evaluation running now, as after a push.
-  request_evaluation(): void {
+  // Asks for an evaluation on the next cycle, even one that follows an evaluation running now, as after a push; a cause
+  // names the job whose end asked, which a later ask without one leaves in place.
+  request_evaluation(cause: number | null = null): void {
     this.force_eval = true;
+    if (cause !== null) this.eval_cause = cause;
     const evaluating = this.evaluating_cache();
-    if (evaluating !== null) this.check_cache(evaluating.cache);
+    if (evaluating === null) return;
+    evaluating.cache.request_check(cause);
+    this.check_cache(evaluating.cache);
   }
 
   // ── Pin ──────────────────────────────────────────────────────────────────

@@ -4,7 +4,7 @@ import type { BuildProgress, BuildRecord, FleetRun, JobWithOutput } from "../src
 import type { PlannedPath } from "../src/shared/build_plan.ts";
 import { BuildsView } from "../src/web/views/builds.tsx";
 import { FleetRunView, RunsTable } from "../src/web/views/fleet.tsx";
-import { job_loader, JobsView, JobView } from "../src/web/views/jobs.tsx";
+import { job_loader, job_tree, JobsView, JobView } from "../src/web/views/jobs.tsx";
 import { job, now } from "./helpers/web_fixtures.ts";
 import { buttons_of, lend_window, render_loaded, serve, text_of } from "./helpers/web_render.ts";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -17,7 +17,7 @@ vi.mock("@x-tech-laboratories/x-app/web/react/states", async (original) => ({
 afterEach(() => void vi.unstubAllGlobals());
 
 const with_output = (id: number, output: string, values: Partial<JobWithOutput & { output_from: number }> = {}) =>
-  ({ ...job(id), output, output_from: 0, output_length: output.length, output_cuts: 0, ...values });
+  ({ ...job(id), output, output_from: 0, output_length: output.length, output_cuts: 0, children: [], ...values });
 
 // ── List ─────────────────────────────────────────────────────────────────────
 
@@ -30,6 +30,31 @@ describe("the Jobs list", () => {
     expect(html).toContain("href=\"#/deployments/tide\"");
     expect(html).toContain("href=\"#/jobs?evaluations=1\"");
     expect(calls.map((call) => call.url)).toEqual(["/api/jobs?limit=200"]);
+  });
+
+  it("nests each job under the job that started it when the page shows both, and links to a parent it does not show", async () => {
+    serve({ "/api/jobs": [
+      job(14, { kind: "switch", deployment_id: "tide", parent_job_id: 11 }),
+      job(13, { kind: "push", deployment_id: "fleet", parent_job_id: 11 }),
+      job(12, { kind: "build-all", deployment_id: "fleet", parent_job_id: 11 }),
+      job(11, { kind: "check", deployment_id: "fleet", parent_job_id: 10 }),
+      job(9, { kind: "build", deployment_id: "tide", parent_job_id: 4 }),
+    ] });
+    const html = await render_loaded(<JobsView show_evaluations />);
+    const text = text_of(html);
+    // The check heads its chain, its children follow it oldest first, and the build stays at the top.
+    const order = ["check #11", "build-all #12", "push #13", "switch #14", "build #9"].map((name) => text.indexOf(name));
+    expect(order.every((position) => position >= 0)).toBe(true);
+    expect([...order].sort((first, second) => first - second)).toEqual(order);
+    expect(html).toContain("href=\"#/jobs/10\"");
+    expect(text).toContain("from job 10");
+    expect(text).toContain("from job 4");
+    expect(text).not.toContain("from job 11");
+  });
+
+  it("builds the trees of what started what", () => {
+    const trees = job_tree([job(3, { parent_job_id: 1 }), job(2, { parent_job_id: 1 }), job(1), job(5, { parent_job_id: 4 })]);
+    expect(trees.map((node) => [node.job.id, node.children.map((child) => child.job.id)])).toEqual([[1, [2, 3]], [5, []]]);
   });
 
   it("asks for evaluations when shown, and says when there are no jobs", async () => {
@@ -114,6 +139,27 @@ describe("one job", () => {
     expect(html).toContain("tile-bad");
     expect(text).toContain("Stop");
     expect(text).not.toContain("Force start");
+  });
+
+  it("names the job that started it and lists the jobs it led to", async () => {
+    serve({ "/api/jobs/15": with_output(15, "", {
+      kind: "check", deployment_id: "fleet", parent_job_id: 11,
+      children: [{ id: 16, deployment_id: "fleet", kind: "build-all", state: "running", trigger: "pending", started_epoch: now - 60, finished_epoch: null }],
+    }) });
+    const html = await render_loaded(<JobView id={15} />);
+    const text = text_of(html);
+    expect(text).toContain("Started after job 11");
+    expect(text).toContain("Led to");
+    expect(text).toContain("build-all #16");
+    expect(text).toContain("pending");
+    expect(html).toContain("href=\"#/jobs/11\"");
+    expect(html).toContain("href=\"#/jobs/16\"");
+    expect(html).toContain("href=\"#/cache/fleet\"");
+
+    serve({ "/api/jobs/17": with_output(17, "") });
+    const alone = text_of(await render_loaded(<JobView id={17} />));
+    expect(alone).not.toContain("Started after");
+    expect(alone).not.toContain("Led to");
   });
 
   it("offers Force start to a build waiting for its build host", async () => {

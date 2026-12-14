@@ -36,15 +36,16 @@ const cache_check_timeout_in_seconds = 60;
 const push_wait_in_seconds = 900;
 
 // Starts a switch as a job that runs what it depends on first, or answers null when the switch can start at once; it
-// follows the build already running when given one, as when it takes the place of another switch.
+// follows the build already running when given one, as when it takes the place of another switch, and names
+// parent_job_id as the job that started it.
 export async function wait_for_dependencies(
-  d: DeploymentCore, kind: SwitchMode, operation: Operation, trigger: string, building: number | null = null,
+  d: DeploymentCore, kind: SwitchMode, operation: Operation, trigger: string, building: number | null = null, parent_job_id: number | null = null,
 ): Promise<ActionOutcome | null> {
   const step = d.build_step();
   if (step === null) return null;
   const run_id = new_run_id(d.id, kind, d.now());
   const job_id = d.store.create_job({
-    deployment_id: d.id, kind, command: JSON.stringify(operation), agent: d.agent_for(kind), run_id, trigger, started_epoch: d.now(),
+    deployment_id: d.id, kind, command: JSON.stringify(operation), agent: d.agent_for(kind), run_id, trigger, started_epoch: d.now(), parent_job_id,
   });
   save_wait(d, { job_id, step, step_job_id: building, target: null, since_epoch: d.now() });
   const words = step_words(d, d.evaluation().switch_wait!);
@@ -78,7 +79,8 @@ async function advance_build(d: DeploymentCore, job: Job, waiting: SwitchWait): 
     const host = d.host_name(d.agent_for("build"));
     const blocker = build_host_gate.blocker(d.store, host, d.agents.own_host);
     if (blocker !== null) return d.store.set_progress(job.id, `Waiting to build on ${host}: ${blocker}`);
-    const launched = await launch_guarded(d, "build", deployment_build_operation(d), job.trigger, false);
+    // The build a switch starts for itself is its child.
+    const launched = await launch_guarded(d, "build", deployment_build_operation(d), job.trigger, false, job.id);
     if (launched.job_id === null) return end_wait(d, job, `Could not start the build: ${launched.error}`);
     save_wait(d, { ...waiting, step_job_id: launched.job_id });
     const where = d.host_name(d.store.job(launched.job_id)!.agent);

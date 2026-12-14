@@ -206,13 +206,16 @@ const migrations: MigrationStep[] = [
   "ALTER TABLE jobs ADD COLUMN frozen_by INTEGER",
   // The server's own state that belongs to no one owner, such as the fleet's freeze, as JSON documents by name.
   "CREATE TABLE IF NOT EXISTS server_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+  // The job whose end started this one, such as the update whose new revision a check evaluates; null for one a person,
+  // a schedule or a push started, and for every job kept before it was recorded.
+  ["ALTER TABLE jobs ADD COLUMN parent_job_id INTEGER", "CREATE INDEX IF NOT EXISTS jobs_by_parent ON jobs (parent_job_id) WHERE parent_job_id IS NOT NULL"],
 ];
 
 // How a guarded switch that rolled itself back, or failed to, starts its job's error, which the metrics count.
 export const rolled_back_error = "Rolled back to the previous system:";
 export const rollback_failed_error = "The rollback failed:";
 
-const job_columns = "id, deployment_id, kind, command, agent, run_id, state, exit_code, error, progress, live, output_offset, output_length, output_cuts, trigger, started_epoch, finished_epoch, frozen_by";
+const job_columns = "id, deployment_id, kind, command, agent, run_id, state, exit_code, error, progress, live, output_offset, output_length, output_cuts, trigger, started_epoch, finished_epoch, frozen_by, parent_job_id";
 
 // ── Rows ─────────────────────────────────────────────────────────────────────
 
@@ -220,6 +223,7 @@ const job_row = row_decoder<Job>("jobs", {
   id: integer, deployment_id: words, kind: one_of(job_kinds), command: words, agent: nullable(words), run_id: nullable(words), state: one_of(job_states),
   exit_code: nullable(integer), error: nullable(words), progress: nullable(words), live: nullable(words), output_offset: integer, output_length: integer,
   output_cuts: integer, trigger: words, started_epoch: integer, finished_epoch: nullable(integer), frozen_by: nullable(integer),
+  parent_job_id: nullable(integer),
 });
 
 const build_row = row_decoder<BuildRecord>("builds", {
@@ -378,9 +382,10 @@ export class Store {
 
   // ── Jobs ─────────────────────────────────────────────────────────────────
 
-  create_job(job: Pick<Job, "deployment_id" | "kind" | "command" | "agent" | "run_id" | "trigger" | "started_epoch">): number {
-    const result = this.run(`INSERT INTO jobs (deployment_id, kind, command, agent, run_id, state, trigger, started_epoch)
-      VALUES (?, ?, ?, ?, ?, 'running', ?, ?)`, job.deployment_id, job.kind, job.command, job.agent, job.run_id, job.trigger, job.started_epoch);
+  // Keeps a new running job, answering its id; parent_job_id names the job whose end started it, when one did.
+  create_job(job: Pick<Job, "deployment_id" | "kind" | "command" | "agent" | "run_id" | "trigger" | "started_epoch"> & { parent_job_id?: number | null }): number {
+    const result = this.run(`INSERT INTO jobs (deployment_id, kind, command, agent, run_id, state, trigger, started_epoch, parent_job_id)
+      VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?)`, job.deployment_id, job.kind, job.command, job.agent, job.run_id, job.trigger, job.started_epoch, job.parent_job_id ?? null);
     for (const listener of this.job_listeners) listener(job.deployment_id);
     return Number(result.lastInsertRowid);
   }
@@ -456,12 +461,32 @@ export class Store {
   }
 
   // The job with its output from a point on, or whole when the point is past its end or its middle was cut since the
-  // count of cuts given, so a page that read the output up to there adds only what is new.
+  // count of cuts given, so a page that read the output up to there adds only what is new, and the jobs it started.
   job_from(job_id: number, from: number, cuts: number): JobWithOutputFrom | null {
     const row = job_row.one(this.statement(`SELECT ${job_columns} FROM jobs WHERE id = ?`).get(job_id));
     if (row === null) return null;
     const output_from = cuts === row.output_cuts && from >= 0 && from <= row.output_length ? Math.trunc(from) : 0;
-    return { ...row, output: this.output_from(job_id, output_from), output_from };
+    const children = this.child_jobs(job_id).map(({ id, deployment_id, kind, state, trigger, started_epoch, finished_epoch }) => ({
+      id, deployment_id, kind, state, trigger, started_epoch, finished_epoch,
+    }));
+    return { ...row, output: this.output_from(job_id, output_from), output_from, children };
+  }
+
+  // The jobs this one started, oldest first.
+  child_jobs(job_id: number): Job[] {
+    return job_row.all(this.statement(`SELECT ${job_columns} FROM jobs WHERE parent_job_id = ? ORDER BY id`).all(job_id));
+  }
+
+  // The job that started the chain this one is part of, following parents back at most `limit` steps; the job itself
+  // when nothing started it, and null when it is gone.
+  chain_root(job_id: number, limit = 20): Job | null {
+    let job = job_row.one(this.statement(`SELECT ${job_columns} FROM jobs WHERE id = ?`).get(job_id));
+    for (let step = 0; job !== null && job.parent_job_id !== null && step < limit; step++) {
+      const parent = job_row.one(this.statement(`SELECT ${job_columns} FROM jobs WHERE id = ?`).get(job.parent_job_id));
+      if (parent === null) break;
+      job = parent;
+    }
+    return job;
   }
 
   // The newest job for a long run, whoever owns it.
@@ -714,7 +739,11 @@ export class Store {
       AND id NOT IN (SELECT job_id FROM builds)
       AND id NOT IN (SELECT value FROM json_each(?))`,
     limits.before_epoch, ...limits.lasting_kinds, limits.kept_per_kind, JSON.stringify([...kept_ids])).changes);
-    if (pruned > 0) this.statement("DELETE FROM job_output WHERE job_id NOT IN (SELECT id FROM jobs)").run();
+    if (pruned > 0) {
+      this.statement("DELETE FROM job_output WHERE job_id NOT IN (SELECT id FROM jobs)").run();
+      // A job whose parent went names no parent rather than one that is gone.
+      this.statement("UPDATE jobs SET parent_job_id = NULL WHERE parent_job_id IS NOT NULL AND parent_job_id NOT IN (SELECT id FROM jobs)").run();
+    }
     return pruned;
   }
 

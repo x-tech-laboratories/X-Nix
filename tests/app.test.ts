@@ -254,6 +254,22 @@ describe("/api/jobs/:id", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("names the job that started it, and lists the jobs it started, as the jobs list names their parents", async () => {
+    const harness = make_deployment();
+    const create = (kind: "update" | "build", parent_job_id: number | null) => harness.store.create_job({
+      deployment_id: "host-deploy", kind, command: "{}", agent: null, run_id: null, trigger: "manual", started_epoch: 1, parent_job_id,
+    });
+    const parent = create("update", null);
+    const child = create("build", parent);
+    const { inject } = await start_app(harness);
+
+    expect((await inject("GET", `/api/jobs/${parent}`)).json()).toMatchObject({
+      parent_job_id: null, children: [{ id: child, deployment_id: "host-deploy", kind: "build", state: "running", trigger: "manual", started_epoch: 1, finished_epoch: null }],
+    });
+    expect((await inject("GET", `/api/jobs/${child}`)).json()).toMatchObject({ parent_job_id: parent, children: [] });
+    expect((await inject("GET", "/api/jobs")).json()).toEqual(expect.arrayContaining([expect.objectContaining({ id: child, parent_job_id: parent })]));
+  });
 });
 
 describe("/api/jobs/:id/force-start", () => {

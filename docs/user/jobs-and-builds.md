@@ -17,12 +17,27 @@ A job's page shows:
 - its **output** as it prints, followed live;
 - what **started** it: a person, a schedule, an automatic switch, a push, a fleet run, a cache check that found
   targets not built (`pending`), or `agent pull`;
+- the job it was **started after**, when another job's end started it, and the jobs it **led to**;
 - what it **asked the agent to do**, and on which host;
 - for a Build or a switch with `build_progress`, **what is building and downloading**: counts of what is done and to
   go, and every derivation nix plans to build as a tree, each under a derivation that needs it, with the paths it
   fetches, each one's status and build phase, and how long it took.
 
 Long jobs keep running if the X-Nix server or the agent restarts, and the page picks them up again.
+
+### Chains of jobs
+
+A job that another job's end started remembers that job, so one chain shows why something ran. An update that changed
+the flake starts the evaluations and cache checks of everything naming it; a check that finds targets not built starts
+Build all (with `build_pending`) and a push retry (with `retry_push`); an automatic switch was started after the
+evaluation, check or Build all that first found the system it switches to; and a switch that builds on another host
+first starts that build. So "why did this host switch at 21:14?" reads back from the switch: the check that found its
+new system, and the update before it.
+
+The Jobs page shows each chain as a tree: a job sits under the job that started it when the page shows both, oldest
+first, and can be folded away. A job whose parent the page does not show, such as a Build all whose check is hidden with
+the evaluations, stays at the top with a link to it. Jobs a person, a schedule, a push or a fleet run started have no
+parent. When pruning deletes a parent, its children stop naming it.
 
 A job keeps up to 16 MiB of output. Past that its middle is cut: the job keeps its first 2 MiB and its last 8 MiB, with
 one line saying where the cut is, so the outcome a switch prints at its end is still read.

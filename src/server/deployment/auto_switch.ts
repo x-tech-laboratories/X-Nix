@@ -68,10 +68,12 @@ export async function launch_auto_switch(d: DeploymentCore, target: string): Pro
   return d.holding_host(() => start_auto_switch(d, target));
 }
 
+// Starts the switch, naming the job that first evaluated to its target as its parent.
 async function start_auto_switch(d: DeploymentCore, target: string): Promise<void> {
   let operation = operation_for(d, "switch");
+  const parent = d.evaluation().target_found_by ?? null;
   // Built elsewhere, the switch builds there first, as any switch does.
-  const waiting = await wait_for_dependencies(d, "switch", operation, "automatic");
+  const waiting = await wait_for_dependencies(d, "switch", operation, "automatic", null, parent);
   if (waiting !== null) {
     const evaluation = d.evaluation();
     evaluation.auto_switch_target = target;
@@ -80,7 +82,7 @@ async function start_auto_switch(d: DeploymentCore, target: string): Promise<voi
   }
   const known = await known_target(d);
   if (known !== null) operation = known_target_operation(d, "switch", known);
-  const launched = await launch(d, "switch", operation, "automatic", false);
+  const launched = await launch(d, "switch", operation, "automatic", false, parent);
   // A host that never answered started nothing, so a later cycle may try again.
   if (launched.unreachable) {
     d.store.add_event(d.id, d.now(), "warning", `Could not start the automatic switch: ${launched.error}`);
@@ -89,7 +91,7 @@ async function start_auto_switch(d: DeploymentCore, target: string): Promise<voi
   const evaluation = d.evaluation();
   evaluation.auto_switch_target = target;
   d.store.save_evaluation(d.id, evaluation);
-  if (launched.job_id === null) record_failed_launch(d, "switch", operation, "automatic", launched.error);
+  if (launched.job_id === null) record_failed_launch(d, "switch", operation, "automatic", launched.error, parent);
   else {
     if (known !== null) d.store.append_output(launched.job_id, known_target_note(known));
     d.store.add_event(d.id, d.now(), "info", "Automatic switch started");
