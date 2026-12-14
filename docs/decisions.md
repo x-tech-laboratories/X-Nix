@@ -145,3 +145,16 @@ The App also pushes an update's new lock, over HTTPS with its installation token
 **Why.** A personal token is tied to a person, never expires or must be renewed by hand, and has to be written into a
 secret file on the right host. An App is scoped to the repositories it is installed on, its tokens last an hour, and
 its private key stays with X-Nix.
+
+## The Jobs page shows every job, each under the job that started it
+
+Decided 2026-12-14 (the user's choice). Replaces hiding evaluations and checks behind **Show evaluations and checks**,
+and leaving a job whose parent the page did not hold at the top with a "from job N" link.
+
+The Jobs page and the job lists on each deployment and flake page always include evaluations and checks. The Jobs
+page also loads every job a listed job descends from, whatever its kind or age, and nests each job under its parent;
+a parent listed only for the jobs under it is dimmed. A tree comes where its newest job would.
+
+**Why.** A job's place in its chain is what says why it ran; a build shown at the top with "from job N" hides that it
+came from a check. Since revisions drive the work, evaluations and checks run once per revision rather than every hour,
+so they no longer crowd out the other jobs.

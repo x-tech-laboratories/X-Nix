@@ -13,7 +13,7 @@ import { duration } from "@x-tech-laboratories/x-app/web/format";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useMemo, useState } from "react";
 import { plan_tree, type PlannedPath, type PlannedState, type PlanRow } from "../../shared/build_plan.ts";
-import { api, type BuildProgress, type FlakeRevision, type Job, type JobLink, type JobWithOutput } from "../api.ts";
+import { api, type BuildProgress, type FlakeRevision, type JobLink, type JobWithOutput, type ListedJob } from "../api.ts";
 import { JobOwner, live, revision_label, run_action, plain_toast } from "./shared.tsx";
 
 // The tabs over the job history: every job, or the finished builds with what they made.
@@ -23,18 +23,18 @@ export function JobsTabs({ active }: { active: "jobs" | "builds" }) {
 
 // ── List ─────────────────────────────────────────────────────────────────────
 
-// Every job, or with a revision only the jobs that work on it, evaluations and checks among them.
-export function JobsView({ show_evaluations, revision = null }: { show_evaluations: boolean; revision?: number | null }) {
-  const query = revision !== null ? `&revision=${revision}` : show_evaluations ? "&evaluations=1" : "";
-  const jobs = use_resource(() => api<Job[]>(`/api/jobs?limit=200${query}`), [query], live);
+// Every job, evaluations and checks among them, or with a revision only the jobs that work on it; each with the jobs it
+// descends from, so it always shows under the job that started it.
+export function JobsView({ revision = null }: { revision?: number | null }) {
+  const query = revision !== null ? `&revision=${revision}` : "&evaluations=1";
+  const jobs = use_resource(() => api<ListedJob[]>(`/api/jobs?limit=200&parents=1${query}`), [query], live);
   return (
     <div className="page">
       <PageHeading title="Jobs" subtitle={revision !== null ? <>
         The jobs of revision {revision}: its evaluations, checks, builds, switches and the update that made it, newest first.{" "}
         <a href={link(["jobs"])}>Show every job</a>
       </> : <>
-        Every update, build, switch, reboot, collection, cache build and push, install and media build, newest first.{" "}
-        <a href={link(["jobs"], { evaluations: show_evaluations ? null : "1" })}>{show_evaluations ? "Hide evaluations and checks" : "Show evaluations and checks"}</a>
+        Every evaluation, update, check, build, switch, reboot, collection, cache build and push, install and media build, newest first.
       </>} />
       <JobsTabs active="jobs" />
       <Section title="History">
@@ -54,13 +54,14 @@ export function JobsView({ show_evaluations, revision = null }: { show_evaluatio
 
 // A job of the list with the jobs it started that the list also holds.
 export interface JobNode {
-  job: Job;
+  job: ListedJob;
   children: JobNode[];
 }
 
 // The jobs as trees of what started what: a job whose parent the list holds sits under it, oldest child first, and
-// every other job stays at the top in the list's own order.
-export function job_tree(jobs: Job[]): JobNode[] {
+// every other job heads a tree, newest activity first: a tree comes where its newest job would, so a chain started long
+// ago by a job the list holds only for context still shows among the jobs it led to.
+export function job_tree(jobs: ListedJob[]): JobNode[] {
   const nodes = new Map(jobs.map((job) => [job.id, { job, children: [] } as JobNode]));
   const roots: JobNode[] = [];
   for (const job of jobs) {
@@ -70,18 +71,22 @@ export function job_tree(jobs: Job[]): JobNode[] {
     else parent.children.push(node);
   }
   for (const node of nodes.values()) node.children.sort((first, second) => first.job.id - second.job.id);
-  return roots;
+  const newest = (node: JobNode): number => Math.max(node.job.id, ...node.children.map(newest));
+  return roots.map((node) => ({ node, newest: newest(node) })).sort((first, second) => second.newest - first.newest).map(({ node }) => node);
 }
 
-// The job history as trees of what started what, each chain open at first; a job started by one the page does not show
+// The job history as trees of what started what, each chain open at first. A job listed only because one below it
+// descends from it, such as a check while checks are hidden, is dimmed; a job whose parent is not on the page at all
 // links to it.
-function JobsTree({ jobs }: { jobs: Job[] }) {
+function JobsTree({ jobs }: { jobs: ListedJob[] }) {
   const rows = useMemo(() => job_tree(jobs), [jobs]);
   const shown = useMemo(() => new Set(jobs.map((job) => job.id)), [jobs]);
   const [expanded, set_expanded] = useState<string[] | true>(true);
   return (
     <DataTable<JobNode> caption="Jobs" rows={rows} row_key={(row) => String(row.job.id)} get_children={(row) => (row.children.length > 0 ? row.children : undefined)}
-      expanded={expanded} on_expanded_change={set_expanded} columns={[
+      expanded={expanded} on_expanded_change={set_expanded}
+      row_style={({ job }) => (job.context ? { opacity: 0.6 } : undefined)}
+      row_title={({ job }) => (job.context ? "Shown because a job below it descends from it" : undefined)} columns={[
         { label: "Job", cell: ({ job }) => <>
           <a href={link(["jobs", String(job.id)])}>{job.kind}</a>
           {job.parent_job_id !== null && !shown.has(job.parent_job_id) && <> <a className="muted small" href={link(["jobs", String(job.parent_job_id)])}>from job {job.parent_job_id}</a></>}

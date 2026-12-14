@@ -275,12 +275,14 @@ export const nix_api = route_table({
     route: "GET /api/jobs",
     description:
       "Lists jobs, newest first: builds, switches, updates and every other command run, with how each ended, and parent_job_id, the job whose end started it. " +
-      "evaluations 1 includes flake evaluations; revision, an id from list_flake_revisions, lists only that revision's jobs, evaluations and checks among them.",
+      "evaluations 1 includes flake evaluations; revision, an id from list_flake_revisions, lists only that revision's jobs, evaluations and checks among them; " +
+      "parents 1 adds every job a listed job descends from that the list leaves out, marked context, so each job can be shown under the one that started it.",
     params: [
       { name: "revision", schema: whole, optional: true },
       { name: "deployment", schema: any_text, optional: true },
       { name: "kind", schema: any_text, optional: true },
       { name: "evaluations", schema: one_of(["1"]), optional: true },
+      { name: "parents", schema: one_of(["1"]), optional: true },
       { name: "since", schema: epoch, optional: true },
       { name: "limit", schema: whole, optional: true },
     ],

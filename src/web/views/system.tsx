@@ -34,7 +34,7 @@ export interface SystemData {
 export async function load_system(deployment: Deployment): Promise<SystemData> {
   const id = encodeURIComponent(deployment.id);
   const [jobs, events, evaluations, target, deployments] = await Promise.all([
-    api<Job[]>(`/api/jobs?deployment=${id}&limit=10`),
+    api<Job[]>(`/api/jobs?deployment=${id}&evaluations=1&limit=10`),
     api<EventRow[]>(`/api/deployments/${id}/events`),
     api<DeploymentEvaluations>(`/api/deployments/${id}/evaluations?limit=10`).catch(() => null),
     api<DeploymentTarget>(`/api/deployments/${id}/target`).catch(() => null),
