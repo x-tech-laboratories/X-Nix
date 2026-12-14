@@ -28,14 +28,14 @@ describe("the Jobs list", () => {
     expect(calls.map((call) => call.url)).toEqual(["/api/jobs?limit=200&parents=1&revision=5"]);
     expect(text_of(html)).toContain("The jobs of revision 5");
     expect(text_of(html)).toContain("Job ID For");
-    expect(text_of(html)).toContain("eval 7 orbit");
+    expect(text_of(html)).toContain("eval 7 Deployment orbit");
     expect(text_of(html)).toContain("Show every job");
   });
 
   it("lists every job with its owner, evaluations and checks among them, with the jobs each descends from", async () => {
     const calls = serve({ "/api/jobs": [job(3, { kind: "switch", deployment_id: "tide", progress: "activating" })] });
     const html = await render_loaded(<JobsView />);
-    expect(text_of(html)).toContain("switch 3 tide");
+    expect(text_of(html)).toContain("switch 3 Deployment tide");
     expect(text_of(html)).not.toContain("evaluations and checks");
     expect(html).toContain("href=\"#/deployments/tide\"");
     expect(calls.map((call) => call.url)).toEqual(["/api/jobs?limit=200&parents=1&evaluations=1"]);
@@ -54,6 +54,28 @@ describe("the Jobs list", () => {
     expect([...order].sort((first, second) => first - second)).toEqual(order);
     expect(text).not.toContain("from job");
     expect(html).toContain("Shown because a job below it descends from it");
+  });
+
+  it("names what each job is for: its owner's kind and name, then the target it acts on, each linking to its page", async () => {
+    serve({ "/api/jobs": [
+      job(21, { kind: "update", deployment_id: "infra", for: { kind: "flake", name: "Infra", target_deployment: null } }),
+      job(22, { kind: "build-target", deployment_id: "main", target: "web-1", for: { kind: "cache", name: "Main", target_deployment: { id: "web-1", name: "Web 1" } } }),
+      job(23, { kind: "push", deployment_id: "main", target: "kernel" }),
+      job(24, { kind: "reboot", deployment_id: "host:tide" }),
+      job(25, { kind: "install", deployment_id: "tide" }),
+    ] });
+    const html = await render_loaded(<JobsView />);
+    const text = text_of(html);
+    expect(text).toContain("update 21 Flake Infra");
+    expect(text).toContain("build-target 22 Cache Main › web-1");
+    expect(text).toContain("push 23 Cache main › kernel");
+    expect(text).toContain("reboot 24 Host tide");
+    expect(text).toContain("install 25 Provision tide");
+    expect(html).toContain("href=\"#/flakes/infra\"");
+    expect(html).toContain("href=\"#/cache/main\"");
+    expect(html).toContain("href=\"#/deployments/web-1\"");
+    expect(html).toContain("href=\"#/hosts/tide\"");
+    expect(html).toContain("href=\"#/provision\"");
   });
 
   it("nests each job under the job that started it when the page shows both, and links to a parent it does not show", async () => {
@@ -166,12 +188,20 @@ describe("one job", () => {
   it("names the job that started it and lists the jobs it led to", async () => {
     serve({ "/api/jobs/15": with_output(15, "", {
       kind: "check", deployment_id: "fleet", parent_job_id: 11,
-      children: [{ id: 16, deployment_id: "fleet", kind: "build-all", state: "running", trigger: "pending", started_epoch: now - 60, finished_epoch: null }],
+      children: [
+        { id: 16, deployment_id: "fleet", kind: "build-all", state: "running", trigger: "pending", started_epoch: now - 60, finished_epoch: null, target: null },
+        { id: 17, deployment_id: "fleet", kind: "build-target", state: "failed", trigger: "pending", started_epoch: now - 60, finished_epoch: now, target: "tide",
+          for: { kind: "cache", name: "Fleet", target_deployment: { id: "tide", name: "Tide" } } },
+      ],
+      for: { kind: "cache", name: "Fleet", target_deployment: null },
     }) });
     const html = await render_loaded(<JobView id={15} />);
     const text = text_of(html);
     expect(text).toContain("Started after job 11");
     expect(text).toContain("Led to");
+    expect(text).toContain("For Cache Fleet");
+    expect(text).toContain("build-target #17 for Cache Fleet › tide");
+    expect(html).toContain("href=\"#/deployments/tide\"");
     expect(text).toContain("build-all #16");
     expect(text).toContain("pending");
     expect(html).toContain("href=\"#/jobs/11\"");

@@ -12,7 +12,7 @@ import { size, size_change } from "@x-tech-laboratories/x-app/web/format";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useState, type ReactNode } from "react";
 import {
-  api, changes, type ActionOutcome, type ActionView, type ClosureDiff, type Deployment, type DiffOutcome, type Job, type Message, type PackageChange,
+  api, changes, type ActionOutcome, type ActionView, type ClosureDiff, type Deployment, type DiffOutcome, type Job, type JobFor, type Message, type PackageChange,
 } from "../api.ts";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 
@@ -225,11 +225,46 @@ export function job_owner_link(job: Pick<Job, "kind" | "deployment_id">): string
   return link([cache_job_kinds.has(job.kind) ? "cache" : "deployments", job.deployment_id]);
 }
 
-// The page a job's owner is shown on, linked under its id.
-export function JobOwner({ job }: { job: Pick<Job, "kind" | "deployment_id"> }) {
-  return <a href={job_owner_link(job)}>{job.deployment_id}</a>;
+// A job as far as naming what it is for goes: its owner's id and kind, and the target and owner the server adds.
+type OwnedJob = Pick<Job, "kind" | "deployment_id"> & Partial<Pick<Job, "target" | "for">>;
+
+const owner_words: Record<JobFor["kind"], string> = { deployment: "Deployment", cache: "Cache", flake: "Flake", host: "Host", provision: "Provision" };
+
+// What a job is for: as the server names it, else told from its owner's id and its kind, named by that id.
+export function job_owner(job: OwnedJob): JobFor {
+  if (job.for !== undefined) return job.for;
+  const id = job.deployment_id;
+  if (provision_job_kinds.has(job.kind)) return { kind: "provision", name: id, target_deployment: null };
+  if (id.startsWith("host:")) return { kind: "host", name: id.slice("host:".length), target_deployment: null };
+  return { kind: job.kind === "update" ? "flake" : cache_job_kinds.has(job.kind) ? "cache" : "deployment", name: id, target_deployment: null };
 }
 
+// What a job is for as one line of text, such as "Cache main › web-1", which its column sorts and filters by.
+export function job_owner_text(job: OwnedJob): string {
+  const owner = job_owner(job);
+  return `${owner_words[owner.kind]} ${owner.name}${job.target ? ` › ${job.target}` : ""}`;
+}
+
+// What a job is for: its owner's kind and name, linking to the owner's page, then the target it acts on, linking to the
+// deployment whose configuration it is when the server names one.
+export function JobOwner({ job }: { job: OwnedJob }) {
+  const owner = job_owner(job);
+  return <span className="job-owner">
+    <span className="muted">{owner_words[owner.kind]}</span> <a href={job_owner_link(job)}>{owner.name}</a>
+    {job.target && <> › <JobTarget job={job} /></>}
+  </span>;
+}
+
+// The one target a job acts on, linking to the deployment whose configuration it is when the server names one.
+export function JobTarget({ job }: { job: OwnedJob }) {
+  const deployment = job_owner(job).target_deployment;
+  if (!job.target) return null;
+  return deployment === null ? <span>{job.target}</span> : <a href={link(["deployments", deployment.id])} title={deployment.name}>{job.target}</a>;
+}
+
+// A job history; on an owner's own page, where the owner goes without saying, only the target each job acts on.
 export function JobsTable({ jobs, show_deployment }: { jobs: Job[]; show_deployment: boolean }) {
-  return <SharedJobsTable jobs={jobs} job_href={(job) => link(["jobs", String(job.id)])} owner={show_deployment ? (job) => <JobOwner job={job} /> : undefined} />;
+  const owner = show_deployment ? (job: Job) => <JobOwner job={job} />
+    : jobs.some((job) => job.target) ? (job: Job) => (job.target ? <JobTarget job={job} /> : "—") : undefined;
+  return <SharedJobsTable jobs={jobs} job_href={(job) => link(["jobs", String(job.id)])} owner={owner} />;
 }

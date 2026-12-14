@@ -17,7 +17,7 @@ export type { Boot, BootEntry, BuildProduct, Generation, Profile } from "../shar
 export type {
   ActionOutcome, ActionView, AgentEntry, BuildAllOutcome, BuildRecord, BuildsAnswer, CacheReading, CacheServerReading, CacheStorage, ClosureDiff, ClosurePath,
   ClosureTree, Collection, DiffOutcome, EventLevel, EventRow, Evaluation, FleetFreeze, GithubAppView as GithubApp, FleetHost, FleetHostState, FleetRunState, FlakeReading, GenerationSize,
-  HostReading, InstallRecord, InstallView, Job, JobKind, JobLink, JobState, LockedInput, MediaView, Message, Metric, PackageChange, ProvisionedAgentView as ProvisionedAgent,
+  HostReading, InstallRecord, InstallView, Job, JobFor, JobKind, JobLink, JobState, LockedInput, MediaView, Message, Metric, PackageChange, ProvisionedAgentView as ProvisionedAgent,
   HeadWatchView as HeadWatch, InputHeadView as InputHead, Reading, Sample, Status, StoreReading, TargetRow, UpdateOutcome,
   AgentRunView as AgentRun, CacheView as Cache, DeploymentView as Deployment, FlakeView as Flake, HealthAnswer as Health, HostView as Host,
   JobWithOutputFrom as JobWithOutput, ProvisioningView as Provisioning, FlakeRevision, FlakeRevisionView, RevisionSource, DeploymentEvaluations, RevisionEvaluationView, DeploymentTarget, SystemBuild, CacheEntry, CacheEntryView,

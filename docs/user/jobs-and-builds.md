@@ -10,11 +10,19 @@ Everything X-Nix runs on a machine that takes time is a job: an evaluation, Upda
 Garbage, a cache check, an install. The Jobs page lists them newest first; evaluations and cache checks, which run every
 hour, are hidden unless you ask for them.
 
+Each job's **For** names what it is for: its owner's kind and name, each linking to its page, such as **Flake infra**
+for an update, **Deployment web-1** for a deployment's Build or switch, **Host tide** for a host's reboot or
+collection, and **Provision** for an install or media build. A job that acts on one of its owner's targets names that
+target after it: **Cache main › web-1** for a cache's Build or Push of `web-1`, each Build of a Build all among them,
+with `web-1` linking to the deployment whose configuration it is when the cache serves one. The column sorts and
+filters by that text. On an owner's own page, its jobs list shows only the target each one acts on.
+
 ![A switch job, with the derivations it builds as a tree](/assets/screenshots/job.png)
 
 A job's page shows:
 
 - its **output** as it prints, followed live;
+- what it is **for**, as the Jobs list names it;
 - what **started** it: a person, a schedule, an automatic switch, a push, a fleet run, a cache check that found
   targets not built (`pending`), or `agent pull`;
 - the job it was **started after**, when another job's end started it, and the jobs it **led to**;
@@ -34,9 +42,8 @@ Build per target it lacks, each under it; an automatic switch was started after 
 first found the system it switches to; and a switch that builds on another host first starts that build. So "why did this host switch at 21:14?" reads back from the switch: the check that found its
 new system, and the update before it.
 
-The Jobs page shows each chain as a tree: a job sits under the job that started it when the page shows both, oldest
-first, and can be folded away. A job whose parent the page does not show, such as a push whose check is hidden with
-the evaluations, stays at the top with a link to it. Jobs a person, a schedule, a push or a fleet run started have no
+The Jobs page shows each chain as a tree: a job sits under the job that started it, oldest first, and can be folded
+away; a parent the list would leave out, such as an older check, is loaded too and dimmed. Jobs a person, a schedule, a push or a fleet run started have no
 parent. When pruning deletes a parent, its children stop naming it.
 
 A job keeps up to 16 MiB of output. Past that its middle is cut: the job keeps its first 2 MiB and its last 8 MiB, with

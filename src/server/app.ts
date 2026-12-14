@@ -10,6 +10,7 @@ import { metrics_content_type, render_metrics } from "@x-tech-laboratories/x-app
 
 import { agent_gone_epoch, agent_statuses, server_key_view, type Hub } from "./agents/hub.ts";
 import { started_by } from "./auth.ts";
+import { with_job_for } from "./job_for.ts";
 import { download_refusal, locate_product, product_stream } from "./builds.ts";
 import type { Cache } from "./cache.ts";
 import { type DeploymentSettings, type TimeOfDay } from "./config.ts";
@@ -778,11 +779,11 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
       since_epoch: since,
       revision_id: request.query.revision,
       limit: Math.min(since === undefined ? 500 : 5000, request.query.limit ?? 100),
-    });
+    }).map((job) => with_job_for(poller, job));
     // With parents, each listed job's chain of parents comes too, so the Jobs page can always nest a job under the one
     // that started it, though the filter or the limit left that one out.
     if (request.query.parents !== "1") return jobs;
-    return [...jobs, ...store.job_ancestors(jobs).map((job): ListedJob => ({ ...job, context: true }))];
+    return [...jobs, ...store.job_ancestors(jobs).map((job): ListedJob => ({ ...with_job_for(poller, job), context: true }))];
   });
 
   // A job with its whole output, or with ?from=<characters>&cuts=<count> only what follows the output a page already has,
@@ -790,7 +791,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   serve(app, "get_job", async (request, reply) => {
     const { from = 0, cuts = 0 } = request.query;
     const job = store.job_from(request.params.id, from, cuts);
-    return job ?? reply.code(404).send({ error: "No such job" });
+    return job === null ? reply.code(404).send({ error: "No such job" }) : with_job_for(poller, job);
   });
 
   // Stops a running job's processes on its host; its owner finishes it as stopped on its next cycle.

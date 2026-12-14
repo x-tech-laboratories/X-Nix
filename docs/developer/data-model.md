@@ -66,6 +66,13 @@ until it starts; its children carry the runs.
 Besides `jobs_by_revision` (below), four indexes: `jobs_by_deployment (deployment_id, id)` for each owner's history, `jobs_by_run (run_id)` for a run's
 job, a partial index on running jobs, which every cycle asks for, and `jobs_by_parent` on `parent_job_id`.
 
+`target` is the one target of its owner the job acts on, null for a job that acts on its owner as a whole: the
+configuration or installable a cache's Build (`build-target`, each Build of a Build all among them) or Push builds or
+pushes, set at its launch (`LaunchRequest.target`). Jobs answered by `GET /api/jobs` and `GET /api/jobs/:id`, and the
+children a job lists, carry `for` (`job_for.ts`), which is not stored: the owner's kind (`deployment`, `cache`,
+`flake`, `host` or `provision`), its display name as configured now, and for a cache job's target the deployment the
+cache serves whose configuration it is. A fleet run's Build or switch is owned by its deployment, so it needs no target.
+
 `revision_id` is the flake revision (`flake_revisions.id`) the job works on, null when none is known: an evaluation
 names the revision its metadata read once it ends (`deployment/evaluation.ts`), and so does a cache's check; a Build,
 switch, boot, test, dry activation or closure diff names, at its launch, the revision it is fixed at, the one last

@@ -160,7 +160,7 @@ describe("build all", () => {
     expect(build_of(harness, "kernel")).toBeUndefined();
     const beta_run = defined(build_of(harness, "Beta"), "Beta's Build");
     const beta_job = defined(harness.store.child_jobs(parent)[0], "Beta's job");
-    expect(beta_job).toMatchObject({ kind: "build-target", parent_job_id: parent, trigger: "manual" });
+    expect(beta_job).toMatchObject({ kind: "build-target", parent_job_id: parent, trigger: "manual", target: "Beta" });
 
     harness.agent.end(beta_run, "error: builder failed\n", 1);
     await harness.cache.cycle();
@@ -250,7 +250,7 @@ describe("build all", () => {
     const started = await harness.cache.build_all();
     harness.agent.start_error = null;
     const [failed] = harness.store.child_jobs(started.job_id!);
-    expect(failed).toMatchObject({ kind: "build-target", state: "failed", parent_job_id: started.job_id });
+    expect(failed).toMatchObject({ kind: "build-target", state: "failed", parent_job_id: started.job_id, target: "Alpha" });
     await harness.cache.cycle();
     harness.agent.end(defined(build_of(harness, "kernel"), "kernel's Build"), built("kernel", kernel, 1), 0);
     await harness.cache.cycle();

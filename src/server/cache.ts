@@ -691,7 +691,9 @@ export class Cache {
     const noun = kind === "collect" ? "garbage collection" : kind;
     // A check names the revision it reads once it has read it; a collection works on no revision.
     const revision_id = kind === "check" || kind === "collect" ? null : this.checked_revision_id();
-    const launched = await launch_job(this.store, this.agents, this.now, { owner: this.id, kind, noun, agent, operation, trigger, wake, parent_job_id, revision_id });
+    // A Build or Push names the target it acts on, so its job says which of the cache's targets it is for.
+    const target = kind === "build-target" || kind === "push" ? target_name(operation) : null;
+    const launched = await launch_job(this.store, this.agents, this.now, { owner: this.id, kind, noun, agent, operation, trigger, wake, parent_job_id, revision_id, target });
     if (launched.job_id !== null && kind === "build-target") this.note_builds(launched.job_id, operation, agent);
     return launched;
   }
@@ -785,7 +787,7 @@ export class Cache {
       if (launched.unreachable) continue;
       if (launched.job_id === null) {
         record_failed_job(this.store, this.now, {
-          owner: this.id, kind: "build-target", noun: `build of ${name}`, agent, operation, trigger: parent.trigger, parent_job_id: parent.id, revision_id: this.checked_revision_id(),
+          owner: this.id, kind: "build-target", noun: `build of ${name}`, agent, operation, trigger: parent.trigger, parent_job_id: parent.id, revision_id: this.checked_revision_id(), target: name,
         }, launched.error);
         this.store.append_output(parent.id, `${name}: could not start its Build: ${launched.error}\n`);
         continue;
@@ -835,8 +837,9 @@ function target_name(operation: Operation): string | null {
   return (innermost(operation) as { target?: { name?: unknown } }).target?.name as string | undefined ?? null;
 }
 
-// The target a job of a cache builds or pushes, read from its operation.
+// The target a job of a cache builds or pushes: the one it names, else the one its operation names.
 function target_name_of(job: Job): string | null {
+  if (job.target !== null) return job.target;
   try {
     return target_name(JSON.parse(job.command) as Operation);
   } catch {

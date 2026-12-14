@@ -161,9 +161,11 @@ describe("chains of jobs", () => {
     expect(store.job(build_all)?.parent_job_id).toBe(check);
     expect(store.child_jobs(check).map((job) => job.id)).toEqual([build_all, push]);
     expect(store.job_from(check, 0, 0)?.children).toEqual([
-      { id: build_all, deployment_id: "web", kind: "build-all", state: "running", trigger: "manual", started_epoch: now, finished_epoch: null },
-      { id: push, deployment_id: "web", kind: "push", state: "running", trigger: "manual", started_epoch: now, finished_epoch: null },
+      { id: build_all, deployment_id: "web", kind: "build-all", state: "running", trigger: "manual", started_epoch: now, finished_epoch: null, target: null },
+      { id: push, deployment_id: "web", kind: "push", state: "running", trigger: "manual", started_epoch: now, finished_epoch: null, target: null },
     ]);
+    const named = store.create_job({ deployment_id: "web", kind: "push", command: "{}", agent: null, run_id: null, trigger: "manual", started_epoch: now, target: "tide" });
+    expect(store.job(named)?.target).toBe("tide");
     expect(store.chain_root(push)?.id).toBe(update);
     expect(store.chain_root(update)?.id).toBe(update);
     expect(store.chain_root(push, 1)?.id).toBe(check);

@@ -158,6 +158,7 @@ a parent listed only for the jobs under it is dimmed. A tree comes where its new
 **Why.** A job's place in its chain is what says why it ran; a build shown at the top with "from job N" hides that it
 came from a check. Since revisions drive the work, evaluations and checks run once per revision rather than every hour,
 so they no longer crowd out the other jobs.
+
 ## Build all is a parent of one Build per target
 
 Decided 2026-12-14 (the user's choice). Replaces Build all as one job that evaluated every target with nix-eval-jobs and

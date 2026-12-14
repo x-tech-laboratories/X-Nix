@@ -76,7 +76,7 @@ describe("one cache", () => {
           metrics: [{ name: "attic_storage_bytes", value: 5 * 2 ** 30 }, { name: "attic_requests_total", value: 12345 }],
         },
       }),
-      "/api/jobs": [job(51, { kind: "build-all", deployment_id: "main" })],
+      "/api/jobs": [job(51, { kind: "build-all", deployment_id: "main" }), job(52, { kind: "build-target", deployment_id: "main", parent_job_id: 51, target: "orbit" })],
       "/api/caches/main/events": [{ id: 1, deployment_id: "main", epoch: now, level: "info", message: "Checked 3 targets" }],
       "/api/samples": [{ owner_id: "main", metric: "cache_size_bytes", epoch: now - 86400, value: 4 * 2 ** 30 }],
     });
@@ -99,6 +99,7 @@ describe("one cache", () => {
     expect(text).toContain("not healthy");
     expect(text).toContain("attic_requests_total 12,345");
     expect(text).toContain("Last build all job #50");
+    expect(text).toContain("build-target #52 orbit");
     expect(text).toContain("orbit Built 90s job #52");
     expect(html).toContain('href="#/jobs/52"');
     expect(text).toContain("tide Evaluation failed — —");

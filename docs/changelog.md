@@ -37,6 +37,7 @@ version.
 - feat(update): look after a self-merging update pull request each cycle, bringing it up to date with its base, or closing it once it fails and updating afresh after interval
 - feat(update): set a pull_request update's pull request to merge itself, by merge_pull_request's method, once its required checks pass
 - feat(cache): run Build all as a parent job of one Build per target, skipping a target the cache holds already and building the rest one at a time on each host, so a failing target fails only its own Build while the others build and push, each judged on its own by a newer revision, and stopping Build all stops its Builds
+- feat(jobs): name what each job is for, its owner's kind and name and the one target it acts on, such as Cache main › web-1 for a cache's Build of web-1 linking to its deployment, on the Jobs list, a job's page and the jobs it led to
 
 ### 2026-12-13
 

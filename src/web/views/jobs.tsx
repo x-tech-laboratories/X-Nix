@@ -14,7 +14,7 @@ import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useMemo, useState } from "react";
 import { plan_tree, type PlannedPath, type PlannedState, type PlanRow } from "../../shared/build_plan.ts";
 import { api, type BuildProgress, type FlakeRevision, type JobLink, type JobWithOutput, type ListedJob } from "../api.ts";
-import { JobOwner, live, revision_label, run_action, plain_toast } from "./shared.tsx";
+import { JobOwner, job_owner_text, live, revision_label, run_action, plain_toast } from "./shared.tsx";
 
 // The tabs over the job history: every job, or the finished builds with what they made.
 export function JobsTabs({ active }: { active: "jobs" | "builds" }) {
@@ -92,7 +92,7 @@ function JobsTree({ jobs }: { jobs: ListedJob[] }) {
           {job.parent_job_id !== null && !shown.has(job.parent_job_id) && <> <a className="muted small" href={link(["jobs", String(job.parent_job_id)])}>from job {job.parent_job_id}</a></>}
         </>, text: ({ job }) => job.kind },
         { label: "ID", cell: ({ job }) => <a href={link(["jobs", String(job.id)])}>{job.id}</a>, text: ({ job }) => String(job.id), sort: ({ job }) => job.id },
-        { label: "For", cell: ({ job }) => <JobOwner job={job} /> },
+        { label: "For", cell: ({ job }) => <JobOwner job={job} />, text: ({ job }) => job_owner_text(job) },
         { label: "State", cell: ({ job }) => <JobBadge state={job.state} />, text: ({ job }) => job.state },
         { label: "Started", cell: ({ job }) => <Age epoch={job.started_epoch} />, sort: ({ job }) => job.started_epoch },
         { label: "By", cell: ({ job }) => job.trigger },
