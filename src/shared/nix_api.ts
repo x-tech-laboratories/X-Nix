@@ -130,7 +130,7 @@ export const nix_api = route_table({
     route: "POST /api/deployments/:id/switch-attempts/clear",
     description:
       "Forgets the automatic switch's failed or undone attempts at the target's system, so X-Nix switches the host to it automatically again, " +
-      "as after a newer revision with another system; three such attempts latch the automatic switch until this, a switch a person starts, or a new target.",
+      "as after a newer revision with another system; three such attempts lock the automatic switch until this, a switch a person starts, or a new target.",
     params: [deployment],
   },
   diff_deployment: {

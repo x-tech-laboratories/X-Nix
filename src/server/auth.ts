@@ -1,7 +1,7 @@
 // Who may use X-Nix's own routes, on the base app's sign-in: the users in the accounts file are admins, others are
 // added under Settings → Users. A viewer reads everything but downloads. An operator also runs the day-to-day actions:
 // refreshing, updating flakes, building, switching, rolling back, rebooting, waking, stopping jobs and fleet runs.
-// Downloads, provisioning, pinning a deployment, clearing the latch of its automatic switch, freezing the fleet and everything the base app keeps to its highest
+// Downloads, provisioning, pinning a deployment, clearing the lock of its automatic switch, freezing the fleet and everything the base app keeps to its highest
 // role, such as users, tokens and settings, need an admin. The base app's own paths, such as MCP and the calls, follow
 // its rules.
 

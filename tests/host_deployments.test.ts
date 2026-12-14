@@ -331,7 +331,7 @@ describe("what holds the switch of a host behind", () => {
     expect(automatic_switch(other)).toBeNull();
   });
 
-  it("tries an automatic switch that rolled back again after retry_interval, doubling, and latches after the third attempt", async () => {
+  it("tries an automatic switch that rolled back again after retry_interval, doubling, and locks after the third attempt", async () => {
     const start = clock.now;
     const harness = await behind({ auto_switch_after: "0", magic_rollback: true });
     const interval = harness.deployment.settings.retry_interval;
@@ -351,7 +351,7 @@ describe("what holds the switch of a host behind", () => {
     expect(harness.store.host_deployments(harness.deployment.id).find((row) => row.job_id === first.id)).toMatchObject({ state: "rolled_back" });
     expect(switches()).toHaveLength(1);
     expect(messages_of(harness)).toContain(`Switching automatically again in ${interval / 60} minutes: the automatic switch #${first.id} rolled back`);
-    expect(harness.deployment.target().host?.attempts).toMatchObject({ count: 1, limit: 3, latched: false, last_job_id: first.id, last_state: "rolled_back" });
+    expect(harness.deployment.target().host?.attempts).toMatchObject({ count: 1, limit: 3, locked: false, last_job_id: first.id, last_state: "rolled_back" });
     expect(next_deadline(harness.deployment)).toBe(harness.deployment.target().host!.attempts!.retry_epoch);
 
     clock.now += interval;
@@ -370,9 +370,9 @@ describe("what holds the switch of a host behind", () => {
     clock.now += 86400;
     await cycle(harness);
     expect(switches()).toHaveLength(3);
-    expect(messages_of(harness).find((text) => text.startsWith("Not switching automatically: latched after 3 automatic switches to this system"))).toBeDefined();
-    expect(harness.deployment.target().host).toMatchObject({ switch: { state: "held" }, attempts: { count: 3, latched: true, retry_epoch: null } });
-    expect(harness.store.events(harness.deployment.id).filter((event) => event.message.startsWith("Automatic switch latched after 3"))).toHaveLength(1);
+    expect(messages_of(harness).find((text) => text.startsWith("Not switching automatically: locked after 3 automatic switches to this system"))).toBeDefined();
+    expect(harness.deployment.target().host).toMatchObject({ switch: { state: "held" }, attempts: { count: 3, locked: true, retry_epoch: null } });
+    expect(harness.store.events(harness.deployment.id).filter((event) => event.message.startsWith("Automatic switch locked after 3"))).toHaveLength(1);
     expect(harness.deployment.evaluation().switch_failure?.revision).toBe(commit("b"));
     expect(next_deadline(harness.deployment)).toBeNull();
 
@@ -395,9 +395,9 @@ describe("what holds the switch of a host behind", () => {
       await cycle(harness);
     }
     expect(harness.store.jobs({ kind: "switch" })).toHaveLength(3);
-    expect(harness.deployment.target().host?.attempts?.latched).toBe(true);
+    expect(harness.deployment.target().host?.attempts?.locked).toBe(true);
 
-    // A switch a person starts lifts the latch: the next automatic switch is due once it ended.
+    // A switch a person starts lifts the lock: the next automatic switch is due once it ended.
     await harness.deployment.act("switch");
     harness.agent.end(harness.agent.last_run('"kind":"switch"')!, "", 1);
     await cycle(harness);

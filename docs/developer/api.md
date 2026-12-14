@@ -92,7 +92,7 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | `POST /api/deployments/:id/refresh`            | Runs the cycle now with a forced evaluation.                    |
 | `POST /api/deployments/:id/actions/:action`    | `build`, `switch`, `boot`, `test`, `dry-activate` or `reboot`.  |
 | `POST /api/deployments/:id/pin`                | `{ pin }` to pin, `{ pin: null }` to follow the head, `{ reset: true }` for the settings' pin. |
-| `POST /api/deployments/:id/switch-attempts/clear` | Admin. Forgets the automatic switch's attempts at the target's system, lifting its latch. |
+| `POST /api/deployments/:id/switch-attempts/clear` | Admin. Forgets the automatic switch's attempts at the target's system, lifting its lock. |
 | `POST /api/deployments/:id/diff`               | `{ force? }`: compares the running and target closures.         |
 | `GET /api/deployments/:id/generations`         | The system profile's generations.                               |
 | `GET /api/deployments/:id/generations/sizes`   | Each generation's closure size.                                 |

@@ -10,7 +10,7 @@ export const now = Math.floor(Date.now() / 1000);
 export function job(id: number, values: Partial<Job> = {}): Job {
   return {
     id, deployment_id: "orbit", kind: "build", command: "nixos-rebuild build", agent: null, run_id: null, state: "succeeded", exit_code: 0, error: null,
-    progress: null, live: null, output_offset: 0, output_length: 0, output_cuts: 0, trigger: "person", started_epoch: now - 600, finished_epoch: now - 300,
+    progress: null, live: null, output_offset: 0, output_length: 0, output_cuts: 0, trigger: "admin", started_epoch: now - 600, finished_epoch: now - 300,
     frozen_by: null, parent_job_id: null, revision_id: null, ...values,
   };
 }

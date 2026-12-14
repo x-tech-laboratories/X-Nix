@@ -73,7 +73,7 @@ switch shows on the host's Target system section as waiting, with the stage it w
 
 While it waits, its page says "Not switching automatically: …" naming the deployment it waits for, and its history notes
 the hold once per system. When one of those earlier deployments failed to switch to that revision, rolled back, or its automatic switch
-[latched](/user/deployments/#automatic-switch) after three attempts, the later stages hold until a newer revision
+[locked](/user/deployments/#automatic-switch) after three attempts, the later stages hold until a newer revision
 arrives or a switch there succeeds; a person can still switch any of them.
 Deployments no stage names, those of the first stage, pinned ones, which switch to their pin rather than to the
 revision the earlier stages follow, and local checkouts such as `/etc/nixos`, which each host holds

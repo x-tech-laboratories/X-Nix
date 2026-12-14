@@ -58,7 +58,7 @@ const landing_kinds = new Set(["build", "build-target", "build-all"]);
 // The older revision a deployment that switches automatically targets before the newest, because a build of its
 // system was let run to its end once newer revisions had kept superseding builds for max_supersede_delay (see
 // supersede.ts): the deployment's evaluation of that revision succeeded, the kept build makes its system and has not
-// failed, and the host is neither at that revision or a later one nor has its automatic switch to it latched after failing (switch_retries.ts). Null when
+// failed, and the host is neither at that revision or a later one nor has its automatic switch to it locked after failing (switch_retries.ts). Null when
 // none, which is always so for a flake that moves slower than it builds.
 export function landing_revision(d: DeploymentCore, latest: FlakeRevision): FlakeRevision | null {
   if (!d.settings.auto_switch || d.settings.flake_id === null || latest.position === null) return null;
@@ -74,7 +74,7 @@ export function landing_revision(d: DeploymentCore, latest: FlakeRevision): Flak
     if (row?.state !== "succeeded" || row.out_path === null || row.out_path === current) return [];
     const builds = d.store.system_builds_of_job(chain.kept_job_id).filter((build) => build.out_path === row.out_path);
     if (!builds.some((build) => build.state !== "failed")) return [];
-    if (switch_attempts(d, d.evaluation(), row.out_path).latched) return [];
+    if (switch_attempts(d, d.evaluation(), row.out_path).locked) return [];
     return [kept];
   });
   return landings.sort((first, second) => second.position! - first.position!)[0] ?? null;

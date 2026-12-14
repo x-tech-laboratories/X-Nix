@@ -6,7 +6,7 @@
 //   - the waiting automatic switch's auto_switch_after runs out, counted from when its system became available;
 //   - the next maintenance window opens, while the waiting switch is held outside them;
 //   - the waiting switch tries its system again after an automatic switch to it failed or was undone, retry_interval
-//     doubled after each attempt, until it latches (switch_retries.ts);
+//     doubled after each attempt, until it locks (switch_retries.ts);
 //   - an earlier fleet stage's soak at the waiting switch's revision runs out (auto_switch_staged); what else an
 //     earlier stage changes (its switch, its failure) is an event (events.ts);
 //   - a failed evaluation of the target revision is tried again;

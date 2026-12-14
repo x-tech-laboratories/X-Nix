@@ -96,11 +96,11 @@ whenever its running system, one X-Nix saw the flake build, differs from what th
 An automatic switch to a system that failed or rolled back (its health checks or magic rollback undid it) is tried
 again, and so is one a person undid by switching or rolling the host back to another system by hand. Each retry waits
 `retry_interval` (15 minutes by default), doubled after each attempt, so the second waits twice as long and the third
-four times. After the third attempt the switch **latches**: X-Nix does not switch the host to that system by itself
+four times. After the third attempt the switch **locks**: X-Nix does not switch the host to that system by itself
 again until a newer revision names another system, a person or a fleet run switches the host, or an admin presses
 **Clear** on the host's System tab. A switch a newer revision superseded is not an attempt. Under **Target system** the
-page shows the attempts so far, how the last one ended and why, and when the next is due or that the switch is latched.
-A latched switch counts as a failed switch for later [fleet stages](/user/fleet/#staged-automatic-switches). While the agent that builds or switches the system is not connected
+page shows the attempts so far, how the last one ended and why, and when the next is due or that the switch is locked.
+A locked switch counts as a failed switch for later [fleet stages](/user/fleet/#staged-automatic-switches). While the agent that builds or switches the system is not connected
 and its host cannot be woken, it waits and says so, and switches once the agent is back. It never starts while another
 job of the deployment runs.
 
