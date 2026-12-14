@@ -15,7 +15,7 @@ export { LoginNeeded };
 export type { ActionId, CacheActionId, FleetActionId, HostActionId, MediaFormat } from "../shared/action_ids.ts";
 export type { Boot, BootEntry, BuildProduct, Generation, Profile } from "../shared/facts.ts";
 export type {
-  ActionOutcome, ActionView, AgentEntry, BuildAllOutcome, BuildRecord, BuildsAnswer, CacheReading, CacheServerReading, ClosureDiff, ClosurePath,
+  ActionOutcome, ActionView, AgentEntry, BuildAllOutcome, BuildRecord, BuildsAnswer, CacheReading, CacheServerReading, CacheStorage, ClosureDiff, ClosurePath,
   ClosureTree, Collection, DiffOutcome, EventLevel, EventRow, Evaluation, FleetFreeze, FleetHost, FleetHostState, FleetRunState, FlakeReading, GenerationSize,
   HostReading, InstallRecord, InstallView, Job, JobKind, JobState, LockedInput, MediaView, Message, Metric, PackageChange, ProvisionedAgentView as ProvisionedAgent,
   Reading, Sample, Status, StoreReading, TargetRow, UpdateOutcome,

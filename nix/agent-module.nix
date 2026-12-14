@@ -81,7 +81,7 @@ let
         }
       else
         null;
-    units = lib.optional cfg.collectGarbage.enable gc_unit;
+    units = lib.optional cfg.collectGarbage.enable gc_unit ++ cfg.hostUnits;
   };
 
   gc_unit = "x-nix-gc.service";
@@ -243,6 +243,16 @@ in
         defaultText = literalExpression "config.nix.gc.options, or [ \"--delete-older-than\" \"7d\" ] when it is empty";
         description = "The arguments the unit runs `nix-collect-garbage` with.";
       };
+    };
+
+    hostUnits = mkOption {
+      type = types.listOf (types.strMatching "[A-Za-z0-9@_.-]+[.]service");
+      default = [ ];
+      example = [ "attic-gc.service" ];
+      description = ''
+        Further systemd services of this host the server may start with `systemctl start`, such as a cache's
+        `gc_unit`, each allowed by a sudo rule of its own.
+      '';
     };
 
     runUnits = {
@@ -417,6 +427,7 @@ in
         boot_loader = sudo_allow.boot_loader config;
         post_switch_scripts = lib.attrValues post_switch_scripts;
         gc_unit = if cfg.collectGarbage.enable then gc_unit else null;
+        host_units = cfg.hostUnits;
       })
     ];
 

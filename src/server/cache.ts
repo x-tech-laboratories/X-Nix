@@ -9,6 +9,7 @@
 // whose closure the cache still lacks paths of pushes it again, one target per check, so a failed upload is retried
 // every `interval` until the cache holds it. With `build_pending`, a check that finds targets not built from the flake's
 // revision starts Build all, at most once per revision, so a revision whose build failed waits for the next one.
+// With `gc_unit`, Collect now starts the cache server's garbage collection unit on the cache's first host as a job.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -16,7 +17,9 @@ import { format_duration } from "@x-tech-laboratories/x-app/durations";
 
 import type { AgentPool } from "./agents/agent.ts";
 import { record_builds } from "./builds.ts";
-import { probe_cache_server, type CacheServerReading, type Fetcher } from "./cache_server.ts";
+import {
+  cache_storage_operation, empty_reading, has_storage, parse_storage, probe_cache_server, storage_of, with_storage, type CacheServerReading, type CacheStorage, type Fetcher,
+} from "./cache_server.ts";
 import { level_of_status, type CacheSettings } from "./config.ts";
 import {
   build_all_operation, build_operation, check_operation, not_built, parse_report, push_operation, report_mark, rows_status, target_row, targets, type Report, type TargetRow,
@@ -28,7 +31,7 @@ import { due_slot } from "./schedule.ts";
 import { build_translation, tend_build } from "./live_builds.ts";
 import { note_kept, stop_superseded, Supersessions } from "./supersede.ts";
 import { follow_job, launch_job, type Launched } from "./runs.ts";
-import { last_output_line } from "../shared/text.ts";
+import { clip, last_output_line } from "../shared/text.ts";
 import type { Job, JobKind, JobWithOutput, Store } from "./store.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -53,16 +56,21 @@ export interface CacheOptions {
   fetch?: Fetcher;
 }
 
-const cache_job_kinds: JobKind[] = ["check", "build-target", "build-all", "push"];
+const cache_job_kinds: JobKind[] = ["check", "build-target", "build-all", "push", "collect"];
+
+// The longest the read of the cache server's storage may take.
+const storage_timeout_in_seconds = 60;
 
 const action_kinds: Record<CacheActionId, JobKind> = { build: "build-target", push: "push" };
 
 const action_words: Record<CacheActionId, string> = { build: "Build", push: "Push" };
 
-// What a cache remembers between cycles: the daily Build all slot last handled, and the revision `build_pending` last built.
+// What a cache remembers between cycles: the daily Build all slot last handled, the revision `build_pending` last built,
+// and why the last read of the cache server's storage failed.
 interface CacheMemory {
   scheduled_build?: number;
   pending_build?: string;
+  storage_error?: string | null;
 }
 
 // ── Cache ────────────────────────────────────────────────────────────────────
@@ -129,6 +137,17 @@ export class Cache {
     return this.running_job() === null ? null : "A job is already running for this cache";
   }
 
+  // Why Collect now cannot run now, or null when it can.
+  collect_refusal(): string | null {
+    if (this.settings.gc_unit === null) return "No gc_unit is set, so X-Nix cannot collect this cache's garbage";
+    return this.running_job() === null ? null : "A job is already running for this cache";
+  }
+
+  // The host the cache server's storage is read and collected on: the cache's first host, or the server's own.
+  storage_host(): string | null {
+    return this.settings.hosts[0] ?? null;
+  }
+
   // ── Cycle ────────────────────────────────────────────────────────────────
 
   // Follows the running job, or starts a daily Build all that is due or else a check, and reads the cache server's endpoints beside it.
@@ -174,10 +193,11 @@ export class Cache {
     else this.store.add_event(this.id, this.now(), "info", "Scheduled Build all started");
   }
 
-  // Saves what the cache server's endpoints answered, noting a change of their status once one was known.
+  // Saves what the cache server's endpoints and storage answered, noting a change of their status once one was known.
   private async probe_server(): Promise<void> {
-    const reading = await probe_cache_server(this.settings, this.fetcher, this.now());
-    if (reading === null) return;
+    const [probed, storage] = await Promise.all([probe_cache_server(this.settings, this.fetcher, this.now()), this.read_storage()]);
+    if (probed === null && storage === null) return;
+    const reading = storage === null ? probed! : with_storage(probed ?? empty_reading(this.now()), storage);
     const previous = this.server_reading();
     this.store.save_cache_server_reading(this.id, reading);
     if (reading.size_bytes !== null) this.store.add_sample(this.id, "cache_size_bytes", reading.checked_epoch, reading.size_bytes);
@@ -185,6 +205,32 @@ export class Cache {
     const level = level_of_status[reading.status];
     const reason = reading.messages.find((message) => message.level === level && level !== "info");
     this.store.add_event(this.id, reading.checked_epoch, level, `Cache server now ${reading.status}${reason ? `: ${reason.text}` : ""}`);
+  }
+
+  // Reads the cache server's storage on its host; a read that fails keeps what the last one found, and is noted once.
+  private async read_storage(): Promise<CacheStorage | null> {
+    if (!has_storage(this.settings)) return null;
+    const operation = cache_storage_operation(this.settings);
+    if (operation === null) return storage_of(this.settings, null, null);
+    const result = await this.agents.get(this.storage_host()).run(operation, { timeout_in_seconds: storage_timeout_in_seconds });
+    const facts = result.exit_code === 0 ? parse_storage(result.stdout) : null;
+    if (facts === null) {
+      const error = clip(result.stderr || result.stdout, 200) || `The read exited ${result.exit_code}`;
+      this.note_storage_error(error);
+      const previous = this.server_reading()?.storage ?? storage_of(this.settings, null, null);
+      return { ...previous, retention: this.settings.retention, error };
+    }
+    this.note_storage_error(facts.error);
+    return storage_of(this.settings, facts, null);
+  }
+
+  // Logs a failing read of the storage once, and once more when it works again.
+  private note_storage_error(error: string | null): void {
+    const known = this.remembered().storage_error ?? null;
+    if (known === error) return;
+    this.remember({ storage_error: error });
+    if (error !== null) this.store.add_event(this.id, this.now(), "warning", `Could not read the cache server's storage: ${error}`);
+    else if (known !== null) this.store.add_event(this.id, this.now(), "info", "Reading the cache server's storage works again");
   }
 
   private serial<Answer>(work: () => Promise<Answer>): Promise<Answer> {
@@ -211,6 +257,7 @@ export class Cache {
     else if (!(await tend_build(this.store, this.agents, job)) && last_line !== null) this.store.set_progress(job.id, last_line);
     if (followed.outcome === "running") return;
 
+    if (job.kind === "collect") return this.finish_collect(finished);
     if (job.kind === "check") {
       if (report.targets.size === 0) {
         const tail = finished.output.trim().slice(-200);
@@ -270,6 +317,13 @@ export class Cache {
     this.remember({ pending_build: revision });
     if (launched.job_id === null) this.store.add_event(this.id, this.now(), "error", `Could not start Build all for the targets not built: ${launched.error}`);
     else this.store.add_event(this.id, this.now(), "info", `Build all started: ${pending.join(", ")} not built from revision ${short_revision(revision)}`);
+  }
+
+  // Notes how Collect now ended and reads the storage again, so the page shows the collection's outcome at once.
+  private async finish_collect(job: JobWithOutput): Promise<void> {
+    if (job.state === "succeeded") this.store.add_event(this.id, this.now(), "info", "Garbage collection finished");
+    else this.store.add_event(this.id, this.now(), "error", `Garbage collection failed: ${job.error}`);
+    await this.probe_server();
   }
 
   // Updates every row Build all reported on, keeps how each target's build ended, and records each in the build history.
@@ -365,6 +419,21 @@ export class Cache {
     });
   }
 
+  // Starts the cache server's garbage collection unit on its host, as the agent module's hostUnits allows.
+  collect(trigger = "manual"): Promise<CacheActionOutcome> {
+    return this.serial(async () => {
+      const refusal = this.collect_refusal();
+      if (refusal !== null) return { ok: false, message: refusal, job_id: null };
+      const launched = await this.launch("collect", collect_unit_operation(this.settings.gc_unit!, this.settings.require_sudo), trigger, this.storage_host());
+      if (launched.job_id === null) {
+        this.store.add_event(this.id, this.now(), "error", `Could not start the garbage collection: ${launched.error}`);
+        return { ok: false, message: `Could not start the garbage collection: ${launched.error}`, job_id: null };
+      }
+      this.store.add_event(this.id, this.now(), "info", `Garbage collection started: ${this.settings.gc_unit}`);
+      return { ok: true, message: "Garbage collection started", job_id: launched.job_id };
+    });
+  }
+
   // ── Superseding ──────────────────────────────────────────────────────────
 
   // Stops the running check, Build all or build when the flake moved to a newer revision, and starts a Build all or
@@ -373,7 +442,8 @@ export class Cache {
     return this.serial(async () => {
       if (!this.settings.cancel_superseded) return;
       const job = this.running_job();
-      if (job === null || job.kind === "push") return;
+      // A push or a collection changes the cache, which a newer revision does not undo.
+      if (job === null || job.kind === "push" || job.kind === "collect") return;
       const verdict = this.supersessions.verdict(job, revision, this.settings.max_supersede_delay, this.now());
       if (verdict === "limit") note_kept(this.store, job, this.now(), format_duration(this.settings.max_supersede_delay));
       if (verdict !== "stop" || !(await stop_superseded(this.store, this.agents, job, revision, this.now))) return;
@@ -400,6 +470,14 @@ export class Cache {
     // A sleeping host is woken for a build or push, but not for the periodic check.
     const wake = kind !== "check";
     const agent = chosen !== undefined ? chosen : this.host(wake);
-    return launch_job(this.store, this.agents, this.now, { owner: this.id, kind, noun: kind, agent, operation, trigger, wake });
+    const noun = kind === "collect" ? "garbage collection" : kind;
+    return launch_job(this.store, this.agents, this.now, { owner: this.id, kind, noun, agent, operation, trigger, wake });
   }
+}
+
+// ── Collection ───────────────────────────────────────────────────────────────
+
+// Starts the unit, which the agent does itself when its host declares the unit under hostUnits.
+export function collect_unit_operation(unit: string, require_sudo: boolean): Operation {
+  return { kind: "programs", steps: [{ argv: [...(require_sudo ? ["sudo", "-n"] : []), "systemctl", "start", unit] }], host_unit: { unit, sudo: require_sudo } };
 }

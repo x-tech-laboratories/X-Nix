@@ -272,6 +272,14 @@ export interface CacheSettings {
   size_metric: string | null;
   // The status an unreachable or unhealthy cache server raises.
   server_status: Status;
+  // The cache server's garbage collection unit on the cache's first host, which Collect now starts; null when there is none.
+  gc_unit: string | null;
+  // How long the cache server keeps paths, as a person wrote it, only shown.
+  retention: string | null;
+  // A path on the cache's first host whose filesystem's usage is the cache's size; null when it is not read.
+  storage_path: string | null;
+  // Whether Collect now starts gc_unit under sudo.
+  require_sudo: boolean;
 }
 
 // How new hosts are installed with nixos-anywhere, and where install media is built.
@@ -619,7 +627,22 @@ export function cache_settings(entry: unknown, index = 0, flakes = new Map<strin
     metrics_url: read.text("metrics_url"),
     size_metric: read.text("size_metric"),
     server_status: read.status("server_status", "warning"),
+    gc_unit: unit_name(read.text("gc_unit"), `gc_unit of cache '${id}'`),
+    retention: read.text("retention"),
+    storage_path: absolute_path(read.text("storage_path"), `storage_path of cache '${id}'`),
+    require_sudo: read.flag("require_sudo", true),
   };
+}
+
+// A systemd service's name, checked as the agent module checks hostUnits.
+function unit_name(name: string | null, what: string): string | null {
+  if (name !== null && !/^[A-Za-z0-9@_.-]+\.service$/.test(name)) throw new ConfigError(`\`${what}\` must name a systemd service, such as attic-gc.service`);
+  return name;
+}
+
+function absolute_path(path: string | null, what: string): string | null {
+  if (path !== null && !path.startsWith("/")) throw new ConfigError(`\`${what}\` must be an absolute path`);
+  return path;
 }
 
 // An http cache answers its nix-cache-info beside its paths; any other store has no URL to read.

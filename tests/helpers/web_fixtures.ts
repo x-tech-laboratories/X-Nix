@@ -89,7 +89,7 @@ export function flake(id: string, values: Partial<Flake> = {}): Flake {
 export function cache(id: string, values: Partial<Cache> = {}): Cache {
   return {
     id, name: id.charAt(0).toUpperCase() + id.slice(1), host: null, hosts: [], flake: "github:me/infra", flake_id: "infra", cache_url: "https://cache.example/main", interval: 1800,
-    build_at: null, scheduled_build: null, deployments: [], can_push: true, build_all_refusal: null, reading: null, server_urls: { info: null, health: null, metrics: null },
+    build_at: null, scheduled_build: null, deployments: [], can_push: true, build_all_refusal: null, gc_unit: null, collect_refusal: null, reading: null, server_urls: { info: null, health: null, metrics: null },
     server: null, running_job: null, targets: [], ...values,
   } as Cache;
 }

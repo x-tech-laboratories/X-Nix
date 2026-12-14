@@ -63,6 +63,7 @@ without step 2, until you declare it.
 | `switchCommands.enable` | any declared | Run only the host's own switch commands, never the server's text, and drop the `/bin/sh -c` sudo rule. |
 | `collectGarbage.enable` | `true` | Add `x-nix-gc.service`, which Collect Garbage starts instead of running `nix-collect-garbage` with the server's arguments. |
 | `collectGarbage.args` | `nix.gc.options`, else `--delete-older-than 7d` | The unit's `nix-collect-garbage` arguments. |
+| `hostUnits` | none | Further `.service` units of the host the server may start with `systemctl start`, each with a sudo rule of its own, such as a cache's `gc_unit`; see [Caches](/user/caches/#storage-and-garbage-collection). |
 | `runUnits.enable` | `true`    | Run each job as a transient systemd unit, `x-nix-run-<run id>.service`, so stopping it stops every process it started. |
 | `runUnits.slice` | `nix-work.slice` | The slice those units share, and with it the slice's memory and CPU limits. |
 | `runUnits.properties` | the agent's scheduling | Further unit properties; by default the agent unit's `Nice`, `CPUSchedulingPolicy`, `IOSchedulingClass`, `IOSchedulingPriority`, `OOMScoreAdjust` and `UMask`. |

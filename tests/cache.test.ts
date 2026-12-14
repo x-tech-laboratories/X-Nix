@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { AgentError, AgentPool } from "../src/server/agents/agent.ts";
 import { Cache } from "../src/server/cache.ts";
-import { parse_metrics, probe_cache_server, type Fetcher } from "../src/server/cache_server.ts";
+import { parse_metrics, parse_storage, probe_cache_server, type Fetcher } from "../src/server/cache_server.ts";
 import { ConfigError, cache_settings, parse_config, type CacheSettings } from "../src/server/config.ts";
 import { build_all_expression, build_all_operation, build_operation, check_operation, parse_report, push_operation, report_mark, target_row } from "../src/server/nixos/attic.ts";
-import { command_marker_token, marker_token_of, type CacheBuildAllOperation, type CacheBuildOperation, type CacheCheckOperation, type CachePushOperation } from "../src/shared/operations.ts";
+import { command_marker_token, marker_token_of, type CacheStorageFacts, type ProgramsOperation, type CacheBuildAllOperation, type CacheBuildOperation, type CacheCheckOperation, type CachePushOperation } from "../src/shared/operations.ts";
 import { Store } from "../src/server/store.ts";
 import { announcement, clock, FakeAgent } from "./fake_agent.ts";
 import { defined } from "./helpers/defined.ts";
@@ -461,6 +461,145 @@ describe("cache server", () => {
     expect(unreachable?.messages[0]?.text).toContain("Could not reach https://elsewhere.example/nix-cache-info");
     expect(unreachable?.status).toBe("warning");
     expect(await probe_cache_server(settings({ info_url: false }), fake_fetch(new Map()), clock.now)).toBeNull();
+  });
+});
+
+// ── Storage and Collect now ──────────────────────────────────────────────────
+
+describe("the cache server's storage", () => {
+  const storage = { gc_unit: "attic-gc.service", storage_path: "/srv/attic", retention: "30 days" };
+  const last_run = { active_state: "inactive", result: "success", started_epoch: 1000, finished_epoch: 1300, exit_status: 0 };
+
+  // Answers the storage read with these facts.
+  function answer(harness: Harness, facts: Partial<CacheStorageFacts>, exit_code = 0): void {
+    harness.agent.answers.length = 0;
+    const stdout = JSON.stringify({ unit: last_run, used_bytes: 28e9, size_bytes: 44e9, error: null, ...facts });
+    harness.agent.answers.push(["cache_storage", { exit_code, stdout: exit_code === 0 ? stdout : "", stderr: exit_code === 0 ? "" : "No agent named 'host' is connected" }]);
+  }
+
+  it("reads gc_unit, storage_path and retention, checking the unit and the path", () => {
+    expect(settings(storage)).toMatchObject({ ...storage, require_sudo: true });
+    expect(settings()).toMatchObject({ gc_unit: null, storage_path: null, retention: null });
+    expect(() => settings({ gc_unit: "attic gc" })).toThrow("must name a systemd service");
+    expect(() => settings({ gc_unit: "attic-gc.timer" })).toThrow("must name a systemd service");
+    expect(() => settings({ storage_path: "srv/attic" })).toThrow("must be an absolute path");
+  });
+
+  it("keeps the unit's last run and the disk's usage, which becomes the cache's size, beside the endpoints", async () => {
+    const harness = make_cache(storage);
+    answer(harness, {});
+    await harness.cache.cycle();
+    const server = harness.cache.server_reading()!;
+    expect(server.status).toBe("online");
+    expect(server.size_bytes).toBe(28e9);
+    expect(server.info).toMatchObject({ StoreDir: "/nix/store" });
+    expect(server.storage).toEqual({
+      retention: "30 days", used_bytes: 28e9, size_bytes: 44e9, error: null,
+      gc: { unit: "attic-gc.service", running: false, result: "success", started_epoch: 1000, finished_epoch: 1300, exit_status: 0 },
+    });
+    expect(harness.agent.operations).toContainEqual({ kind: "cache_storage", unit: "attic-gc.service", path: "/srv/attic" });
+    expect(harness.store.samples({ owner_id: "fleet", metrics: ["cache_size_bytes"], since_epoch: 0 }).map((sample) => sample.value)).toEqual([28e9]);
+  });
+
+  it("shows a running collection, with no end from its earlier run", async () => {
+    const harness = make_cache({ ...storage, info_url: false });
+    answer(harness, { unit: { ...last_run, active_state: "activating", started_epoch: 2000, finished_epoch: 1300 } });
+    await harness.cache.cycle();
+    expect(harness.cache.server_reading()?.storage?.gc).toMatchObject({ running: true, started_epoch: 2000, finished_epoch: null });
+  });
+
+  it("warns when the last collection failed", async () => {
+    const harness = make_cache({ ...storage, info_url: false });
+    answer(harness, {});
+    await harness.cache.cycle();
+    answer(harness, { unit: { ...last_run, result: "exit-code", exit_status: 1 } });
+    await harness.cache.cycle();
+    const server = harness.cache.server_reading()!;
+    expect(server.status).toBe("warning");
+    expect(server.messages).toContainEqual({ level: "warning", text: "Garbage collection last failed: exit-code" });
+    expect(harness.store.events("fleet")[0]?.message).toBe("Cache server now warning: Garbage collection last failed: exit-code");
+  });
+
+  it("keeps what the last read found when one fails, noting it once and once more when it works again", async () => {
+    const harness = make_cache({ ...storage, info_url: false });
+    answer(harness, {});
+    await harness.cache.cycle();
+    answer(harness, {}, -1);
+    await harness.cache.cycle();
+    await harness.cache.cycle();
+    const failed = harness.store.events("fleet").filter((event) => event.message.startsWith("Could not read the cache server's storage"));
+    expect(failed.map((event) => event.message)).toEqual(["Could not read the cache server's storage: No agent named 'host' is connected"]);
+    expect(harness.cache.server_reading()?.storage).toMatchObject({ used_bytes: 28e9, error: "No agent named 'host' is connected", retention: "30 days" });
+    answer(harness, {});
+    await harness.cache.cycle();
+    expect(harness.store.events("fleet")[0]?.message).toBe("Reading the cache server's storage works again");
+    expect(harness.cache.server_reading()?.storage?.error).toBeNull();
+  });
+
+  it("shows retention alone without asking the host, and reads nothing when none is set", async () => {
+    const harness = make_cache({ retention: "30 days", info_url: false });
+    await harness.cache.cycle();
+    expect(harness.cache.server_reading()?.storage).toEqual({ retention: "30 days", used_bytes: null, size_bytes: null, gc: null, error: null });
+    expect(harness.agent.operations.some((operation) => operation.kind === "cache_storage")).toBe(false);
+    const bare = make_cache({ info_url: false });
+    await bare.cache.cycle();
+    expect(bare.cache.server_reading()).toBeNull();
+  });
+
+  it("parses only a JSON object, giving defaults for fields of the wrong type", () => {
+    expect(parse_storage("not json")).toBeNull();
+    expect(parse_storage("3")).toBeNull();
+    expect(parse_storage(JSON.stringify({ unit: { result: "success", started_epoch: "x" }, used_bytes: "1" }))).toEqual({
+      unit: { active_state: "", result: "success", started_epoch: null, finished_epoch: null, exit_status: null }, used_bytes: null, size_bytes: null, error: null,
+    });
+  });
+
+  it("starts gc_unit as a collect job on the cache's first host, and reads the storage again once it ends", async () => {
+    const harness = make_cache({ ...storage, info_url: false, require_sudo: false });
+    answer(harness, {});
+    expect(harness.cache.collect_refusal()).toBeNull();
+    const outcome = await harness.cache.collect("alice");
+    expect(outcome).toMatchObject({ ok: true, message: "Garbage collection started" });
+    const job = harness.cache.running_job()!;
+    expect([job.kind, job.trigger, job.agent]).toEqual(["collect", "alice", null]);
+    const run = harness.agent.last_run("attic-gc.service")!;
+    const operation = run.operation as ProgramsOperation;
+    expect(operation.steps.map((step) => step.argv)).toEqual([["systemctl", "start", "attic-gc.service"]]);
+    expect(operation.host_unit).toEqual({ unit: "attic-gc.service", sudo: false });
+    expect(harness.cache.collect_refusal()).toBe("A job is already running for this cache");
+    expect((await harness.cache.collect()).ok).toBe(false);
+
+    // A newer revision of the flake leaves a collection running.
+    await harness.cache.supersede("f".repeat(40));
+    expect(harness.cache.running_job()?.id).toBe(job.id);
+
+    const reads = () => harness.agent.operations.filter((candidate) => candidate.kind === "cache_storage").length;
+    const before = reads();
+    harness.agent.end(run, "Finished\n", 0);
+    await harness.cache.cycle();
+    expect(harness.store.job(job.id)?.state).toBe("succeeded");
+    expect(reads()).toBeGreaterThanOrEqual(before + 2);
+    expect(harness.store.events("fleet").some((event) => event.message === "Garbage collection finished")).toBe(true);
+  });
+
+  it("starts gc_unit under sudo by default, and notes a collection that failed", async () => {
+    const harness = make_cache({ ...storage, info_url: false });
+    answer(harness, {});
+    await harness.cache.collect();
+    const run = harness.agent.last_run("attic-gc.service")!;
+    expect((run.operation as ProgramsOperation).steps[0]?.argv).toEqual(["sudo", "-n", "systemctl", "start", "attic-gc.service"]);
+    harness.agent.end(run, "", 1);
+    await harness.cache.cycle();
+    expect(harness.store.events("fleet").some((event) => event.message.startsWith("Garbage collection failed"))).toBe(true);
+  });
+
+  it("refuses Collect now without gc_unit, and says why one could not start", async () => {
+    const harness = make_cache({ info_url: false });
+    expect(await harness.cache.collect()).toEqual({ ok: false, message: "No gc_unit is set, so X-Nix cannot collect this cache's garbage", job_id: null });
+    const broken = make_cache({ ...storage, info_url: false });
+    broken.agent.start_error = new AgentError("refused");
+    const outcome = await broken.cache.collect();
+    expect(outcome).toMatchObject({ ok: false, message: "Could not start the garbage collection: refused" });
   });
 });
 

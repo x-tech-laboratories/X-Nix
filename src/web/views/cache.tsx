@@ -1,4 +1,5 @@
-// The Cache pages: every Attic cache as a card, and one cache with each target's build and push state and its buttons.
+// The Cache pages: every Attic cache as a card, and one cache with each target's build and push state, its server's
+// storage and garbage collection, and its buttons.
 
 import { Badge, sentence_case } from "@x-tech-laboratories/x-app/web/react/badges";
 import { Donut, LineChart } from "@x-tech-laboratories/x-app/web/react/charts";
@@ -11,7 +12,7 @@ import { age, bytes, duration } from "@x-tech-laboratories/x-app/web/format";
 import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { Fragment } from "react";
-import { api, type BuildAllOutcome, type Cache, type CacheActionId, type EventRow, type Job, type Sample as HistorySample, type Status, type TargetRow } from "../api.ts";
+import { api, type BuildAllOutcome, type Cache, type CacheActionId, type CacheStorage, type EventRow, type Job, type Sample as HistorySample, type Status, type TargetRow } from "../api.ts";
 import { ChartSummary, series_summary } from "./chart_text.tsx";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { StatusBadge, status_text } from "../ui.tsx";
@@ -95,6 +96,10 @@ export function CacheView({ id }: { id: string }) {
     await run_action(`${path}/build-all`, { done: () => page.reload(true) });
   };
 
+  const run_collect = async () => {
+    await run_action(`${path}/collect`, { done: () => page.reload(true) });
+  };
+
   const run_target = async (name: string, action: CacheActionId) => {
     await run_action(`${path}/targets/${encodeURIComponent(name)}/${action}`, { done: () => page.reload(true) });
   };
@@ -141,6 +146,13 @@ export function CacheView({ id }: { id: string }) {
             danger: true,
             run: run_build_all,
           })}>Build all</button>
+          {cache.gc_unit !== null && <button disabled={cache.collect_refusal !== null} title={cache.collect_refusal ?? undefined} onClick={() => confirm_dialog({
+            title: `Collect garbage of ${cache.name}`,
+            message: `Start ${cache.gc_unit} now? The cache server deletes the paths its retention no longer keeps, and hosts build again whatever they fetched from them.`,
+            confirm_label: "Collect now",
+            danger: true,
+            run: run_collect,
+          })}>Collect now</button>}
         </>}
       />
       <Stack>
@@ -164,6 +176,7 @@ export function CacheView({ id }: { id: string }) {
               )}
               <Section title="Details"><Details cache={found} /></Section>
               {found.server && <Section title={<span>Cache server <StatusBadge status={found.server.status} /></span>}><ServerDetails cache={found} /></Section>}
+              {found.server?.storage && <Section title="Storage"><StorageDetails storage={found.server.storage} /></Section>}
               <Section title="Tracked targets">{rows.length === 0 ? <Empty title="Not checked yet." /> : targets_table(found, rows)}</Section>
               {found.reading?.build_all && <BuildAllSection outcome={found.reading.build_all} />}
               {missing.length > 0 && (
@@ -223,8 +236,41 @@ function TargetsDonut({ rows }: { rows: TargetRow[] }) {
 function server_word(cache: Cache): string {
   const server = cache.server;
   if (server === null) return "—";
-  if (server.status !== "online") return server.healthy === false ? "Unhealthy" : "Unreachable";
+  if (server.status !== "online") {
+    if (server.healthy === false) return "Unhealthy";
+    // A failed collection is what raised the status when every warning is about it.
+    const gc = server.storage?.gc ?? null;
+    const gc_failed = gc !== null && !gc.running && gc.started_epoch !== null && gc.result !== "" && gc.result !== "success";
+    const endpoints_fine = server.messages.every((message) => message.level === "info" || message.text.startsWith("Garbage collection"));
+    return gc_failed && endpoints_fine ? "Collection failed" : "Unreachable";
+  }
   return server.healthy === true ? "Healthy" : "Answering";
+}
+
+// The cache server's disk, retention and last garbage collection.
+function StorageDetails({ storage }: { storage: CacheStorage }) {
+  const rows: Fact[] = [];
+  if (storage.used_bytes !== null) {
+    const share = storage.size_bytes ? ` (${Math.round((storage.used_bytes / storage.size_bytes) * 100)}%)` : "";
+    rows.push(["Size", storage.size_bytes === null ? bytes(storage.used_bytes) : `${bytes(storage.used_bytes)} of ${bytes(storage.size_bytes)}${share}`]);
+  }
+  if (storage.retention !== null) rows.push(["Retention", storage.retention]);
+  const gc = storage.gc;
+  if (gc !== null) rows.push(["Garbage collection", <span><code>{gc.unit}</code> {collection_text(gc)}</span>]);
+  return <>
+    {storage.error !== null && <MessagesList messages={[{ level: "warning", text: storage.error }]} />}
+    <Facts rows={rows} layout="rows" />
+  </>;
+}
+
+// When the collection last ran, how long it took and how it ended, or that it is running now.
+function collection_text(gc: NonNullable<CacheStorage["gc"]>) {
+  if (gc.running) return <span>running{gc.started_epoch === null ? "" : <>, started <Age epoch={gc.started_epoch} /></>}</span>;
+  if (gc.started_epoch === null) return <span className="muted">never run</span>;
+  const failed = gc.result !== "" && gc.result !== "success";
+  const took = gc.finished_epoch === null ? "" : `, took ${duration(Math.max(0, gc.finished_epoch - gc.started_epoch))}`;
+  const ended = failed ? `failed: ${gc.result}${gc.exit_status ? `, status ${gc.exit_status}` : ""}` : "succeeded";
+  return <span>last run <Age epoch={gc.started_epoch} />{took}, <span className={failed ? "tone-bad" : "tone-good"}>{ended}</span></span>;
 }
 
 interface Sample {

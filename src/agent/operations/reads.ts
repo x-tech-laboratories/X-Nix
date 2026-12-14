@@ -1,5 +1,5 @@
 // The cheap reads of a host, each printing its facts as one JSON value: the running system, the Nix store and its
-// garbage collection, the system profile's generations, a build's products, and where remote refs point.
+// garbage collection, a cache server's storage, the system profile's generations, a build's products, and where remote refs point.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -9,7 +9,9 @@ import { hostname } from "node:os";
 import { basename, resolve } from "node:path";
 
 import { boot_parts, generation_of, type BuildProduct, type GcFields, type Generation, type ProbeFields, type Profile } from "../../shared/facts.ts";
-import type { LocateOperation, PieceOperation, ProductsOperation, RemoteHeads, RemoteHeadsOperation, StoreProbeOperation } from "../../shared/operations.ts";
+import type {
+  CacheStorageFacts, CacheStorageOperation, LocateOperation, PieceOperation, ProductsOperation, RemoteHeads, RemoteHeadsOperation, StoreProbeOperation, UnitRun,
+} from "../../shared/operations.ts";
 import type { Context } from "../programs.ts";
 
 // ── Files ────────────────────────────────────────────────────────────────────
@@ -224,6 +226,42 @@ function profiles(): Profile[] {
     }
   }
   return found;
+}
+
+// ── Cache storage ────────────────────────────────────────────────────────────
+
+// The cache server's collection unit's last run and the size of the filesystem its data is kept on.
+export async function cache_storage(context: Context, operation: CacheStorageOperation): Promise<number> {
+  const errors: string[] = [];
+  let unit: UnitRun | null = null;
+  if (operation.unit !== null) {
+    const properties = await systemd_properties(context, operation.unit, ["LoadState", "ActiveState", "Result", "ExecMainStartTimestamp", "ExecMainExitTimestamp", "ExecMainStatus"]);
+    const load_state = properties.get("LoadState") ?? "";
+    if (load_state === "loaded") unit = unit_run(properties);
+    else errors.push(`${operation.unit} is ${load_state === "" ? "unreadable" : load_state.replace("-", " ")} on this host`);
+  }
+  const sizes = operation.path === null ? null : filesystem(operation.path);
+  if (sizes !== null && sizes.size_bytes === null) errors.push(`The filesystem of ${operation.path} cannot be read`);
+  const facts: CacheStorageFacts = { unit, used_bytes: sizes?.used_bytes ?? null, size_bytes: sizes?.size_bytes ?? null, error: errors.length === 0 ? null : errors.join("; ") };
+  return print(context, facts);
+}
+
+// A unit's last run from its properties, a time systemd leaves empty or zero being none.
+export function unit_run(properties: Map<string, string>): UnitRun {
+  const epoch = (name: string) => {
+    const value = Number((properties.get(name) ?? "").replace(/^@/, ""));
+    return value > 0 && Number.isFinite(value) ? Math.floor(value) : null;
+  };
+  const started_epoch = epoch("ExecMainStartTimestamp");
+  const status = properties.get("ExecMainStatus") ?? "";
+  return {
+    active_state: properties.get("ActiveState") ?? "",
+    result: properties.get("Result") ?? "",
+    started_epoch,
+    finished_epoch: epoch("ExecMainExitTimestamp"),
+    // A unit that never ran shows status 0, which says nothing.
+    exit_status: started_epoch === null || !/^\d+$/.test(status) ? null : Number(status),
+  };
 }
 
 // ── Generations ──────────────────────────────────────────────────────────────

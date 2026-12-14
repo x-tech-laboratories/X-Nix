@@ -133,6 +133,8 @@ function cache_view(cache: Cache, store_state: Store, deployments: Iterable<Depl
     deployments: [...deployments].filter((deployment) => deployment.settings.cache_id === settings.id).map(({ settings: { id, name } }) => ({ id, name })),
     can_push: settings.push_command !== null,
     build_all_refusal: cache.build_all_refusal(),
+    gc_unit: settings.gc_unit,
+    collect_refusal: cache.collect_refusal(),
     reading: cache.reading(),
     server_urls: { info: settings.info_url, health: settings.health_url, metrics: settings.metrics_url },
     server: cache.server_reading(),
@@ -576,6 +578,15 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     const cache = find_cache(request.params.id, reply);
     if (cache === null) return reply;
     const outcome = await cache.build_all();
+    if (outcome.ok) poller.soon(cache);
+    return reply.code(outcome.ok ? 200 : 409).send(outcome);
+  });
+
+  // Starts the cache server's garbage collection unit in one job.
+  serve(app, "collect_cache", async (request, reply) => {
+    const cache = find_cache(request.params.id, reply);
+    if (cache === null) return reply;
+    const outcome = await cache.collect(started_by(request.viewer));
     if (outcome.ok) poller.soon(cache);
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
   });
