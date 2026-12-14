@@ -4,7 +4,7 @@ import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
 import type { Boot, Generation } from "../src/web/api.ts";
 import { BootTab, load_boot } from "../src/web/views/boot.tsx";
 import { last_collection_tone, load_store, store_used_color, StoreTab } from "../src/web/views/store.tsx";
-import { GenerationsSection, load_system, SystemTab, TargetSection } from "../src/web/views/system.tsx";
+import { clear_attempts, GenerationsSection, load_system, SystemTab, TargetSection } from "../src/web/views/system.tsx";
 import { defined } from "./helpers/defined.ts";
 import { deployment, diff, evaluation, host, job, now, reading, store_reading } from "./helpers/web_fixtures.ts";
 import { buttons_of, render_loaded, serve, text_of } from "./helpers/web_render.ts";
@@ -233,13 +233,41 @@ describe("the System tab", () => {
     } as never }} />));
 
     expect(await line({ relation: "target" })).toContain("The host runs this revision's system.");
-    expect(await line({ relation: "ahead", at: newer })).toContain("The host is at revision cccccccc , ahead of the target; it is never switched back.");
+    expect(await line({ relation: "ahead", at: newer })).toContain("The host is at revision cccccccc , ahead of the target, which counts as in sync; it is never switched back.");
     expect(await line({ relation: "unknown", switch: { state: "held", note: "the running system was not built from this flake", job_id: null } }))
       .toContain("The host runs a system no revision of the flake names. Its automatic switch is held: the running system was not built from this flake.");
     expect(await line({ switch: { state: "switching", note: "", job_id: 7 } })).toContain("The host is behind the target. Switching now, job #7 .");
     expect(await line({ switch: { state: "due", note: "", job_id: null } })).toContain("Its automatic switch starts now.");
     expect(await line({ auto_switch: false })).toContain("It switches only when asked.");
     expect(await line({ relation: null })).toContain("Where the host stands is not known yet.");
+  });
+
+  it("shows the automatic switch's attempts at the target's system, and once they latched it, a button that clears them", async () => {
+    const revision = { id: 2, flake_id: "infra", commit: "b".repeat(40), nar_hash: null, last_modified_epoch: null, committed_epoch: null, position: 2, parent_commit: null,
+      seen_epoch: now, seen_by: "read" as const, seen_by_job_id: null, abandoned: false };
+    const base = { revision, evaluation: null, build_hosts: ["orbit"], builds: [], caches: [], absence: { kind: "none" as const, note: "" } };
+    const render = async (attempts: Record<string, unknown>, deployment_id: string | null = "orbit") => render_loaded(<TargetSection deployment_id={deployment_id} target={{ ...base, host: {
+      running: "/nix/store/a", relation: "behind", at: null, target: revision, auto_switch: true, switch: { state: "held", note: "waits", job_id: null },
+      attempts: { count: 1, limit: 3, latched: false, last_job_id: 7, last_state: "rolled_back", last_reason: "health check failed", retry_epoch: now + 3600, ...attempts },
+    } as never }} />);
+
+    const retrying = await render({});
+    expect(text_of(retrying)).toContain("Retrying 1 of 3 automatic attempts at this system; the last, job #7 , rolled back: health check failed. Tried again in 60m.");
+    expect(retrying).toContain("href=\"#/jobs/7\"");
+    expect(retrying).not.toContain(">Clear<");
+
+    const latched = await render({ count: 3, latched: true, last_job_id: null, last_state: "confirmed", last_reason: null, retry_epoch: null });
+    expect(text_of(latched)).toContain("Latched 3 of 3 automatic attempts at this system; the last was switched away from by hand. No automatic switch to it until it is cleared");
+    expect(latched).toContain(">Clear<");
+    expect(await render({ latched: true }, null)).not.toContain(">Clear<");
+  });
+
+  it("clears the attempts through the deployment's route, then loads the page again", async () => {
+    const calls = serve({ "/api/deployments/web%201/switch-attempts/clear": { ok: true, message: "Cleared", job_id: null } });
+    const done = vi.fn<() => void>();
+    await clear_attempts("web 1", done);
+    expect(calls).toEqual([{ url: "/api/deployments/web%201/switch-attempts/clear", method: "POST", body: {} }]);
+    expect(done).toHaveBeenCalled();
   });
 
   it("lists the target revision and the evaluations of each revision", async () => {

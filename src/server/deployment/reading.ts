@@ -75,6 +75,7 @@ function assemble(d: DeploymentCore, fields: ProbeFields & { current: string }, 
 
   let up_to_date: boolean | null = null;
   let absence: SwitchAbsence | null = null;
+  let ahead_of_target = false;
   if (evaluation.eval_error !== null) {
     raise(evaluation.eval_unreachable ? "unavailable" : "failed");
     messages.push({ level: evaluation.eval_unreachable ? "warning" : "error", text: `Flake evaluation failed: ${evaluation.eval_error}` });
@@ -87,13 +88,18 @@ function assemble(d: DeploymentCore, fields: ProbeFields & { current: string }, 
     d.force_eval = true;
     messages.push({ level: "info", text: `Running closure changed to ${fields.current}; evaluating the flake again before judging drift` });
   } else if (target !== null) {
-    up_to_date = target === fields.current;
+    // The switch absence, judged against the running system that was just read; a host ahead of its unpinned target
+    // counts as in sync at the target revision, so it raises no drift and holds no later fleet stage.
+    const judged = judge_switch(d, fields.current, evaluation, now, true);
+    absence = judged.absence;
+    const ahead = judged.place?.relation === "ahead";
+    up_to_date = target === fields.current || ahead;
     if (up_to_date) {
       evaluation.drift_target = null;
       evaluation.drift_since_epoch = null;
       if (evaluation.in_sync === undefined || evaluation.in_sync.revision !== evaluation.flake_revision) evaluation.in_sync = { revision: evaluation.flake_revision, since_epoch: now };
-      evaluation.flake_system = { system: fields.current, revision: evaluation.flake_revision };
-      messages.push({ level: "info", text: "System matches the flake" });
+      if (!ahead) evaluation.flake_system = { system: fields.current, revision: evaluation.flake_revision };
+      messages.push({ level: "info", text: ahead ? "System is ahead of the flake, which counts as in sync" : "System matches the flake" });
     } else {
       delete evaluation.in_sync;
       raise(d.settings.drift_status);
@@ -103,10 +109,8 @@ function assemble(d: DeploymentCore, fields: ProbeFields & { current: string }, 
         evaluation.drift_since_epoch = now;
       }
     }
-    // The switch absence, judged against the running system that was just read.
-    const judged = judge_switch(d, fields.current, evaluation, now, true);
-    absence = judged.absence;
     messages.push(...judged.messages);
+    ahead_of_target = ahead;
   }
 
   if (d.settings.auto_switch && !d.settings.magic_rollback && !has_health_checks(d.settings)) {
@@ -164,7 +168,7 @@ function assemble(d: DeploymentCore, fields: ProbeFields & { current: string }, 
   save_reading(d, {
     status, checked_epoch: now, messages,
     hostname: fields.hostname, current: fields.current, booted: fields.booted, version: fields.version, generation: fields.generation,
-    switched_epoch: fields.switched_epoch, up_to_date, reboot_required: reboot, flake_reachable: evaluation.evaluated_epoch === null ? null : evaluation.metadata_error === null,
+    switched_epoch: fields.switched_epoch, up_to_date, ...(ahead_of_target ? { ahead: true } : {}), reboot_required: reboot, flake_reachable: evaluation.evaluated_epoch === null ? null : evaluation.metadata_error === null,
   });
   return absence;
 }

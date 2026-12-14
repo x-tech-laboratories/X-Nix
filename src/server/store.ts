@@ -1083,10 +1083,24 @@ export class Store {
       AND state IN ('switching', 'activated') ORDER BY id`).all(deployment_id));
   }
 
-  // The last automatic switch of the deployment to a system that ran, or null.
-  last_automatic_switch(deployment_id: string, out_path: string): HostDeployment | null {
-    return host_deployment_row.one(this.statement(`SELECT ${host_deployment_columns} FROM host_deployments WHERE deployment_id = ? AND out_path = ?
-      AND trigger = 'automatic' AND state != 'waiting' ORDER BY id DESC LIMIT 1`).get(deployment_id, out_path));
+  // The automatic switches of the deployment to a system that ended other than superseded or running, kept after the row
+  // with id `after_id`, the latest first: the attempts the switch absence counts (deployment/switch_retries.ts).
+  automatic_switch_attempts(deployment_id: string, out_path: string, after_id: number): HostDeployment[] {
+    return host_deployment_row.all(this.statement(`SELECT ${host_deployment_columns} FROM host_deployments WHERE deployment_id = ? AND out_path = ?
+      AND trigger = 'automatic' AND id > ? AND state IN ('confirmed', 'rolled_back', 'failed') ORDER BY id DESC`).all(deployment_id, out_path, after_id));
+  }
+
+  // The id of the deployment's last switch that a person or a fleet run started, or 0 when none is kept.
+  last_asked_switch_id(deployment_id: string): number {
+    const row = this.statement(`SELECT MAX(id) AS id FROM host_deployments WHERE deployment_id = ? AND trigger NOT IN ('automatic', 'agent pull')
+      AND state != 'waiting'`).get(deployment_id) as { id: number | null } | undefined;
+    return row?.id ?? 0;
+  }
+
+  // The id of the deployment's last host deployment, or 0 when none is kept.
+  last_host_deployment_id(deployment_id: string): number {
+    const row = this.statement("SELECT MAX(id) AS id FROM host_deployments WHERE deployment_id = ?").get(deployment_id) as { id: number | null } | undefined;
+    return row?.id ?? 0;
   }
 
   // Keeps a host deployment, answering its id.

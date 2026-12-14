@@ -29,7 +29,7 @@ Despite its name, this is the state of **every owner**: deployments (by id), fla
 
 | Owner        | `evaluation` holds                                            | `reading` holds                     |
 | ------------ | ------------------------------------------------------------- | ----------------------------------- |
-| Deployment   | `Evaluation`: the target store path and the derivation that builds it (`target_drv`), eval and metadata errors and whether the evaluating host never answered (`eval_unreachable`), flake revision, the host that read it (`evaluated_on`) and ages, drift start (shown and counted by the metrics, no longer what arms an automatic switch), handled schedule slots, a pin override, the last package diff, a waiting switch (`switch_wait`), a Build held while its host builds another system (`held_build`), a switch set for the next boot (`deferred_switch`), units that failed in the kept system (`units_failed`), the revision it has run in sync with since when (`in_sync`), the revision its last switch failed at (`switch_failure`), the target an automatic switch was last noted as held for by a fleet stage (`auto_switch_held`), the system the flake was last seen to build (`flake_system`), and the operation it last evaluated with (`evaluated_operation`). | `Reading`: status, messages, running/booted system, generation, version, last switch, in sync, reboot required. |
+| Deployment   | `Evaluation`: the target store path and the derivation that builds it (`target_drv`), eval and metadata errors and whether the evaluating host never answered (`eval_unreachable`), flake revision, the host that read it (`evaluated_on`) and ages, drift start (shown and counted by the metrics, no longer what arms an automatic switch), handled schedule slots, a pin override, the last package diff, a waiting switch (`switch_wait`), a Build held while its host builds another system (`held_build`), a switch set for the next boot (`deferred_switch`), units that failed in the kept system (`units_failed`), the revision it has run in sync with since when (`in_sync`), the revision its last switch failed at (`switch_failure`), the target an automatic switch was last noted as held for by a fleet stage (`auto_switch_held`), where the automatic switch's attempts at the target's system are counted from and the attempt whose latch was noted (`switch_attempts_from`), the system the flake was last seen to build (`flake_system`), and the operation it last evaluated with (`evaluated_operation`). | `Reading`: status, messages, running/booted system, generation, version, last switch, in sync, ahead of the target (counted as in sync), reboot required. |
 | Host         | `HostState`: the last collection seen, the last daily collection slot. | `HostReading`: status, the store reading, the boot entries. |
 | Flake        | `FlakeState`: the last update's outcome, the daily slot, the input heads already tried, the last input check error. | `FlakeReading`: status, messages, revision, ages, locked inputs, the host that read it. |
 | Cache        | What the cache remembers between cycles, such as handled slots. | (unused; see `cache_state`)         |
@@ -203,6 +203,10 @@ then `confirmed` when the job succeeded, `rolled_back` when its error says the w
 switch an agent ran in pull mode is added `confirmed` or `failed` when it reports. Indexes
 `host_deployments_by_deployment (deployment_id, id)` and `host_deployments_by_job (job_id)`.
 
+The automatic switch's attempts at a system are read from these rows, not kept apart: the `automatic` rows to that
+`out_path` that ended `failed`, `rolled_back` or `confirmed` after `Evaluation.switch_attempts_from.after_id` and after
+the last row a person or a fleet run started (`automatic_switch_attempts`, `last_asked_switch_id`).
+
 ### `supersede_chains`
 
 How long newer revisions of each flake have kept stopping each kind of job, one row per `(flake_id, kind)`, written
@@ -243,7 +247,8 @@ target, id)`.
 ### `fleet_runs`
 
 A whole `FleetRun` as JSON, beside its `state` so running ones are found without parsing. Each `FleetHost` inside holds
-its deployment id, stage, state, `job_id` and timing.
+its deployment id, stage, state, `job_id` and timing, and `superseded_jobs`: its jobs a newer revision superseded,
+each tried again in the run.
 
 ### `samples`
 

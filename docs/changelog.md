@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-14
 
+- feat(revisions): count a host ahead of its target as in sync, retry a failed or undone automatic switch up to three times with back-off before latching it until a new target, a person's switch or Clear, and have a fleet run retry a host a newer revision superseded at that revision before its stage finishes
 - feat(jobs): show each job's ID in its own column on the Jobs list, apart from its kind
 - feat(agent): run a switch's pre-switch checks again once its fetch or build is done, right before it begins to change the host, refusing the switch when one fails after the build and keeping it stoppable through that second pass, and build a checked nixos-rebuild switch first so its checks have a build to follow
 - feat(fleet): wake an automatic switch held by an earlier fleet stage exactly when it can go, at the moment the earlier stage's soak runs out and as soon as an earlier stage's switch reaches the revision or its failed switch is set or cleared, instead of at the deployment's next probe

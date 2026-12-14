@@ -54,11 +54,13 @@ export async function run_action<Outcome extends { message: string } = ActionOut
 
 // ── Deployments ──────────────────────────────────────────────────────────────
 
-// Whether the deployment runs what its flake describes, in words and a tone.
+// Whether the deployment runs what its flake describes, or a later revision, in words and a tone.
 export function drift_state(deployment: Deployment): [text: string, tone: "good" | "warn" | "bad" | "none"] {
   if (deployment.evaluation.eval_error !== null) return deployment.evaluation.eval_unreachable ? ["Evaluation unreachable", "warn"] : ["Evaluation failed", "bad"];
   const up_to_date = deployment.reading?.up_to_date ?? null;
   if (up_to_date === null) return [deployment.evaluating ? "Evaluating" : "Not evaluated yet", "none"];
+  // A host ahead of its target counts as in sync, and says so.
+  if (up_to_date && deployment.reading?.ahead === true) return ["Ahead", "good"];
   return up_to_date ? ["In sync", "good"] : ["Drifting", "warn"];
 }
 

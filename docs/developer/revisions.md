@@ -406,7 +406,7 @@ above:
   found, as the drift's start was before. The default stays 30 minutes.
 - **Once per system.** An automatic switch is not run again to a system it already ran to (any end but being
   superseded), which `auto_switch_target` did before; a switch someone asks for resets nothing, and a newer revision
-  with another system starts afresh.
+  with another system starts afresh. *Replaced by retries and a latch, below.*
 - **Same cycle.** The switch starts in the cycle that finds it due, after the build absence (which goes first), rather
   than being armed for the next cycle; the holds are read once, there.
 - **What stayed.** `drift_target` and `drift_since_epoch` are still written for the page and the metrics, `in_sync`
@@ -428,7 +428,7 @@ The rule set is `supersede.ts`, applied by `deployment/superseding.ts` and `Cach
 - **Builds.** A build waits for the target evaluation of every deployment needing one of its store paths: those whose
   evaluations name it, the deployment owning it and the deployments a cache serves. A failed one keeps the build, as
   decided; when a later retry of that evaluation succeeds while the build still runs, the build is judged again then. A
-  fleet run's Build is no longer exempt; a fleet run counts a superseded host as skipped.
+  fleet run's Build is no longer exempt; a fleet run tries a superseded host again (see the decisions below).
 - **Pushes** are judged like builds, by their `pushing` cache entries; a stopped push's entries become `unknown`.
 - **Switches.** Only a switch an automatic switch or a fleet run started that is still in its `switch_wait` (building,
   or waiting for the cache) is stopped, when the new revision names another system. A switch whose own run started is
@@ -484,3 +484,23 @@ from the design above:
   collected behind X-Nix's back, a deployment naming a plain flake reference, and an automatic switch held by an earlier
   fleet stage, which is judged again on the deployment's next probe once that stage has switched and soaked.
 
+### Decisions after the steps
+
+The answers to what the steps left open (in [decisions](/decisions/#a-host-ahead-of-its-target-counts-as-in-sync) and after) changed these:
+
+- **Ahead counts as in sync.** `assemble()` judges the switch absence before drift, and a host whose place is
+  `ahead` reads `up_to_date` with `Reading.ahead`, gets `in_sync` at the target revision and raises no `drift_status`,
+  so `Fleet.auto_switch_hold`, a fleet run's verification and soak, and `Events.stage_moved` all read it as in sync
+  with no change of their own. Its `flake_system` is left alone, as it does not run the target's system. A pinned
+  deployment never reads `ahead`, and a host on an abandoned revision before the target stays `behind`: neither
+  changed.
+- **Retries and a latch** replace once per system, in `deployment/switch_retries.ts`. The attempts are derived
+  from `host_deployments` rather than kept in a table of their own: the automatic rows to the system after
+  `Evaluation.switch_attempts_from.after_id` and after the last switch a person or a fleet run started, so a pruned
+  history can only forget attempts, never invent one. `retry_at` and its limit of 3 are the builds' own
+  (`store_paths.ts`); `deadlines.ts` wakes the deployment when a retry is due. A latch is a `switch_failure` at the
+  target revision for the fleet stages, and Clear (`POST /api/deployments/:id/switch-attempts/clear`, admin) moves
+  `after_id` to the last row. A host switched away by hand is found by the next probe; its back-off counts from the
+  waiting row that probe makes, so a hand rollback found a day later still waits `retry_interval`.
+- **A fleet run retries a superseded host** rather than counting it as skipped, bounded by
+  `max_supersede_delay` as every superseded job is (see [flows](/developer/flows/#fleet-runs)).

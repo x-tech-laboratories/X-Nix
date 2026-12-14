@@ -5,6 +5,8 @@
 //
 //   - the waiting automatic switch's auto_switch_after runs out, counted from when its system became available;
 //   - the next maintenance window opens, while the waiting switch is held outside them;
+//   - the waiting switch tries its system again after an automatic switch to it failed or was undone, retry_interval
+//     doubled after each attempt, until it latches (switch_retries.ts);
 //   - an earlier fleet stage's soak at the waiting switch's revision runs out (auto_switch_staged); what else an
 //     earlier stage changes (its switch, its failure) is an event (events.ts);
 //   - a failed evaluation of the target revision is tried again;
@@ -17,6 +19,7 @@ import { in_window, next_opening_epoch } from "../windows.ts";
 import { target_system } from "./absences.ts";
 import type { DeploymentCore } from "./core.ts";
 import { schedule } from "./daily.ts";
+import { switch_attempts } from "./switch_retries.ts";
 import { evaluation_attempts, revision_driven, target_evaluation } from "./targets.ts";
 
 // The earliest moment after now at which a hold on the deployment ends, or null when none is known.
@@ -29,6 +32,8 @@ export function next_deadline(d: DeploymentCore): number | null {
     const opening = next_opening_epoch(d.settings.auto_switch_windows, now, d.settings.time_zone);
     if (opening !== null) deadlines.push(opening);
   }
+  const retry = waiting?.out_path == null ? null : switch_attempts(d, d.evaluation(), waiting.out_path).retry_epoch;
+  if (retry != null) deadlines.push(retry);
   const soaked = waiting === null ? null : d.auto_switch_hold(d.evaluation().flake_revision ?? null)?.until_epoch;
   if (soaked != null) deadlines.push(soaked);
   if (revision_driven(d)) {

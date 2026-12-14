@@ -54,6 +54,7 @@ describe("a deployment's drift", () => {
   it("is in sync, drifting, evaluating or not evaluated yet", () => {
     expect(drift_state(deployment("orbit"))).toEqual(["In sync", "good"]);
     expect(drift_state(deployment("orbit", { reading: reading({ up_to_date: false }) }))).toEqual(["Drifting", "warn"]);
+    expect(drift_state(deployment("orbit", { reading: reading({ up_to_date: true, ahead: true }) }))).toEqual(["Ahead", "good"]);
     expect(drift_state(deployment("orbit", { reading: null, evaluating: true }))).toEqual(["Evaluating", "none"]);
     expect(drift_state(deployment("orbit", { reading: reading({ up_to_date: null }) }))).toEqual(["Not evaluated yet", "none"]);
   });

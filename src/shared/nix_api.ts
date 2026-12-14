@@ -126,6 +126,13 @@ export const nix_api = route_table({
     description: "Fixes a deployment at a commit or tag; a null pin follows the branch head, and reset true goes back to the pin its settings give.",
     params: [deployment, { name: "pin", schema: { type: ["string", "null"] }, optional: true }, { name: "reset", schema: flag, optional: true }],
   },
+  clear_switch_attempts: {
+    route: "POST /api/deployments/:id/switch-attempts/clear",
+    description:
+      "Forgets the automatic switch's failed or undone attempts at the target's system, so X-Nix switches the host to it automatically again, " +
+      "as after a newer revision with another system; three such attempts latch the automatic switch until this, a switch a person starts, or a new target.",
+    params: [deployment],
+  },
   diff_deployment: {
     route: "POST /api/deployments/:id/diff",
     description: "Lists the packages a switch would add, remove and change; force true compares again even when nothing changed since the last diff.",
