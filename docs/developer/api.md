@@ -153,7 +153,7 @@ Registered only when the server has a provisioner.
 | ---------------------------------------- | ------------------------------------------------------------------------ |
 | `GET /api/jobs`                          | `?deployment=&kind=&evaluations=1&revision=&parents=1&since=&limit=`: jobs without output; `revision`, an id from the flake's revisions, gives only its jobs, evaluations and checks among them; `parents=1` adds each listed job's chain of parents, marked `context`. |
 | `GET /api/jobs/:id`                      | One job with its output; `?from=&cuts=` only what follows (see below).   |
-| `POST /api/jobs/:id/stop`                | Ends a running job's run on its agent; the job fails as stopped.         |
+| `POST /api/jobs/:id/stop`                | Ends a running job's run on its agent; the job fails as stopped. A Build all, or an update building its candidate, stops its running children and starts no more. |
 | `POST /api/jobs/:id/force-start`         | Starts a held Build or a switch waiting to build now, freezing the host's other evaluations and builds until it ends. |
 | `GET /api/samples`                       | `?owner=&metrics=a,b&since=`: chart readings, averaged (see below).      |
 | `GET /api/builds`                        | `?owner=&target=&limit=`: build history and the targets that have one.   |
@@ -179,7 +179,8 @@ Registered only when the server has a provisioner.
 `GET /api/jobs/:id` answers the job with `output_length` (its whole output's length in JavaScript characters),
 `output_cuts` (how many times its middle was cut), `output_from` (where the `output` given starts), `parent_job_id` and
 `children` (the jobs it started: id, owner, kind, state, trigger, start, end, `target` and `for`), `target` and
-`for` (what the job is for: its owner's kind and display name, and the deployment its target is the configuration of;
+`for` (what the job is for: its owner's kind and display name, and the deployment its target is the configuration of,
+or for a flake's Build of an update's candidate the deployment it builds;
 `GET /api/jobs` answers `for` on every job too), `revision_id` and `revision` (the
 flake revision it works on, as the flake's revisions list it, or null), and `superseded_by` (the newer revision whose
 arrival stopped it, or null). Without a query

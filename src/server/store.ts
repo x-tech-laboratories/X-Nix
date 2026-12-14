@@ -671,6 +671,12 @@ export class Store {
     this.run("UPDATE jobs SET run_id = ? WHERE id = ?", run_id, job_id);
   }
 
+  // For a job that goes on once its run has ended, such as an update whose candidate its Builds build before it lands;
+  // the run is forgotten on its agent, and the job's owner finishes the job itself.
+  detach_run(job_id: number): void {
+    this.run("UPDATE jobs SET run_id = NULL WHERE id = ?", job_id);
+  }
+
   // For a job whose revision is known only once it has read it, such as an evaluation, or produced it, such as an update.
   set_job_revision(job_id: number, revision_id: number | null): void {
     this.run("UPDATE jobs SET revision_id = ? WHERE id = ? AND revision_id IS NOT ?", revision_id, job_id, revision_id);

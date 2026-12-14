@@ -92,6 +92,11 @@ describe("the shared parts", () => {
     expect(job_owner_link(job(3, { kind: "collect", deployment_id: "host:orbit" }))).toBe("#/hosts/orbit");
     expect(job_owner_link(job(4, { kind: "push", deployment_id: "main" }))).toBe("#/cache/main");
     expect(job_owner_link(job(5, { kind: "switch", deployment_id: "orbit" }))).toBe("#/deployments/orbit");
+    expect(job_owner_link(job(6, { kind: "land", deployment_id: "infra" }))).toBe("#/flakes/infra");
+    // What the server says a job is for leads, as for a flake's Build of an update's candidate.
+    expect(job_owner_link(job(7, { kind: "build", deployment_id: "infra", for: { kind: "flake", name: "Infra", target_deployment: null } }))).toBe("#/flakes/infra");
+    expect(job_owner_link(job(8, { kind: "build", deployment_id: "main", for: { kind: "cache", name: "Main", target_deployment: null } }))).toBe("#/cache/main");
+    expect(job_owner_link(job(9, { kind: "push", deployment_id: "web-1", for: { kind: "deployment", name: "Web", target_deployment: null } }))).toBe("#/deployments/web-1");
   });
 
   it("lists jobs with their owner only when asked", () => {

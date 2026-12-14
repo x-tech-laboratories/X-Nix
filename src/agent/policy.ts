@@ -311,7 +311,8 @@ export function operation_flakes(operation: Operation): string[] {
     case "install":
     case "media":
       return [operation.record.flake];
-    case "github_update": {
+    case "github_update":
+    case "github_land": {
       const repository = /^git@github\.com:([^/]+)\/(.+?)(\.git)?$/.exec(operation.ssh_url);
       return [repository === null ? operation.ssh_url : `github:${repository[1]}/${repository[2]}`];
     }
@@ -340,5 +341,5 @@ export function operation_refusal(operation: Operation, policy: Policy): string 
 // Whether the operation's own programs are checked: a lock update evaluates a clone in a folder of its own, checked by
 // its flake instead, and an install or install media hands its flake to another tool.
 export function checks_programs(operation: Operation): boolean {
-  return !["github_update", "local_update", "install", "media"].includes(operation.kind);
+  return !["github_update", "github_land", "local_update", "install", "media"].includes(operation.kind);
 }

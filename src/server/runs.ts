@@ -26,8 +26,11 @@ export type Translate = (job: Job, chunk: string, ended: boolean) => string;
 // Copies the run's new output into the job and finishes the job once the run has ended; `describe` names a failing exit
 // code its owner knows better, such as a timeout, and `translate` rewrites output such as nix's structured log. A run
 // someone stopped fails as stopped by them, whatever its exit code.
+//
+// A run that succeeded leaves its job running, with no run of its own, when `goes_on` says the job goes on past it.
 export async function follow(
   store: Store, agents: AgentPool, job: Job, now: () => number, describe: (exit_code: number) => string | null = () => null, translate: Translate | null = null,
+  goes_on: ((job_id: number) => boolean) | null = null,
 ): Promise<Followed> {
   // A run still waiting on its host to wake has nothing to read yet.
   if (agents.is_starting(job.run_id)) return { outcome: "running", error: "" };
@@ -35,7 +38,8 @@ export async function follow(
     append_output: (text, next_offset) => store.append_output(job.id, text, next_offset ?? null),
     finish: (state, exit_code, error) => {
       const by = agents.stopped_by(job.run_id!, true);
-      if (by === null) store.finish_job(job.id, state, exit_code, error, now());
+      if (by === null && state === "succeeded" && goes_on?.(job.id) === true) store.detach_run(job.id);
+      else if (by === null) store.finish_job(job.id, state, exit_code, error, now());
       else store.finish_job(job.id, "failed", exit_code, `Stopped by ${by}`, now());
     },
   };
@@ -57,13 +61,15 @@ export interface FollowJob {
   timeout_in_seconds?: number | null;
   describe?: (exit_code: number) => string | null;
   translate?: Translate | null;
+  // Whether a job whose run succeeded goes on past it, as follow takes it.
+  goes_on?: ((job_id: number) => boolean) | null;
 }
 
 // Follows the job's run as follow does, noting in its owner's history when the run could not be read.
 export async function follow_job(store: Store, agents: AgentPool, job: Job, now: () => number, options: FollowJob): Promise<Followed> {
   const timeout = options.timeout_in_seconds ?? null;
   const describe = (exit_code: number) => (timeout !== null && exit_code === timed_out_exit_code ? `Timed out after ${format_duration(timeout)}` : (options.describe?.(exit_code) ?? null));
-  const followed = await follow(store, agents, job, now, describe, options.translate ?? null);
+  const followed = await follow(store, agents, job, now, describe, options.translate ?? null, options.goes_on ?? null);
   if (followed.outcome === "unreachable" && options.noun !== null) store.add_event(job.deployment_id, now(), "warning", `Could not poll the running ${options.noun}: ${followed.error}`);
   return followed;
 }

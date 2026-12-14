@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-14
 
+- feat(flakes): land an update once it evaluates by default, and with check_update build leave its commit as a candidate built by one Build per deployment as children of the update, on each deployment's build host and in parallel across hosts, landing it through its pull request or a Land job only once every Build passed
 - fix(agent): accept GitHub App installation tokens in the stateless format GitHub issues since 2026, ghs_ with an app id and a JWT of about 520 characters, which the agent refused as no token at all, failing every update that reached GitHub through the App
 - refactor(revisions): call an automatic switch that stopped after three attempts locked rather than latched, on the page, in the API and in the docs
 - feat(jobs): show evaluations and checks on every job list, and on the Jobs page nest each job under the job that started it, loading that job too when the list would leave it out and dimming it

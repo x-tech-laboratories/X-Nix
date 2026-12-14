@@ -12,7 +12,7 @@ import { checks_programs, is_active, operation_refusal, policy_refused_exit_code
 import { sudo_refusal } from "../sudo_groups.ts";
 import { boot_probe } from "./boot.ts";
 import { cache_build, cache_build_all, cache_check, cache_push } from "./cache.ts";
-import { build, cache_holds, closure_diff, evaluate, github_update, local_update, tend_pull_request } from "./deploy.ts";
+import { build, cache_holds, closure_diff, evaluate, github_land, github_update, local_update, tend_pull_request } from "./deploy.ts";
 import { derivations } from "./derivations.ts";
 import { freeze_runs } from "./freeze.ts";
 import { install, media } from "./provision.ts";
@@ -64,6 +64,7 @@ async function perform_operation(context: Context, operation: Operation): Promis
     case "build": return build(context, operation);
     case "switch": return switch_system(context, operation);
     case "github_update": return github_update(context, operation);
+    case "github_land": return github_land(context, operation);
     case "local_update": return local_update(context, operation);
     case "confirm_switch": return confirm_switch(context, operation);
     case "signal_rollback": return signal_rollback(context, operation);

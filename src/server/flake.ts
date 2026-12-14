@@ -3,7 +3,10 @@
 // Every `interval` the flake's host reads `nix flake metadata`, which gives the revision, when the flake last changed and
 // each locked input. Update runs as a long run on that host that outlives a restart of the server: a local checkout's
 // lock is written in place, and a github: flake is cloned, updated and pushed back, each only once every deployment and
-// cache naming the flake evaluates, or builds, against the new lock. A github: flake pushes over HTTPS with a token of
+// cache naming the flake evaluates against the new lock (check_update "evaluate", the default). With check_update
+// "build" a github: flake's update leaves its commit as a candidate and goes on past its run as the parent of one Build
+// per deployment naming the flake, landing only once they all pass (see Update builds below); a local checkout's update
+// builds what it checks itself. A github: flake pushes over HTTPS with a token of
 // the server's GitHub App when the App is installed on its repository, else with its `push_ssh_key`; every job that
 // reaches GitHub is handed such a token on its run's stdin, never in the operation the job keeps. With
 // `update_at` it also runs daily. Every `input_check_interval` the host asks each input's Git remote where its branch
@@ -24,16 +27,20 @@ import type { AgentPool } from "./agents/agent.ts";
 import { level_of_status, worse, type FlakeSettings, type Status } from "./config.ts";
 import { fleet_frozen } from "./fleet_freeze.ts";
 import { due_slot, latest_slot } from "./schedule.ts";
-import type { RemoteHeads, TendedPullRequest } from "../shared/operations.ts";
+import type { CandidateBuilder } from "./deployment/jobs.ts";
+import { build_host_gate } from "./deployment/build_gate.ts";
+import { build_translation } from "./live_builds.ts";
+import { candidate_line, type RemoteHeads, type TendedPullRequest } from "../shared/operations.ts";
 import { clip, last_output_line } from "../shared/text.ts";
 import type { JobToken } from "./github_app.ts";
 import {
-  can_update, metadata_operation, pushes_to_github, remote_heads_operation, tend_pull_request_operation, tends_pull_request, update_operation, wants_run_token, type AppAccess,
+  builds_candidate, can_update, land_operation, metadata_operation, pushes_to_github, remote_heads_operation, tend_pull_request_operation, tends_pull_request, update_operation,
+  wants_run_token, type AppAccess,
 } from "./nixos/commands.ts";
 import { github_repository, parse_metadata, resolve_ref, short_revision, type LockedInput } from "./nixos/flake.ts";
-import { follow_job, launch_job, record_failed_job, type LaunchRequest, type Launched } from "./runs.ts";
+import { follow_job, launch_job, record_failed_job, stop_job, type LaunchRequest, type Launched } from "./runs.ts";
 import { sighting_of, type Sighting } from "./revisions.ts";
-import type { FlakeRevision, Job, RevisionSource, Store } from "./store.ts";
+import type { FlakeRevision, Job, JobWithOutput, RevisionSource, Store } from "./store.ts";
 import type { FlakeReading, InputHead, InputHeadView, UpdateOutcome, Message } from "../shared/api_types.ts";
 import { array_of, is_number, is_string, record_of, shape } from "../shared/guards.ts";
 export type { FlakeReading, UpdateOutcome } from "../shared/api_types.ts";
@@ -71,8 +78,22 @@ export interface FlakeState {
   // Why the server's GitHub App last gave no token, so one failure is logged once.
   github_token_error?: string | null;
   // The update pull request X-Nix last saw open, null until a look finds its number, and the update job that last opened
-  // or updated it, which what its merge starts names as its parent; null or absent when none is watched.
-  watched_pull_request?: { number: number | null; update_job_id: number } | null;
+  // or updated it, which what its merge starts names as its parent; null or absent when none is watched. A held one, whose
+  // candidate's Builds failed, is looked after but never set to merge.
+  watched_pull_request?: { number: number | null; update_job_id: number; held?: boolean } | null;
+  // The running update whose candidate its Builds build, kept so a restart of the server carries it on.
+  update_builds?: UpdateBuildsMemory | null;
+}
+
+// What an update building its candidate keeps between cycles: its job, the candidate commit and the branch it was left
+// on, the deployments it builds, whether it lands by a push (a Land job) rather than its pull request, and who stopped it.
+interface UpdateBuildsMemory {
+  job_id: number;
+  commit: string;
+  branch: string;
+  deployments: string[];
+  lands: boolean;
+  stopped_by: string | null;
 }
 
 export interface FlakeActionOutcome {
@@ -91,6 +112,8 @@ export interface FlakeOptions {
   checked_attributes?: (flake: Flake) => string[];
   // The names of the deployments naming the flake that switch to it by themselves.
   auto_switched_by?: (flake: Flake) => string[];
+  // The deployments naming the flake whose systems an update with check_update "build" builds, one Build each, before it lands.
+  candidate_builders?: (flake: Flake) => CandidateBuilder[];
   // The server's GitHub App, which hands each job reaching GitHub a token of its own; absent leaves every flake to its own settings.
   github?: FlakeGithub;
   // Keeps each revision the flake's reads, updates and head watch find; absent keeps none.
@@ -118,6 +141,9 @@ export interface FlakeGithub {
 }
 
 const flake_job_kinds: Job["kind"][] = ["update"];
+
+// How each deployment's Build of an update's candidate ended, as the update's output names it.
+type CandidateResult = "built" | "failed" | "stopped" | "not started";
 
 // A head the head watcher found on GitHub.
 export interface WatchedHead {
@@ -149,6 +175,7 @@ export class Flake {
   private readonly on_updated: (flake: Flake, job_id: number | null) => void;
   private readonly checked_attributes: (flake: Flake) => string[];
   private readonly auto_switched_by: (flake: Flake) => string[];
+  private readonly candidate_builders: (flake: Flake) => CandidateBuilder[];
   private readonly github: FlakeGithub | null;
   private readonly revisions: FlakeRevisions | null;
   private readonly now: () => number;
@@ -169,6 +196,7 @@ export class Flake {
     this.on_updated = options.on_updated ?? (() => {});
     this.checked_attributes = options.checked_attributes ?? (() => []);
     this.auto_switched_by = options.auto_switched_by ?? (() => []);
+    this.candidate_builders = options.candidate_builders ?? (() => []);
     this.github = options.github ?? null;
     this.revisions = options.revisions ?? null;
     this.now = options.now ?? (() => Math.floor(Date.now() / 1000));
@@ -387,7 +415,7 @@ export class Flake {
     const switching = automatic && this.settings.check_update === "none" ? this.auto_switched_by(this) : [];
     if (switching.length > 0) {
       raise("warning");
-      messages.push({ level: "warning", text: `Updates land unchecked, and ${switching.join(", ")} switch to them automatically: set check_update to build` });
+      messages.push({ level: "warning", text: `Updates land unchecked, and ${switching.join(", ")} switch to them automatically: set check_update to evaluate or build` });
     }
     if (this.checks_inputs() && this.settings.watch_inputs === null && this.settings.land_update !== "pull_request") {
       const review = this.settings.url.startsWith("github:") ? ", or land_update to pull_request to review each one" : "";
@@ -551,7 +579,7 @@ export class Flake {
     const token = await this.run_token();
     // With neither the App's installation on the repository nor a push_ssh_key, no update opened a pull request to tend.
     if (token?.repository !== true && this.settings.push_ssh_key === null) return;
-    const operation = tend_pull_request_operation(this.settings, watched?.number ?? null, token);
+    const operation = tend_pull_request_operation(this.settings, watched?.number ?? null, token, watched?.held === true);
     const result = await this.agents.get(this.settings.host).run(operation, { timeout_in_seconds: this.settings.timeout, stdin: token?.repository === true ? token.token : null });
     const tended = result.exit_code === 0 ? parse_tended(result.stdout) : null;
     if (tended === null) return this.note_tend_error(clip(result.stderr || result.stdout, 400) || `Looking after the pull request exited ${result.exit_code}`);
@@ -684,30 +712,234 @@ export class Flake {
   }
 
   // The update's job; its operation says how it reaches GitHub, while the token itself only ever travels on the run's stdin.
+  // With check_update "build", a github: flake's update leaves a candidate for the deployments' Builds, when any names it.
   private update_request(trigger: string, inputs: string[], access: AppAccess | null): LaunchRequest {
-    const operation = update_operation(this.settings, this.checked_attributes(this), inputs, access);
+    const candidate = builds_candidate(this.settings, access?.repository === true) && this.candidate_builders(this).length > 0;
+    const operation = update_operation(this.settings, this.checked_attributes(this), inputs, access, candidate);
     return { owner: this.id, kind: "update", noun: "update", agent: this.settings.host, operation, trigger };
   }
 
+  // Follows the update's run, or, once the run left a candidate, the Builds of it.
   private async poll_job(job: Job): Promise<void> {
-    const followed = await follow_job(this.store, this.agents, job, this.now, { noun: "update", timeout_in_seconds: this.settings.update_timeout });
+    if (job.run_id === null) return this.step_builds(job);
+    const goes_on = (job_id: number) => candidate_of(this.store.job(job_id)) !== null;
+    const followed = await follow_job(this.store, this.agents, job, this.now, { noun: "update", timeout_in_seconds: this.settings.update_timeout, goes_on });
     if (followed.outcome === "unreachable") return;
     const finished = this.store.job(job.id)!;
     const last_line = last_output_line(finished.output) ?? "";
     if (last_line !== "") this.store.set_progress(job.id, last_line);
+    if (finished.state === "running" && finished.run_id === null) return this.begin_builds(finished);
     if (followed.outcome === "running") return;
+    await this.ended(finished);
+  }
+
+  // Keeps how the update ended, has the flake read, and tells everything naming it when it changed. An update that opened
+  // or updated its pull request is watched until that pull request merges or closes, held from merging when its
+  // candidate's Builds failed.
+  private async ended(finished: JobWithOutput, held = false): Promise<void> {
+    const job = finished;
     const succeeded = finished.state === "succeeded";
-    const summary = succeeded ? last_line || "Finished" : finished.error ?? "The update failed";
-    // An update that opened or updated its pull request is watched until that pull request merges or closes.
-    const opened = succeeded ? opened_pull_request(finished.output) : undefined;
-    const watching = opened === undefined ? {} : { watched_pull_request: { number: opened, update_job_id: job.id } };
+    const summary = succeeded ? last_output_line(finished.output) || "Finished" : finished.error ?? "The update failed";
+    const opened = succeeded || held ? opened_pull_request(finished.output) : undefined;
+    const watching = opened === undefined ? {} : { watched_pull_request: { number: opened, update_job_id: job.id, ...(held ? { held } : {}) } };
     this.store.save_evaluation(this.id, { ...this.state(), last_update: { job_id: job.id, succeeded, finished_epoch: this.now(), summary }, ...watching });
     this.store.add_event(this.id, this.now(), succeeded ? "info" : "error", succeeded ? `Update finished: ${summary}` : `Update failed: ${summary}`);
     const read = await this.read(succeeded ? "update" : "read", succeeded ? job.id : null);
     // An update that moved the flake made the revision the read finds.
     if (succeeded && read.changed && read.revision !== null) this.store.set_job_revision(job.id, read.revision.id);
     if (succeeded || read.changed) this.on_updated(this, job.id);
+    // A pull request whose candidate's Builds passed is set to merge now rather than on the next cycle.
+    if (succeeded && opened !== undefined && candidate_of(finished) !== null && tends_pull_request(this.settings, this.app())) await this.tend_pull_request();
   }
+
+  // ── Update builds ────────────────────────────────────────────────────────
+  //
+  // With check_update "build", a github: flake's update evaluates the new lock and leaves its commit on update_branch as
+  // a candidate (with land_update "pull_request", as the head of its pull request, not set to merge). Its job then goes
+  // on with no run of its own, as Build all does, as the parent of one Build per deployment naming the flake, each named
+  // by the deployment as its target and built at the candidate commit as that deployment builds: on its build host, by
+  // its cache's build, which pushes, when a cache builds it, one system build at a time on each host (build_gate.ts).
+  // A failed Build fails only itself; once every Build ended, the update lands when all passed (its pull request is set
+  // to merge, or a Land job puts the candidate's lock on the branch) and else fails naming the deployments that did not
+  // build, leaving its pull request open but held from merging. Nothing supersedes the Builds, as no other update starts
+  // while one runs; stopping the update stops its Builds. An older agent, which ignores the candidate, builds inside the
+  // update as before and lands, and its update ends with its run.
+
+  // The update's memory while it builds its candidate, rebuilt from its output when the server lost it.
+  private update_builds_memory(parent: Job): UpdateBuildsMemory | null {
+    const memory = this.state().update_builds ?? null;
+    if (memory?.job_id === parent.id) return memory;
+    const candidate = candidate_of(this.store.job(parent.id));
+    if (candidate === null) return null;
+    const deployments = [...new Set([
+      ...this.store.child_jobs(parent.id).flatMap((child) => (child.kind === "build" && child.target !== null ? [child.target] : [])),
+      ...this.candidate_builders(this).map((builder) => builder.id),
+    ])];
+    return { job_id: parent.id, ...candidate, deployments, lands: !candidate.pull_request, stopped_by: null };
+  }
+
+  private remember_builds(memory: UpdateBuildsMemory | null): void {
+    this.store.save_evaluation(this.id, { ...this.state(), update_builds: memory });
+  }
+
+  // Starts the Builds of the candidate the update's run left.
+  private async begin_builds(parent: JobWithOutput): Promise<void> {
+    const memory = this.update_builds_memory(parent)!;
+    this.remember_builds(memory);
+    const names = memory.deployments.join(", ");
+    this.store.append_output(parent.id, `The new lock lands once a Build of it passes for each deployment: ${names}\n`);
+    this.store.add_event(this.id, this.now(), "info", `Update left candidate ${short_revision(memory.commit)} on ${memory.branch}; building it for ${names}`);
+    await this.step_builds(parent);
+  }
+
+  // Takes the update one step: follows its running Builds and Land, starts the Build of each deployment waiting on a host
+  // that builds nothing else, lands the candidate once every Build passed, and ends the update once nothing is left.
+  private async step_builds(parent: Job): Promise<void> {
+    const memory = this.update_builds_memory(parent);
+    // An update with no run and no candidate, which no server leaves, has nothing to follow.
+    if (memory === null) return this.end_builds(parent, null, "failed", "The update's candidate is gone");
+    const builders = new Map(this.candidate_builders(this).map((builder) => [builder.id, builder]));
+    for (const child of this.store.child_jobs(parent.id)) {
+      if (child.state !== "running" || child.run_id === null) continue;
+      await this.follow_child(parent, child, builders.get(child.target ?? ""));
+    }
+    const frozen = fleet_frozen(this.store);
+    if (memory.stopped_by === null && frozen === null) await this.start_builds(parent, memory, builders);
+    const children = this.store.child_jobs(parent.id);
+    const build_of = (id: string) => children.findLast((child) => child.kind === "build" && child.target === id) ?? null;
+    // A deployment gone from the config since the update began is not built.
+    const deployments = memory.deployments.filter((id) => builders.has(id) || build_of(id) !== null);
+    const results = deployments.map((id) => ({ id, result: candidate_result(build_of(id)) }));
+    const running = children.filter((child) => child.state === "running");
+    const waiting = memory.stopped_by === null ? deployments.filter((id) => build_of(id) === null) : [];
+    if (running.length > 0 || waiting.length > 0) {
+      const built = results.filter((entry) => entry.result === "built").length;
+      const building = running.filter((child) => child.kind === "build").map((child) => child.target ?? `#${child.id}`);
+      const progress = running.some((child) => child.kind === "land") ? "Landing the new lock" : [
+        `${built} of ${results.length} Builds passed`, building.length > 0 ? `building ${building.join(", ")}` : null,
+        waiting.length > 0 ? `${waiting.length} waiting${frozen === null ? "" : ` while ${frozen}`}` : null,
+      ].filter((part) => part !== null).join("; ");
+      this.store.set_progress(parent.id, progress);
+      return;
+    }
+    const failed = results.filter((entry) => entry.result !== "built").map((entry) => `${entry.id} (${entry.result})`);
+    const built = results.filter((entry) => entry.result === "built").map((entry) => entry.id);
+    const summary = `${built.length} of ${results.length} Builds passed${built.length > 0 ? `: ${built.join(", ")}` : ""}`;
+    if (memory.stopped_by !== null) return this.end_builds(parent, memory, "failed", `Stopped by ${memory.stopped_by}: ${summary}`);
+    if (failed.length > 0) {
+      const left = memory.lands ? `left on ${memory.branch}` : "left in its pull request, which is not set to merge";
+      return this.end_builds(parent, memory, "failed", `The new lock does not build for ${failed.join(", ")}, so it does not land; it is ${left}`);
+    }
+    if (!memory.lands) return this.end_builds(parent, memory, "succeeded", `${summary}; the pull request lands as it merges`);
+    const land = children.findLast((child) => child.kind === "land") ?? null;
+    if (land === null) return this.start_land(parent, memory);
+    if (land.state === "succeeded") return this.end_builds(parent, memory, "succeeded", `${summary}; landed the new lock`);
+    return this.end_builds(parent, memory, "failed", `${summary}, but the new lock could not land: ${land.error ?? "the Land failed"}`);
+  }
+
+  // Follows one running Build or Land, keeping what a Build built once it ends.
+  private async follow_child(parent: Job, child: Job, builder: CandidateBuilder | undefined): Promise<void> {
+    const translate = child.kind === "build" ? build_translation(this.store, child, this.now) : null;
+    const timeout = child.kind === "land" ? this.settings.update_timeout : null;
+    const followed = await follow_job(this.store, this.agents, child, this.now, { noun: child.kind === "land" ? "landing" : "build", timeout_in_seconds: timeout, translate });
+    if (followed.outcome !== "ended") return;
+    const finished = this.store.job(child.id)!;
+    const what = child.kind === "land" ? "Land" : `${child.target}: Build`;
+    this.store.append_output(parent.id, `${what} #${child.id} ${finished.state === "succeeded" ? "passed" : `failed: ${finished.error ?? "the job failed"}`}\n`);
+    if (child.kind === "build") builder?.ended(finished);
+  }
+
+  // Starts the Build of each deployment waiting for one: one on each host that is up, or can be woken, and builds no
+  // other system now.
+  private async start_builds(parent: Job, memory: UpdateBuildsMemory, builders: Map<string, CandidateBuilder>): Promise<void> {
+    const children = this.store.child_jobs(parent.id);
+    const started = new Set(children.flatMap((child) => (child.kind === "build" && child.target !== null ? [child.target] : [])));
+    const busy = new Set<string>();
+    for (const id of memory.deployments) {
+      const builder = builders.get(id);
+      if (builder === undefined || started.has(id)) continue;
+      const agent = builder.agent();
+      const host = builder.host_name(agent);
+      if (busy.has(host) || build_host_gate.blocker(this.store, host, this.agents.own_host) !== null) continue;
+      const operation = builder.operation(memory.commit);
+      const request = { owner: this.id, kind: "build" as const, noun: `build of ${id}`, agent, trigger: parent.trigger, parent_job_id: parent.id, target: id };
+      if (operation === null) {
+        record_failed_job(this.store, this.now, { ...request, operation: { kind: "programs", steps: [] } }, `${id}'s flake cannot be fixed at commit ${memory.commit}`);
+        this.store.append_output(parent.id, `${id}: its flake cannot be fixed at the candidate commit\n`);
+        continue;
+      }
+      busy.add(host);
+      const launched = await build_host_gate.hold(host, () => launch_job(this.store, this.agents, this.now, { ...request, operation }));
+      // A host that never answered started nothing, so a later step tries again.
+      if (launched.unreachable) continue;
+      if (launched.job_id === null) {
+        record_failed_job(this.store, this.now, { ...request, operation }, launched.error);
+        this.store.append_output(parent.id, `${id}: could not start its Build: ${launched.error}\n`);
+        continue;
+      }
+      this.store.append_output(parent.id, `${id}: Build #${launched.job_id} started on ${host}\n`);
+    }
+  }
+
+  // Starts the Land that puts the candidate's lock on the branch, once every Build passed.
+  private async start_land(parent: Job, memory: UpdateBuildsMemory): Promise<void> {
+    const token = await this.run_token(this.settings.update_timeout);
+    const access: AppAccess | null = token === null ? null : { repository: token.repository, nix: token.nix };
+    const operation = land_operation(this.settings, memory.commit, access);
+    const request = { owner: this.id, kind: "land" as const, noun: "landing", agent: this.settings.host, operation, trigger: parent.trigger, parent_job_id: parent.id };
+    const launched = await launch_job(this.store, this.agents, this.now, { ...request, stdin: access?.repository === true ? token!.token : null });
+    if (launched.unreachable) return;
+    if (launched.job_id === null) {
+      record_failed_job(this.store, this.now, request, launched.error);
+      return this.end_builds(parent, memory, "failed", `Every Build passed, but the Land could not start: ${launched.error}`);
+    }
+    this.store.append_output(parent.id, `Every Build passed; landing the new lock (Land #${launched.job_id})\n`);
+    this.store.set_progress(parent.id, "Landing the new lock");
+  }
+
+  // Ends the update once its Builds, and its Land, have.
+  private async end_builds(parent: Job, memory: UpdateBuildsMemory | null, state: "succeeded" | "failed", summary: string): Promise<void> {
+    this.store.append_output(parent.id, `${summary}\n`);
+    this.store.set_progress(parent.id, summary);
+    this.store.finish_job(parent.id, state, state === "succeeded" ? 0 : null, state === "succeeded" ? null : summary, this.now());
+    this.remember_builds(null);
+    await this.ended(this.store.job(parent.id)!, state === "failed" && memory !== null && !memory.lands && memory.stopped_by === null);
+  }
+
+  // Stops an update building its candidate: its running Builds and Land are stopped, no more start, and it ends once they
+  // have. Null for any other job, which is stopped as usual.
+  stop_before_start(job_id: number, by: string): Promise<{ ok: boolean; message: string; job_id: number } | null> {
+    return this.serial(async () => {
+      const parent = this.running_job();
+      if (parent?.id !== job_id || parent.run_id !== null) return null;
+      const memory = this.update_builds_memory(parent);
+      if (memory === null) return null;
+      this.remember_builds({ ...memory, stopped_by: by });
+      this.store.append_output(parent.id, `${by} stopped the update; its running Builds are stopped and no more start\n`);
+      this.store.add_event(this.id, this.now(), "warning", `${by} stopped update #${parent.id}`);
+      for (const child of this.store.child_jobs(parent.id)) {
+        if (child.state === "running") await stop_job(this.store, this.agents, child.id, by, this.now);
+      }
+      await this.step_builds(parent);
+      return { ok: true, message: `Stopping update #${parent.id}: its running Builds are stopped and no more start`, job_id };
+    });
+  }
+}
+
+// The candidate an update's run left, as its last lines name it, with whether it left it in a pull request; null when
+// it left none, as an older agent's or one finding every input current does.
+function candidate_of(job: JobWithOutput | null): { commit: string; branch: string; pull_request: boolean } | null {
+  if (job === null) return null;
+  const line = candidate_line.exec(job.output);
+  if (line === null || !job.command.includes('"candidate":')) return null;
+  return { commit: line[1]!, branch: line[2]!, pull_request: opened_pull_request(job.output) !== undefined };
+}
+
+// How one deployment's Build of the candidate ended, or that it never started, as for an update stopped first.
+function candidate_result(child: Job | null): CandidateResult {
+  if (child === null || child.state === "running") return "not started";
+  if (child.state === "succeeded") return "built";
+  return child.error?.startsWith("Stopped") === true ? "stopped" : "failed";
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
