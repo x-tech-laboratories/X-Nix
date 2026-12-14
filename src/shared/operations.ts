@@ -300,13 +300,22 @@ export interface GithubUpdateOperation extends NixSettings {
   signing_key?: string | null;
 }
 
-// Where an update's pull request goes, and the nix.conf whose github.com access token opens it.
+// Where an update's pull request goes, and what opens it: a GitHub App when one is given, else the github.com access
+// token of a nix.conf.
 export interface UpdatePullRequest {
   // The repository's owner and name, such as "x-tech-laboratories/X-Nix".
   repository: string;
   // The branch the update's commit is pushed to, the pull request's head, replaced by each update.
   head: string;
-  token_file: string;
+  token_file: string | null;
+  app?: GithubApp | null;
+}
+
+// A GitHub App installed on the repository, which opens the pull request with a token of its installation.
+export interface GithubApp {
+  app_id: string;
+  // The App's PEM private key, read on the agent's host.
+  private_key_file: string;
 }
 
 // Updates a local checkout's lock into a spare file, and writes it over the checkout's own once the check passes.

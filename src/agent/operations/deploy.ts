@@ -4,13 +4,14 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
+import { createSign } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import {
   diff_mark, eval_mark, fresh_lookup, is_derivation, is_store_path, show_argv, toplevel, unfetchable_exit_code, type BuildOperation, type CacheHoldsOperation,
-  type ClosureDiffOperation, type EvaluateOperation, type GithubUpdateOperation, type LocalUpdateOperation, type UpdateCheck, type UpdatePullRequest,
+  type ClosureDiffOperation, type EvaluateOperation, type GithubUpdateOperation, type GithubApp, type LocalUpdateOperation, type UpdateCheck, type UpdatePullRequest,
 } from "../../shared/operations.ts";
 import { marker, on_path, type Context } from "../programs.ts";
 import { checked_derivation, flake_refusal, is_active, no_policy, policy_refused_exit_code, record_system, signature_refusal } from "../policy.ts";
@@ -291,10 +292,20 @@ async function land_as_pull_request(
   message: string, fetcher: typeof fetch,
 ): Promise<number> {
   const say = (line: string) => context.out.write(`${line}\n`);
-  const token = github_token(request.token_file);
-  if (token === null) {
-    say(`${request.token_file} holds no github.com access token, so the update cannot open a pull request`);
-    return 1;
+  let token: string | null;
+  if (request.app != null) {
+    const minted = await installation_token(request.app, request.repository, fetcher);
+    if ("refusal" in minted) {
+      say(`The GitHub App ${request.app.app_id} could not take a token for ${request.repository}, so the update cannot open a pull request: ${minted.refusal}`);
+      return 1;
+    }
+    token = minted.token;
+  } else {
+    token = request.token_file === null ? null : github_token(request.token_file);
+    if (token === null) {
+      say(`${request.token_file ?? "No access_tokens_file"} holds no github.com access token, so the update cannot open a pull request`);
+      return 1;
+    }
   }
   const base = (await git(["-C", repository, "rev-parse", "--abbrev-ref", "HEAD"], { stdout: "keep" })).stdout.trim();
   const pushed = await git(["-C", repository, "push", "--force", "origin", `HEAD:refs/heads/${request.head}`]);
@@ -325,6 +336,40 @@ async function land_as_pull_request(
   if (!created.ok) return refused(created, "open the pull request");
   say(`Opened pull request ${((await created.json()) as { html_url: string }).html_url}`);
   return 0;
+}
+
+// A token of the App's installation on the repository, good for an hour and for that repository alone: a JWT the App
+// signs finds the installation, then takes the token.
+async function installation_token(app: GithubApp, repository: string, fetcher: typeof fetch): Promise<{ token: string } | { refusal: string }> {
+  const key = read_text(app.private_key_file);
+  if (key === null) return { refusal: `${app.private_key_file} cannot be read` };
+  let jwt: string;
+  try {
+    jwt = app_jwt(app.app_id, key);
+  } catch (error) {
+    return { refusal: `${app.private_key_file} holds no RSA private key (${(error as Error).message})` };
+  }
+  const call = (path: string, method = "GET", body?: unknown) => fetcher(`https://api.github.com${path}`, {
+    method,
+    headers: { authorization: `Bearer ${jwt}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const refusal = async (answer: Response, what: string) => ({ refusal: `${what}: ${answer.status} ${(await answer.text()).slice(0, 300)}` });
+  const found = await call(`/repos/${repository}/installation`);
+  if (!found.ok) return refusal(found, "GitHub found no installation of it there");
+  const { id } = (await found.json()) as { id: number };
+  const name = repository.split("/")[1];
+  const taken = await call(`/app/installations/${id}/access_tokens`, "POST", { repositories: [name] });
+  if (!taken.ok) return refusal(taken, `GitHub refused installation ${id} a token`);
+  return { token: ((await taken.json()) as { token: string }).token };
+}
+
+// A JWT the App signs, back-dated a minute for clock drift and good for nine, under GitHub's ten-minute limit.
+function app_jwt(app_id: string, private_key: string): string {
+  const now = Math.floor(Date.now() / 1000);
+  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const unsigned = `${part({ alg: "RS256", typ: "JWT" })}.${part({ iat: now - 60, exp: now + 540, iss: app_id })}`;
+  return `${unsigned}.${createSign("RSA-SHA256").update(unsigned).sign(private_key, "base64url")}`;
 }
 
 // The github.com token of a nix.conf's access-tokens, read only to call GitHub's API with; null when it has none.

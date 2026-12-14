@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-13
 
+- feat(update): open a pull_request update's pull request as a GitHub App, set by github_app_id and github_app_key_file
 - feat(history): add a Clear history button under Settings → General → History, asking before it deletes
 - ci: update the flake lock daily and merge it once CI passes, and merge Dependabot's as the org's automation app
 - feat(cache): with build_pending, start Build all when a check finds targets not built, once per revision of the flake
