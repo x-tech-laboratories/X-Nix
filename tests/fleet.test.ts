@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ConfigError, deployment_settings, fleet_settings, parse_config } from "../src/server/config.ts";
+import { Events } from "../src/server/events.ts";
 import { Fleet, glob_matches, max_selector_length, max_selector_terms, selector_matches, selector_problem, term_matches, type FleetRun } from "../src/server/fleet.ts";
 import { pinned_flake } from "../src/server/nixos/flake.ts";
+import { Poller } from "../src/server/poller.ts";
 import { stop_job } from "../src/server/runs.ts";
 import { Store } from "../src/server/store.ts";
 import { clock, collect, current_closure, cycle, FakeAgent, make_deployment, metadata, result, rewind_drift, rewind_evaluation, type Harness } from "./fake_agent.ts";
@@ -584,5 +586,100 @@ describe("staged automatic switches", () => {
     await cycle(server);
 
     expect(server.deployment.running_job()?.trigger).toBe("automatic");
+  });
+
+  it("names later stages following the same flake by themselves, and none for a deployment the stages leave alone", () => {
+    const { fleet, harnesses } = make_fleet([
+      ...entries, { id: "late", tags: ["late"], ...automatic }, { id: "manual", tags: ["late"], flake }, { id: "elsewhere", tags: ["late"], ...automatic, flake: "github:owner/other" },
+    ], { stages: ["@canary", "@servers", "@late"] });
+    const ids = (id: string) => fleet.later_stages(harnesses.get(id)!.deployment).map((deployment) => deployment.id);
+    expect(ids("canary")).toEqual(["server", "late"]);
+    expect(ids("server")).toEqual(["late"]);
+    expect(ids("late")).toEqual([]);
+    expect(ids("loose")).toEqual([]);
+    fleet.settings = { ...fleet.settings, auto_switch_staged: false };
+    expect(ids("canary")).toEqual([]);
+  });
+
+  // ── Woken by the earlier stage ──
+
+  describe("woken by the earlier stage", () => {
+    // Every owner's own timer waits a week, so nothing in a test that ends well before it comes from the slow resync.
+    const a_week = { interval: "7d", eval_interval: "7d" };
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    // Cycles the deployments by their own timers and by the events, as the server wires them.
+    function wire(fleet: Fleet, harnesses: Map<string, Harness>, store: Store): Poller {
+      vi.useFakeTimers();
+      const deployments = [...harnesses.values()].map((harness) => harness.deployment);
+      const poller = new Poller(deployments, null);
+      poller.follow_new_jobs(store);
+      const events = new Events({
+        store, poller, deployments: () => deployments, caches: () => [], flakes: () => [], hosts: () => [], server_name: "host",
+        later_stages: (deployment) => fleet.later_stages(deployment),
+      });
+      events.start();
+      return poller;
+    }
+
+    it("starts a later stage's switch when the earlier stage's soak runs out, its own timer set for that moment", async () => {
+      const { fleet, harnesses, store } = make_fleet(entries.map((entry) => ({ ...entry, ...a_week })), { stages: ["@canary", "@servers"], soak: "15m" });
+      const canary = harnesses.get("canary")!;
+      const server = harnesses.get("server")!;
+      await in_sync(canary);
+      await drift(server);
+      await collect(server);
+      expect(texts(server)).toContain("Not switching automatically: waiting for canary of stage 1 (@canary) to soak at 0123456789ab for 15 minutes more");
+      expect(server.deployment.idle_interval()).toBe(900);
+
+      const poller = wire(fleet, harnesses, store);
+      const start = clock.now;
+      try {
+        poller.start();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(server.deployment.running_job()).toBeNull();
+
+        // The soak runs out; the server's timer, set for that moment, finds its switch due.
+        clock.now = start + 900;
+        await vi.advanceTimersByTimeAsync(901_000);
+        expect(server.deployment.running_job()?.trigger).toBe("automatic");
+      } finally {
+        poller.stop();
+        clock.now = start;
+      }
+    });
+
+    it("keeps a later stage held while the earlier stage's switch failed, and wakes it once a switch there succeeds", async () => {
+      const { fleet, harnesses, store, agent } = make_fleet(entries.map((entry) => ({ ...entry, ...a_week })), { stages: ["@canary", "@servers"] });
+      const canary = harnesses.get("canary")!;
+      const server = harnesses.get("server")!;
+      // The canary runs the revision in sync, but its last switch to it failed.
+      await in_sync(canary);
+      store.save_evaluation("canary", { ...canary.deployment.evaluation(), switch_failure: { revision: commit, reason: "activation failed" } });
+      await drift(server);
+      await collect(server);
+      expect(texts(server)).toContain("Not switching automatically: canary of stage 1 (@canary) failed to switch to 0123456789ab: activation failed");
+
+      const poller = wire(fleet, harnesses, store);
+      try {
+        poller.start();
+        await vi.advanceTimersByTimeAsync(600_000);
+        expect(server.deployment.running_job()).toBeNull();
+        expect(server.deployment.idle_interval()).toBe(7 * 86_400);
+
+        // A person switches the canary again, which succeeds: the canary's cycle that sees it end clears the failure,
+        // and the server, nudged for it, switches within seconds rather than at its probe a week out.
+        await canary.deployment.act("switch");
+        agent.end(run_of(agent, "canary")!, "done\n", 0);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(canary.deployment.evaluation().switch_failure).toBeUndefined();
+        expect(server.deployment.running_job()?.trigger).toBe("automatic");
+      } finally {
+        poller.stop();
+      }
+    });
   });
 });

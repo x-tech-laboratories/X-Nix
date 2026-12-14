@@ -258,6 +258,37 @@ describe("the events", () => {
     expect(poller.take()).toEqual([]);
   });
 
+  it("cycle the later fleet stages after a cycle of an earlier stage's deployment that changed what they wait on", () => {
+    const { store, harness, other } = wired();
+    // The other deployment of the flake is of a later fleet stage than the first.
+    const poller = new NotingPoller();
+    new Events({
+      store, poller, deployments: () => [harness.deployment, other.deployment], caches: () => [], flakes: () => [], hosts: () => [], server_name: "host",
+      later_stages: (deployment) => deployment.id === harness.deployment.id ? [other.deployment] : [],
+    }).start();
+    const cycled = () => {
+      poller.take();
+      poller.cycled(harness.deployment.id);
+      return poller.take();
+    };
+    // Its first cycle since the server started counts as a change; a cycle that changes nothing cycles nobody.
+    expect(cycled()).toEqual(["other-deploy"]);
+    expect(cycled()).toEqual([]);
+    const save = (values: Record<string, unknown>) => store.save_evaluation(harness.deployment.id, { ...harness.deployment.evaluation(), ...values });
+    save({ switch_failure: { revision: commit("b"), reason: "activation failed" } });
+    expect(cycled()).toEqual(["other-deploy"]);
+    save({ switch_failure: undefined });
+    expect(cycled()).toEqual(["other-deploy"]);
+    save({ in_sync: { revision: commit("b"), since_epoch: clock.now } });
+    expect(cycled()).toEqual(["other-deploy"]);
+    expect(cycled()).toEqual([]);
+    // A deployment no later stage waits on cycles nobody, and an owner that is no deployment is passed over.
+    poller.cycled("fleet");
+    poller.cycled("other-deploy");
+    poller.cycled("other-deploy");
+    expect(poller.take()).toEqual([]);
+  });
+
   it("cycle a connecting agent's host and whatever runs there, and a host's deployments when it reports pulls", () => {
     const { events, poller } = wired();
     events.agent_connected("host");

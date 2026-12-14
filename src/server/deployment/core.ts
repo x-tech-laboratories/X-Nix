@@ -14,6 +14,12 @@ import type { Job, JobKind, Store } from "../store.ts";
 import { revision_driven, target_absent } from "./targets.ts";
 import type { Evaluation, Message, Reading, SwitchStep } from "../../shared/api_types.ts";
 
+// Why an automatic switch waits on other deployments, and, when the wait ends at a known time (an earlier fleet stage's
+// soak running out), that time, which the deployment's timer wakes for (deadlines.ts).
+export interface AutoSwitchHold extends Message {
+  until_epoch?: number;
+}
+
 export interface CoreOptions {
   store: Store;
   agents: AgentPool;
@@ -96,7 +102,7 @@ export abstract class DeploymentCore {
   }
 
   // Why an automatic switch to this revision waits on other deployments, such as earlier fleet stages, or null when it need not.
-  abstract auto_switch_hold(revision: string | null): Message | null;
+  abstract auto_switch_hold(revision: string | null): AutoSwitchHold | null;
 
   // Advances a running job: follows its run, or moves on a held Build or a switch still waiting on what it depends on.
   abstract poll_job(job: Job): Promise<void>;

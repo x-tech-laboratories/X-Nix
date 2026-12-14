@@ -260,6 +260,8 @@ export async function nix_services(
   // What one owner's work changes for another is passed on as events: a revision, a job's end, an agent connecting.
   const events = new Events({
     store, poller, deployments: () => deployments, caches: () => caches, flakes: () => flakes, hosts: () => hosts.values(), server_name,
+    // A later fleet stage's automatic switch is judged again as soon as an earlier stage it waits on moves.
+    later_stages: (deployment) => fleet.later_stages(deployment),
   });
   const stop_events = events.start();
   const on_connect = (status: { host: string }) => events.agent_connected(status.host);
