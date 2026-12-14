@@ -29,7 +29,9 @@ export async function launch(
   let launched: Launched;
   try {
     // A sleeping host is woken for any job but the periodic evaluation, which would keep it from ever sleeping.
-    launched = await launch_job(d.store, d.agents, d.now, { owner: d.id, kind, noun: job_noun(kind), agent: d.agent_for(kind), operation, trigger, wake, parent_job_id });
+    launched = await launch_job(d.store, d.agents, d.now, {
+      owner: d.id, kind, noun: job_noun(kind), agent: d.agent_for(kind), operation, trigger, wake, parent_job_id, revision_id: launched_revision(d, kind),
+    });
   } finally {
     release?.();
   }
@@ -47,9 +49,21 @@ export function launch_guarded(
 
 // Keeps a job that could not start in the history, with why.
 export function record_failed_launch(d: DeploymentCore, kind: JobKind, operation: Operation, trigger: string, error: string, parent_job_id: number | null = null): number {
-  const job_id = record_failed_job(d.store, d.now, { owner: d.id, kind, noun: job_noun(kind), agent: d.agent_for(kind), operation, trigger, parent_job_id }, error);
+  const job_id = record_failed_job(d.store, d.now, {
+    owner: d.id, kind, noun: job_noun(kind), agent: d.agent_for(kind), operation, trigger, parent_job_id, revision_id: launched_revision(d, kind),
+  }, error);
   note_switch_end(d, kind, `Could not start the ${job_noun(kind)}: ${error}`);
   return job_id;
+}
+
+// The kinds of job fixed at the revision last evaluated, which they build or activate the system of.
+const revision_kinds: JobKind[] = ["build", "switch", "boot", "test", "dry-activate", "diff"];
+
+// The revision a job of this kind works on when it starts: the one last evaluated for a build or switch fixed at it,
+// and none for an evaluation, which names the revision it read once it has read it, or a rollback, which activates an
+// older generation.
+export function launched_revision(d: DeploymentCore, kind: JobKind): number | null {
+  return revision_kinds.includes(kind) ? d.evaluated_revision_id() : null;
 }
 
 // Keeps the revision a switch or test failed at, with why, or forgets the last failure once one succeeds.

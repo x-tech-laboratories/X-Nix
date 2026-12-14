@@ -5,6 +5,7 @@ import { AgentError, AgentPool, type Agent, type LongRun, type LongRunPoll, type
 import { deployment_settings, host_settings, type FlakeSettings } from "../src/server/config.ts";
 import type { DeploymentCore } from "../src/server/deployment/core.ts";
 import { Deployment, type DeploymentOptions } from "../src/server/deployment.ts";
+import type { FlakeRevisions } from "../src/server/flake.ts";
 import { Host } from "../src/server/host.ts";
 import { eval_mark } from "../src/server/nixos/commands.ts";
 import { Store } from "../src/server/store.ts";
@@ -71,6 +72,7 @@ interface MetadataOptions {
   last_modified_epoch?: number;
   inputs?: Record<string, number>;
   dirty?: boolean;
+  nar_hash?: string;
   // Each input's original reference in the lock, such as { type: "github", owner: "NixOS", repo: "nixpkgs", ref: "nixos-26.05" }.
   originals?: Record<string, Record<string, unknown>>;
 }
@@ -83,7 +85,7 @@ export function metadata(options: MetadataOptions = {}): RunResult {
   for (const [name, stamp] of Object.entries(inputs)) nodes[name] = { locked: { lastModified: stamp, rev: "0".repeat(40) }, original: options.originals?.[name] ?? { type: "path", path: "/x" } };
   return result(0, JSON.stringify({
     lastModified: last_modified,
-    locked: { [options.dirty ? "dirtyRev" : "rev"]: options.revision ?? "f".repeat(40), lastModified: last_modified },
+    locked: { [options.dirty ? "dirtyRev" : "rev"]: options.revision ?? "f".repeat(40), lastModified: last_modified, ...(options.nar_hash === undefined ? {} : { narHash: options.nar_hash }) },
     locks: { nodes, root: "root", version: 7 },
   }));
 }
@@ -268,7 +270,7 @@ export function make_deployment(
   existing: {
     store?: Store; agent?: FakeAgent; http_check?: (url: string) => Promise<string | null>; flakes?: Map<string, FlakeSettings>; caches?: Cache[];
     check_cache?: (cache: Cache) => void; read_flake?: (flake_id: string) => void; auto_switch_hold?: DeploymentOptions["auto_switch_hold"];
-    from_flake?: boolean; siblings?: () => DeploymentCore[];
+    from_flake?: boolean; siblings?: () => DeploymentCore[]; revisions?: FlakeRevisions;
   } = {},
 ): Harness {
   const store = existing.store ?? new Store(":memory:");
@@ -279,7 +281,7 @@ export function make_deployment(
   const caches = new Map((existing.caches ?? []).map((cache) => [cache.id, cache.settings]));
   const settings = deployment_settings({ id: "host-deploy", flake: "/etc/nixos", ...own }, 0, existing.flakes, () => host.settings, caches);
   const deployment = new Deployment(settings, { store, agents, now: () => clock.now, http_check: existing.http_check, caches: existing.caches, host, check_cache: existing.check_cache, read_flake: existing.read_flake,
-    auto_switch_hold: existing.auto_switch_hold, siblings: existing.siblings,
+    auto_switch_hold: existing.auto_switch_hold, siblings: existing.siblings, revisions: existing.revisions,
   });
   // The host starts on the system its flake last built, as after a switch X-Nix ran, unless a test says otherwise.
   if (existing.from_flake !== false) from_flake(store, deployment.id);

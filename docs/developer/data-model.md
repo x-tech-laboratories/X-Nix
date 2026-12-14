@@ -61,8 +61,43 @@ retry it starts, an automatic switch's parent is `Evaluation.target_found_by` (t
 cache evaluates the cache job in `CacheReading.checked_by`, that first found its target), and a waiting switch is its
 build's parent. `child_jobs` and `chain_root` read the chain.
 
-Four indexes: `jobs_by_deployment (deployment_id, id)` for each owner's history, `jobs_by_run (run_id)` for a run's
+Besides `jobs_by_revision` (below), four indexes: `jobs_by_deployment (deployment_id, id)` for each owner's history, `jobs_by_run (run_id)` for a run's
 job, a partial index on running jobs, which every cycle asks for, and `jobs_by_parent` on `parent_job_id`.
+
+`revision_id` is the flake revision (`flake_revisions.id`) the job works on, null when none is known: an evaluation
+names the revision its metadata read once it ends (`deployment/evaluation.ts`), and so does a cache's check; a Build,
+switch, boot, test, dry activation or closure diff names, at its launch, the revision it is fixed at, the one last
+evaluated (`DeploymentCore.evaluated_revision_id`, `launched_revision` in `deployment/jobs.ts`), and a held Build again
+when it starts; a cache's Build, Build all and push name the revision the cache's last check read, which they follow
+unless the branch moved since; an update names the revision it made once its end, or its pull request's merge, reads
+the flake changed; a switch the agent reported from pull mode names the revision it pulled when that is kept. A
+rollback, reboot, collection, install or media build names none. `LaunchRequest.revision_id` carries it to
+`create_job`, and `set_job_revision` sets it later. Index `jobs_by_revision` on it.
+
+### `flake_revisions`
+
+Every revision of a declared flake X-Nix has learnt of, one row per `(flake_id, commit)`, written by the
+`RevisionRecorder` in `src/server/revisions.ts`:
+
+| Column                 | Holds                                                                                     |
+| ---------------------- | ----------------------------------------------------------------------------------------- |
+| `commit`               | The locked git commit, or for a flake with none (a `path:` flake, a dirty checkout) its narHash. |
+| `nar_hash`, `last_modified_epoch` | From `nix flake metadata`, once a read has given them.                       |
+| `committed_epoch`      | When the commit was made: GitHub's `committedDate` from the head watch, else a git flake's `lastModified`. |
+| `position`             | Its order on the followed branch, larger being newer; null until a head sighting places it. |
+| `parent_commit`        | The commit before it, when GitHub's compare says it is exactly one ahead of the last.    |
+| `seen_epoch`, `seen_by`, `seen_by_job_id` | When, by what (`read`, `update`, `head_watch`, `push`) and by which job it was first seen. |
+| `abandoned`            | Set once a force push or a reset took it off the branch.                                  |
+
+A revision seen again only fills in the columns still null and keeps who saw it first. A sighting that is the
+branch's head (a read of the flake, an update's end, the head watch, a push) places it: with the GitHub App and a
+`github:` flake, GitHub's compare (`GithubApp.compare`) of the newest revision on the branch with the new head gives
+`ahead_by` and `behind_by`; the head goes `ahead_by` past the merge base, which sits `behind_by` before the newest, and
+every revision still on the branch past the merge base is abandoned. Positions count commits relative to the first
+revision recorded rather than from the branch's root. Without the App, outside GitHub, or when GitHub cannot answer,
+the head goes after the largest position yet, and a commit seen before keeps its place. An evaluation's or check's
+sighting never places a revision, since one that started before the branch moved reads an older commit. Index
+`flake_revisions_by_position (flake_id, abandoned, position)`.
 
 ### `job_output`
 
@@ -137,7 +172,9 @@ Older than the retention it deletes finished fleet runs beyond the newest `kept_
 beyond each owner's newest `kept_events_per_owner`. It never deletes a running job, an `install` or `media` job, a job a
 remaining build names, or a job any number under a key naming a job (`job_id`, `step_job_id`, `held_build`,
 `stopped_jobs`) in a state, a reading, a cache reading, a remaining fleet run or a provisioned agent key points at
-(`collect_job_ids`). A pass that deleted jobs then nulls every `parent_job_id` naming one that is gone. Samples keep
+(`collect_job_ids`). A pass that deleted jobs then nulls every `parent_job_id` and `flake_revisions.seen_by_job_id`
+naming one that is gone. Flake revisions are kept, except abandoned ones first seen before the retention that no kept
+job names (`prune_revisions`), after which any `jobs.revision_id` naming a revision that is gone is nulled. Samples keep
 their own retention.
 
 ## Migrations

@@ -31,6 +31,8 @@ import { target_attributes } from "./nixos/attic.ts";
 import { OverdueJobs } from "./overdue.ts";
 import { cycle_log, Poller, type Watched } from "./poller.ts";
 import { RunNudges } from "./run_nudges.ts";
+import { github_repository } from "./nixos/flake.ts";
+import { RevisionRecorder } from "./revisions.ts";
 import { Provisioner } from "./provisioning.ts";
 import { deploys_to, record_pulls } from "./pull_reports.ts";
 import { apply_config, reload_notes, type ReloadOutcome } from "./reload.ts";
@@ -204,7 +206,16 @@ export async function nix_services(
   // A host holds off its reboot and collection while a deployment on it switches, which the deployment refuses in turn while it collects.
   const deployments_on = (host_name: string) => () => config.deployments.filter((deployment) => (deployment.host ?? server_name) === host_name);
   const hosts = new Map(config.hosts.map((host_settings) => [host_settings.id, new Host(host_settings, { store, agents, deployments: deployments_on(host_settings.id) })]));
-  const caches = config.caches.map((cache_settings) => new Cache(cache_settings, { store, agents }));
+  // X-Nix's GitHub App: the one the environment names, or one made on the page and kept in the state folder. Each flake
+  // job that reaches GitHub is handed a token of it.
+  const github_app = new GithubApp({ environment: settings.github_app, state_directory: resolve(state_directory), server_name });
+  // Every revision of a declared flake that a read, an update, the head watch, a push, an evaluation or a check finds,
+  // ordered on its branch through the App's compare where it reaches the flake's GitHub repository.
+  const revisions = new RevisionRecorder({
+    store, github: github_app, warn: (message) => log.warn(message),
+    repository: (flake_id) => github_repository(flakes.find((flake) => flake.id === flake_id)?.settings.url ?? "")?.name ?? null,
+  });
+  const caches = config.caches.map((cache_settings) => new Cache(cache_settings, { store, agents, revisions }));
   const deployments = config.deployments.map((deployment_settings) => new Deployment(deployment_settings, {
     store, agents, caches, host: hosts.get(deployment_settings.host ?? server_name), check_cache: (cache) => void poller.refresh(cache),
     read_flake: (flake_id) => {
@@ -215,6 +226,7 @@ export async function nix_services(
     auto_switch_hold: (deployment, revision) => fleet.auto_switch_hold(deployment, revision),
     // Deployments evaluating the same flake on the same host share one evaluation pass.
     siblings: (): Deployment[] => deployments,
+    revisions,
   }));
   // An update or a push that changed a flake has every deployment and cache naming the flake evaluate afresh, the
   // evaluations naming the update job as their parent. A newer revision first stops the jobs it made stale, as each
@@ -242,10 +254,7 @@ export async function nix_services(
   ])];
   // A flake warns when the deployments switching to it by themselves would take an update nothing checked.
   const auto_switched_by = (flake: Flake) => deployments.filter((deployment) => deployment.settings.flake_id === flake.id && deployment.settings.auto_switch).map((deployment) => deployment.settings.name);
-  // X-Nix's GitHub App: the one the environment names, or one made on the page and kept in the state folder. Each flake
-  // job that reaches GitHub is handed a token of it.
-  const github_app = new GithubApp({ environment: settings.github_app, state_directory: resolve(state_directory), server_name });
-  const flakes = config.flakes.map((flake_settings) => new Flake(flake_settings, { store, agents, on_updated, checked_attributes, auto_switched_by, github: github_app }));
+  const flakes = config.flakes.map((flake_settings) => new Flake(flake_settings, { store, agents, on_updated, checked_attributes, auto_switched_by, github: github_app, revisions }));
   const poller = new Poller(deployments, cycle_log, caches, [provisioner], flakes, [...hosts.values()]);
   poller.follow_new_jobs(store);
   // New output or a run's end makes its owner poll at once rather than waiting out job_poll.
@@ -258,7 +267,11 @@ export async function nix_services(
   const overdue_jobs = new OverdueJobs(store, new Notifier(config.notifications));
   const webhook = settings.webhook_secret_file ? new Webhook({
     secret: load_webhook_secret(settings.webhook_secret_file), debounce_in_seconds: settings.webhook_debounce_seconds, deployments: poller.deployments, store,
-    evaluate: (deployment) => void poller.refresh(deployment), flakes: poller.flakes, read: (flake) => void poller.refresh(flake),
+    evaluate: (deployment) => void poller.refresh(deployment), flakes: poller.flakes,
+    read: (flake) => {
+      flake.note_push();
+      void poller.refresh(flake);
+    },
     update: (flake, inputs) => void flake.update(`push to ${inputs}`, true).then((outcome) => outcome.ok && poller.soon(flake)),
   }) : undefined;
 

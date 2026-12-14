@@ -81,6 +81,7 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | `POST /api/flakes/:id/refresh`    | Reads the flake now.                     |
 | `POST /api/flakes/:id/update`     | Starts Update.                           |
 | `GET /api/flakes/:id/events`      | The flake's events.                      |
+| `GET /api/flakes/:id/revisions`   | `?limit=` (50, at most 500): the flake's revisions, newest on the branch first and then those not placed, each with `job_count`. |
 
 ### Deployments
 
@@ -145,7 +146,7 @@ Registered only when the server has a provisioner.
 
 | Method & path                            | Does                                                                     |
 | ---------------------------------------- | ------------------------------------------------------------------------ |
-| `GET /api/jobs`                          | `?deployment=&kind=&evaluations=1&since=&limit=`: jobs without output.   |
+| `GET /api/jobs`                          | `?deployment=&kind=&evaluations=1&revision=&since=&limit=`: jobs without output; `revision`, an id from the flake's revisions, gives only its jobs, evaluations and checks among them. |
 | `GET /api/jobs/:id`                      | One job with its output; `?from=&cuts=` only what follows (see below).   |
 | `POST /api/jobs/:id/stop`                | Ends a running job's run on its agent; the job fails as stopped.         |
 | `POST /api/jobs/:id/force-start`         | Starts a held Build or a switch waiting to build now, freezing the host's other evaluations and builds until it ends. |
@@ -172,7 +173,8 @@ Registered only when the server has a provisioner.
 
 `GET /api/jobs/:id` answers the job with `output_length` (its whole output's length in JavaScript characters),
 `output_cuts` (how many times its middle was cut), `output_from` (where the `output` given starts), `parent_job_id` and
-`children` (the jobs it started: id, owner, kind, state, trigger, start and end). Without a query
+`children` (the jobs it started: id, owner, kind, state, trigger, start and end), `revision_id` and `revision` (the
+flake revision it works on, as the flake's revisions list it, or null). Without a query
 it gives the whole output from 0. With `?from=<length>&cuts=<count>`, the length and count a client last had, it gives
 only what follows; when the middle was cut since, or `from` is past the end, it gives the whole again from 0. The job
 page (`job_loader` in `src/web/views/jobs.tsx`) appends what follows to what it has.

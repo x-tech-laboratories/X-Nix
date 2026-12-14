@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CacheReading, TargetRow } from "../src/web/api.ts";
 import { CacheView, CachesView } from "../src/web/views/cache.tsx";
 import { FlakesView, FlakeView } from "../src/web/views/flakes.tsx";
-import { cache, flake, job, now } from "./helpers/web_fixtures.ts";
+import { cache, flake, job, now, revision } from "./helpers/web_fixtures.ts";
 import { buttons_of, render_loaded, serve, text_of } from "./helpers/web_render.ts";
 
 vi.mock("@x-tech-laboratories/x-app/web/react/states", async (original) => ({
@@ -217,6 +217,11 @@ describe("one flake", () => {
       }),
       "/api/jobs": [job(9, { kind: "update", deployment_id: "infra" })],
       "/api/flakes/infra/events": [],
+      "/api/flakes/infra/revisions": [
+        revision(3, "c".repeat(40), { position: 12, committed_epoch: now - 2 * 3600, seen_by: "head_watch", job_count: 4 }),
+        revision(2, "b".repeat(40), { position: 11, abandoned: true, seen_by: "update", seen_by_job_id: 9, job_count: 1 }),
+        revision(1, "sha256-0123456789abcdefghij", { position: null, job_count: 0 }),
+      ],
     });
     const html = await render_loaded(<FlakeView id="infra" />);
     const text = text_of(html);
@@ -240,12 +245,20 @@ describe("one flake", () => {
     expect(html).toContain("title=\"Older than the flake&#x27;s max_input_age\"");
     expect(text).toContain("No events yet.");
     expect(buttons_of(html)).toMatchObject({ "Read now": false, Update: false });
+    expect(text).toContain("cccccccc 12 2h ago 10m ago the head watch 4 jobs");
+    expect(text).toContain("bbbbbbbb Abandoned 11");
+    expect(text).toContain("an update 1 job");
+    expect(text).toContain("sha256-01234567");
+    expect(text).toContain("a read none");
+    expect(html).toContain("href=\"#/jobs?revision=3\"");
+    expect(html).toContain("href=\"#/jobs/9\"");
   });
 
   it("disables Update when refused and tells why, and says what nothing names it", async () => {
     serve({
       "/api/flakes/infra": flake("infra", { update_refusal: "The flake is a path, so it cannot be updated", running_job: job(3, { state: "running" }) }),
       "/api/jobs": [], "/api/flakes/infra/events": [{ id: 1, deployment_id: "infra", epoch: now, level: "info", message: "Read revision fedcba98" }],
+      "/api/flakes/infra/revisions": [],
     });
     const html = await render_loaded(<FlakeView id="infra" />);
     const text = text_of(html);
@@ -253,6 +266,7 @@ describe("one flake", () => {
     expect(text).toContain("Nothing names this flake.");
     expect(text).toContain("No updates yet.");
     expect(text).toContain("Not read yet.");
+    expect(text).toContain("No revisions recorded yet.");
     expect(text).toContain("Read revision fedcba98");
     expect(text).toContain("Daily update off");
     expect(text).toContain("Moved inputs updated together every 1d");

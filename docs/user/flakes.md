@@ -23,6 +23,31 @@ Every `interval` the flake's host reads `nix flake metadata`, and the Flakes pag
 changed, and each locked input with its age. With `max_input_age`, the flake warns once its oldest input is older than
 that; a deployment's `auto_switch_max_input_age` also holds its automatic switches at such a lock.
 
+## Revisions
+
+Every commit of a flake X-Nix learns of is kept as a revision: whatever a read finds, what an update made, the head the
+[branch-head watch](#branch-heads-on-github) saw, what a push webhook announced, and what an evaluation or a cache's
+check read. A flake with no commit, such as a `path:` flake, is kept by the hash of its source instead. The flake's page
+lists the newest twenty under **Revisions**:
+
+| Column    | Shows                                                                                                   |
+| --------- | ------------------------------------------------------------------------------------------------------- |
+| Commit    | The commit, cut short (the whole on hover), marked **Abandoned** once a force push or a reset took it off the branch. |
+| Position  | Its order on the branch: larger is newer. A dash for a commit only an evaluation has read so far.       |
+| Committed | How long ago it was committed, as GitHub or the flake's `lastModified` says.                           |
+| Seen      | How long ago X-Nix first learnt of it.                                                                  |
+| Seen by   | What learnt of it first: a read, an update (linking to the update's job), the head watch or a push.     |
+| Jobs      | How many kept jobs work on it, linking to the Jobs page showing only those, evaluations and checks among them. |
+
+"Newer" means later on the branch, never "read later". With the [GitHub App](#the-servers-github-app) connected and a
+`github:` flake, X-Nix asks GitHub how each new head follows the last one, so a force push or a reset marks the
+commits it dropped as abandoned. Without the App, or for a flake outside GitHub, revisions are ordered as they were seen.
+
+Each job's page names the revision it works on: the one an evaluation or check read, the one a build or switch is fixed
+at, or the one an update made. Revisions are small and kept for good, except abandoned ones, which go with the
+history's retention once no kept job names them. Recording revisions changes nothing yet in what X-Nix does; it is the
+first step of [revision-driven reconciliation](/developer/revisions/).
+
 ## Update
 
 Update moves every input of the lock to its newest revision, as `nix flake update` does, and runs as a job on the

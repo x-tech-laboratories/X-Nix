@@ -17,11 +17,20 @@ vi.mock("@x-tech-laboratories/x-app/web/react/states", async (original) => ({
 afterEach(() => void vi.unstubAllGlobals());
 
 const with_output = (id: number, output: string, values: Partial<JobWithOutput & { output_from: number }> = {}) =>
-  ({ ...job(id), output, output_from: 0, output_length: output.length, output_cuts: 0, children: [], ...values });
+  ({ ...job(id), output, output_from: 0, output_length: output.length, output_cuts: 0, children: [], revision: null, ...values });
 
 // ── List ─────────────────────────────────────────────────────────────────────
 
 describe("the Jobs list", () => {
+  it("lists only a revision's jobs, evaluations among them, with a way back to every job", async () => {
+    const calls = serve({ "/api/jobs": [job(7, { kind: "eval", revision_id: 5 })] });
+    const html = await render_loaded(<JobsView show_evaluations={false} revision={5} />);
+    expect(calls.map((call) => call.url)).toEqual(["/api/jobs?limit=200&revision=5"]);
+    expect(text_of(html)).toContain("The jobs of revision 5");
+    expect(text_of(html)).toContain("eval #7");
+    expect(text_of(html)).toContain("Show every job");
+  });
+
   it("lists every job with its owner, and links to show evaluations", async () => {
     const calls = serve({ "/api/jobs": [job(3, { kind: "switch", deployment_id: "tide", progress: "activating" })] });
     const html = await render_loaded(<JobsView show_evaluations={false} />);
@@ -160,6 +169,21 @@ describe("one job", () => {
     const alone = text_of(await render_loaded(<JobView id={17} />));
     expect(alone).not.toContain("Started after");
     expect(alone).not.toContain("Led to");
+  });
+
+  it("names the flake revision it works on, linking to the flake and to every job of the revision", async () => {
+    serve({ "/api/jobs/18": with_output(18, "", {
+      revision_id: 5,
+      revision: {
+        id: 5, flake_id: "infra", commit: "0123456789abcdef0123456789abcdef01234567", nar_hash: null, last_modified_epoch: null, committed_epoch: null,
+        position: 41, parent_commit: null, seen_epoch: now - 60, seen_by: "update", seen_by_job_id: 4, abandoned: true,
+      },
+    }) });
+    const html = await render_loaded(<JobView id={18} />);
+    const text = text_of(html);
+    expect(text).toContain("Revision 01234567 of infra position 41 Abandoned every job of this revision");
+    expect(html).toContain("href=\"#/flakes/infra\"");
+    expect(html).toContain("href=\"#/jobs?revision=5\"");
   });
 
   it("offers Force start to a build waiting for its build host", async () => {

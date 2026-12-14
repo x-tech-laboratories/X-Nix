@@ -364,3 +364,30 @@ describe("/api/github/app", () => {
     expect(back.body).toContain("network down");
   });
 });
+
+// ── Comparing commits ────────────────────────────────────────────────────────
+
+describe("comparing two commits", () => {
+  const base = "a".repeat(40);
+  const head = "b".repeat(40);
+  const path = `/repos/someone/config/compare/${base}...${head}?per_page=1`;
+  const installed = {
+    "GET /repos/someone/config/installation": { id: 11 },
+    "GET /app/installations?per_page=100": installations_answer,
+    "POST /app/installations/11/access_tokens": token_answer,
+    "POST /graphql": { data: { repository: null }, errors: [{ message: "Could not resolve" }] },
+  };
+
+  it("asks GitHub's compare with the installation's token, reading only how far ahead and behind the head is", async () => {
+    const { app, github } = environment_app({ ...installed, [`GET ${path}`]: { status: "diverged", ahead_by: 2, behind_by: 3, files: [] } });
+
+    expect(await app.compare("someone/config", base, head)).toEqual({ status: "diverged", ahead_by: 2, behind_by: 3 });
+    expect(github.calls.find((call) => call.path === path)?.authorization).toBe("Bearer ghs_installation");
+  });
+
+  it("answers null when no token reaches the repository, and fails on an answer it cannot read", async () => {
+    const { app } = environment_app({ ...installed, [`GET ${path}`]: { status: "sideways", ahead_by: 0, behind_by: 0 } });
+    expect(await app.compare("elsewhere/config", base, head)).toBeNull();
+    await expect(app.compare("someone/config", base, head)).rejects.toThrow("unknown comparison status sideways");
+  });
+});

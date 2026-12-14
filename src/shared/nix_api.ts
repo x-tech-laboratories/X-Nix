@@ -71,6 +71,13 @@ export const nix_api = route_table({
   list_flakes: { route: "GET /api/flakes", description: "Lists the flakes the deployments build from, with their inputs, last update and why one cannot update.", params: [] },
   get_flake: { route: "GET /api/flakes/:id", description: "Shows one flake with its inputs, last update and why it cannot update.", params: [flake] },
   list_flake_events: { route: "GET /api/flakes/:id/events", description: "Lists the history of one flake, newest first.", params: [flake] },
+  list_flake_revisions: {
+    route: "GET /api/flakes/:id/revisions",
+    description:
+      "Lists the revisions of one flake X-Nix has seen, newest first by their position on the branch the flake follows, with who saw each first, " +
+      "whether a force push or reset abandoned it, and how many kept jobs work on it; list_jobs with revision lists those jobs.",
+    params: [flake, { name: "limit", schema: whole, optional: true }],
+  },
   refresh_flake: { route: "POST /api/flakes/:id/refresh", description: "Reads a flake's metadata again now, and answers with the flake.", params: [flake] },
   update_flake: { route: "POST /api/flakes/:id/update", description: "Updates a flake's lock file and commits it, as its settings say.", params: [flake] },
 
@@ -229,8 +236,9 @@ export const nix_api = route_table({
     route: "GET /api/jobs",
     description:
       "Lists jobs, newest first: builds, switches, updates and every other command run, with how each ended, and parent_job_id, the job whose end started it. " +
-      "evaluations 1 includes flake evaluations.",
+      "evaluations 1 includes flake evaluations; revision, an id from list_flake_revisions, lists only that revision's jobs, evaluations and checks among them.",
     params: [
+      { name: "revision", schema: whole, optional: true },
       { name: "deployment", schema: any_text, optional: true },
       { name: "kind", schema: any_text, optional: true },
       { name: "evaluations", schema: one_of(["1"]), optional: true },
@@ -243,7 +251,8 @@ export const nix_api = route_table({
     description:
       "Shows one job with its command and output; from, a count of characters, gives only the output after them, " +
       "or all of it again when the output was cut more times than cuts says, and output_from says where the output given starts. " +
-      "parent_job_id is the job whose end started it, such as the update a check evaluates, and children the jobs it started.",
+      "parent_job_id is the job whose end started it, such as the update a check evaluates, and children the jobs it started; " +
+      "revision is the flake revision it works on, as list_flake_revisions gives it, or null.",
     params: [numbered, { name: "from", schema: count, optional: true }, { name: "cuts", schema: count, optional: true }],
   },
   stop_job: {

@@ -68,6 +68,8 @@ export function record_pulls(store: Store, deployments: Iterable<Deployment>, ho
       const job_id = store.create_job({
         deployment_id: deployment.id, kind: "switch", command: report.command, agent: deployment.settings.host, run_id: report.run_id, trigger: "agent pull",
         started_epoch: report.started_epoch,
+        // The commit the agent pulled, when X-Nix has kept it as a revision of the deployment's flake.
+        revision_id: deployment.settings.flake_id === null ? null : store.revision_by_commit(deployment.settings.flake_id, report.revision)?.id ?? null,
       });
       store.append_output(job_id, report.output);
       const ok = report.exit_code === 0;

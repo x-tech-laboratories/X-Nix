@@ -16,6 +16,12 @@ export function job_revision(command: string): string | null {
   return /[?&]rev=([0-9a-f]{40})\b/.exec(command)?.[1] ?? null;
 }
 
+// The commit a job works on: its kept revision's when it names one, else the one its command is pinned at.
+export function job_commit(store: Store, job: Job): string | null {
+  const kept = job.revision_id === null ? null : store.revision(job.revision_id);
+  return kept?.commit ?? job_revision(job.command);
+}
+
 // ── Chains ───────────────────────────────────────────────────────────────────
 
 interface Chain {
@@ -32,13 +38,12 @@ export class Supersessions {
   // The job of each kind let run to its end once its chain reached the limit.
   private readonly kept = new Map<string, number>();
 
-  // Whether `job` may be stopped now, or why it runs on.
+  // Whether `job`, working on the commit `built` (job_commit), may be stopped now, or why it runs on.
   // "limit" is answered once, when the job's chain reaches max_delay and the job is the one kept.
-  verdict(job: Job, revision: string, max_delay: number, now: number): "stop" | "current" | "kept" | "limit" {
-    const built = job_revision(job.command);
+  verdict(job: Job, revision: string, max_delay: number, now: number, built: string | null = job_revision(job.command)): "stop" | "current" | "kept" | "limit" {
     if (built === revision) return "current";
-    // A job following the branch head that started this second may already have read the new revision.
-    if (built === null && job.started_epoch >= now) return "current";
+    // A job following the branch head, not fixed at a commit, that started this second may already have read the new revision.
+    if (job_revision(job.command) === null && job.started_epoch >= now) return "current";
     if (this.kept.get(job.kind) === job.id) return "kept";
     this.kept.delete(job.kind);
     const chain = this.chains.get(job.kind);

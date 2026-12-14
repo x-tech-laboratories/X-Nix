@@ -28,7 +28,7 @@ import { operation_of, quote_markers, unfetchable_exit_code, with_marker_token, 
 import { build_host_gate } from "./build_gate.ts";
 import type { DeploymentCore } from "./core.ts";
 import { sync_pending } from "./evaluation.ts";
-import { built_by, capitalise, deployment_build_operation, job_noun, launch_guarded, note_switch_end } from "./jobs.ts";
+import { built_by, capitalise, deployment_build_operation, job_noun, launch_guarded, launched_revision, note_switch_end } from "./jobs.ts";
 import { built_refusal } from "./refusals.ts";
 
 const cache_check_timeout_in_seconds = 60;
@@ -46,6 +46,7 @@ export async function wait_for_dependencies(
   const run_id = new_run_id(d.id, kind, d.now());
   const job_id = d.store.create_job({
     deployment_id: d.id, kind, command: JSON.stringify(operation), agent: d.agent_for(kind), run_id, trigger, started_epoch: d.now(), parent_job_id,
+    revision_id: launched_revision(d, kind),
   });
   save_wait(d, { job_id, step, step_job_id: building, target: null, since_epoch: d.now() });
   const words = step_words(d, d.evaluation().switch_wait!);

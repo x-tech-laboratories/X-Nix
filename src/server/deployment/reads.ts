@@ -10,7 +10,7 @@ import type { ActionOutcome, DiffOutcome, GenerationSize } from "../../shared/ap
 import { marker_token_of, with_marker_token } from "../../shared/operations.ts";
 import { clip } from "../../shared/text.ts";
 import type { DeploymentCore } from "./core.ts";
-import { launch, record_failed_launch } from "./jobs.ts";
+import { launch, launched_revision, record_failed_launch } from "./jobs.ts";
 import { probe_timeout_in_seconds } from "./reading.ts";
 
 const diff_timeout_in_seconds = 300;
@@ -30,7 +30,9 @@ export async function compute_diff(d: DeploymentCore, force: boolean, trigger: s
   const operation = with_marker_token(diff_operation(d.settings, from, to));
   const result = await d.agents.get(d.settings.host).run(operation, { timeout_in_seconds: diff_timeout_in_seconds });
   if (result.exit_code === -1) return { diff: null, message: `Could not compare the closures: ${clip(result.stderr || result.stdout, 200)}` };
-  const job_id = d.store.create_job({ deployment_id: d.id, kind: "diff", command: JSON.stringify(operation), agent: d.settings.host, run_id: null, trigger, started_epoch: d.now() });
+  const job_id = d.store.create_job({ deployment_id: d.id, kind: "diff", command: JSON.stringify(operation), agent: d.settings.host, run_id: null, trigger, started_epoch: d.now(),
+    revision_id: launched_revision(d, "diff"),
+  });
   d.store.append_output(job_id, [result.stdout, result.stderr].filter(Boolean).join("\n"));
   const diff = parse_diff(result.stdout, from, to, d.now(), job_id, marker_token_of(operation));
   const ok = result.exit_code === 0 && diff.error === null;

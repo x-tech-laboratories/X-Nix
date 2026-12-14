@@ -13,8 +13,8 @@ import { duration } from "@x-tech-laboratories/x-app/web/format";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import { useMemo, useState } from "react";
 import { plan_tree, type PlannedPath, type PlannedState, type PlanRow } from "../../shared/build_plan.ts";
-import { api, type BuildProgress, type Job, type JobLink, type JobWithOutput } from "../api.ts";
-import { JobOwner, live, run_action, plain_toast } from "./shared.tsx";
+import { api, type BuildProgress, type FlakeRevision, type Job, type JobLink, type JobWithOutput } from "../api.ts";
+import { JobOwner, live, revision_label, run_action, plain_toast } from "./shared.tsx";
 
 // The tabs over the job history: every job, or the finished builds with what they made.
 export function JobsTabs({ active }: { active: "jobs" | "builds" }) {
@@ -23,11 +23,16 @@ export function JobsTabs({ active }: { active: "jobs" | "builds" }) {
 
 // ── List ─────────────────────────────────────────────────────────────────────
 
-export function JobsView({ show_evaluations }: { show_evaluations: boolean }) {
-  const jobs = use_resource(() => api<Job[]>(`/api/jobs?limit=200${show_evaluations ? "&evaluations=1" : ""}`), [show_evaluations], live);
+// Every job, or with a revision only the jobs that work on it, evaluations and checks among them.
+export function JobsView({ show_evaluations, revision = null }: { show_evaluations: boolean; revision?: number | null }) {
+  const query = revision !== null ? `&revision=${revision}` : show_evaluations ? "&evaluations=1" : "";
+  const jobs = use_resource(() => api<Job[]>(`/api/jobs?limit=200${query}`), [query], live);
   return (
     <div className="page">
-      <PageHeading title="Jobs" subtitle={<>
+      <PageHeading title="Jobs" subtitle={revision !== null ? <>
+        The jobs of revision {revision}: its evaluations, checks, builds, switches and the update that made it, newest first.{" "}
+        <a href={link(["jobs"])}>Show every job</a>
+      </> : <>
         Every update, build, switch, reboot, collection, cache build and push, install and media build, newest first.{" "}
         <a href={link(["jobs"], { evaluations: show_evaluations ? null : "1" })}>{show_evaluations ? "Hide evaluations and checks" : "Show evaluations and checks"}</a>
       </>} />
@@ -149,6 +154,7 @@ export function JobView({ id }: { id: number }) {
                 facts={[
                   ["Runs on", found.agent ?? "this server"],
                   ...(found.parent_job_id === null ? [] : [["Started after", <a href={link(["jobs", String(found.parent_job_id)])}>job {found.parent_job_id}</a>] as Fact]),
+                  ...(found.revision === null ? [] : [["Revision", <RevisionFact revision={found.revision} />] as Fact]),
                   ...(found.frozen_by === null ? [] : [["Frozen for", <a href={link(["jobs", String(found.frozen_by)])}>job {found.frozen_by}</a>] as Fact]),
                 ]}
                 command={operation === null ? undefined : { title: "Operation", text: operation }}>
@@ -161,6 +167,16 @@ export function JobView({ id }: { id: number }) {
       </Stack>
     </div>
   );
+}
+
+// The flake revision a job works on: its commit, linking to the flake, and to the revision's other jobs.
+function RevisionFact({ revision }: { revision: FlakeRevision }) {
+  return <span>
+    <code title={revision.commit}>{revision_label(revision.commit)}</code> of <a href={link(["flakes", revision.flake_id])}>{revision.flake_id}</a>
+    {revision.position !== null && <span className="muted small"> position {revision.position}</span>}
+    {revision.abandoned && <> <Badge tone="warn" title="A force push or a reset took this commit off the flake's branch">Abandoned</Badge></>}
+    {" "}<a className="small" href={link(["jobs"], { revision: String(revision.id) })}>every job of this revision</a>
+  </span>;
 }
 
 // The jobs one job started, each with its owner and how it went.
