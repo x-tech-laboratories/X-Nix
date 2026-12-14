@@ -1,0 +1,266 @@
+---
+title: Revision-driven reconciliation
+sidebar:
+  order: 10
+---
+
+**Status: design, not built.** This page describes where X-Nix is going; [Flows](/developer/flows/) describes what it
+does today. The choice behind it is in [decisions](/decisions/#drive-everything-from-flake-revisions).
+
+## The idea
+
+Everything X-Nix should have done follows from one fact: the newest revision of a flake. Once that revision is known,
+the ideal state of the whole fleet is known with it:
+
+- every deployment that follows the flake has an evaluation of that revision,
+- the system each evaluation names is built,
+- every cache that serves the deployment holds that system,
+- every host that switches automatically runs that system, or one from a newer revision.
+
+X-Nix keeps that ideal state in the database and compares it with what it has. Each thing missing is an **absence**,
+and each absence has exactly one job that resolves it. X-Nix does not poll each owner on its own timer to find out
+whether something should happen; it reacts to the events that change either side of the comparison and starts the
+jobs for whatever is absent.
+
+```text
+flake revision ─▶ evaluation ─▶ system build ─▶ cache entry ─▶ host deployment
+ (flake, commit)   (revision,     (store path)    (cache,         (deployment,
+                    deployment)                    store path)     revision)
+```
+
+## What changes from today
+
+| Today                                                                                       | With revisions                                                                                     |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| A flake keeps one reading with its current revision; the history of revisions is not kept. | Every revision seen is a row, ordered by the branch's Git history.                                 |
+| A deployment keeps one `Evaluation` and evaluates again every `eval_interval`.             | A deployment is evaluated once per revision (and again only when its evaluation operation changes or the last attempt failed). |
+| A cache finds unbuilt targets with its own check, on its own cycle.                         | A cache's entries are rows keyed by store path; a missing one is an absence of the revision.       |
+| Drift is judged per deployment, and an automatic switch waits `auto_switch_after`.          | A host is behind when its running system belongs to an older revision than the newest it may take. |
+| Superseding is a step each owner takes when told the flake moved, with exceptions.          | Every job carries its revision; a newer revision supersedes every job of an older one before its switch's activation. |
+| `parent_job_id` records which job's end started a job.                                      | Each job also records the revision and the absence it resolves, so the job tree is the revision's lineage. |
+
+## Where X-Nix is today
+
+Checked against the code on 2026-12-14.
+
+**Already there.** Several parts of the event-driven model exist, but per owner (flake, deployment, cache, host)
+rather than per revision:
+
+- An update that ends well, or a flake read that finds a change, has every deployment and cache naming the flake
+  evaluate again and supersede its stale jobs (`on_updated` in `services.ts`).
+- A push webhook reads or updates the flake, or makes the deployments it matches evaluate again (`webhook.ts`).
+- A new job, or a run that ends, makes its owner cycle at once (`follow_new_jobs`, `RunNudges`).
+- A deployment skips evaluating while its flake's revision is unchanged (`flake_unchanged_since`).
+- Builds are fixed at the evaluated commit and refused when they make a different store path (`built_refusal`).
+- Superseding exists, with `max_supersede_delay` (`supersede.ts`).
+- A cache's `build_pending` builds each revision once.
+- `parent_job_id` records the job whose end started each job.
+
+**Gaps**, most important first:
+
+1. **Revisions are not kept.** A flake keeps one reading with its current revision and each deployment one evaluated
+   revision, both overwritten. A job's revision is recovered by parsing `?rev=` out of its command (`job_revision`).
+2. **"Older" has no meaning.** Drift is the running system differing from the target, so after a force push the
+   server can switch a host backwards. Only pull mode checks Git ancestry (`merge-base --is-ancestor` in
+   `src/agent/pull.ts`).
+3. **An evaluation does not lead to a build.** Builds start only from an automatic switch once drift has lasted
+   `auto_switch_after`, the daily `build_at`, a cache's `build_pending`, a fleet run or a person. A deployment that
+   does not switch automatically and is in no cache is never built.
+4. **Builds are not known per store path.** The `builds` table is keyed by owner and target name, so two deployments,
+   or two revisions, with the same system do not share what is built.
+5. **Cache presence is an hourly check of the whole cache**, kept as one reading of target rows, not entries per
+   store path. A push happens only in a switch building elsewhere or through `retry_push`, one target per check.
+   Caches also evaluate their own target lists apart from the deployments.
+6. **Deploying is timed, not driven by revisions.** Drift must last `auto_switch_after` (30 minutes by default),
+   judged on the deployment's 5-minute probe cycle.
+7. **New revisions are found by polling.** Without a webhook the flake is read every hour. A deployment naming a flake
+   reference rather than a declared flake, or a `path:` flake, evaluates every `eval_interval` whatever changed, and
+   unchanged flakes are still evaluated again once a day.
+8. **Superseding is a rule set per owner**, with chains kept in memory and exceptions: a switch someone asked for, a
+   fleet run's Build and a push are never stopped. It also stops builds whose system did not change.
+9. **Absences are stored as special states.** `switch_wait`, `held_build`, `superseded_build`, `auto_switch_due`,
+   `pending_build` and the schedule slots each encode something missing, in each owner's own JSON, and a cycle takes
+   only the first step that applies, so evaluation → build → push → switch takes several cycles.
+10. **The job tree has no revision.** There is no way to list every job of a revision.
+11. **Some changes are not announced.** A host's running system changing is seen only by its 5-minute probe, an
+    agent reconnecting starts nothing but its pull reports, and a cache's garbage collection is no event.
+12. **A host running a system no revision names** is never switched automatically. The design keeps that as the
+    default and adds `X_NIX_UNKNOWN_SYSTEM=replace` (below).
+
+## Entities
+
+Each is a table. Rows are written only by the reconciler and the jobs it starts, never by the page.
+
+### Revision
+
+`flake_revisions (id, flake_id, commit, nar_hash, last_modified_epoch, position, seen_epoch, seen_by_job_id)`
+
+One per commit of the branch a flake follows (or the commit a pin names). A revision changes only when the flake's
+source changes, and since `flake.lock` is part of that source, an update of an input is a new revision too. A `path:`
+flake has no commit; its `nar_hash` is its identity.
+
+Revisions are ordered by the branch's first-parent history: `position` counts commits from the branch's root, so "newer"
+means "later on the branch", never "read later" or "a later clock". A revision that is not on the branch (a force push
+dropped it) keeps its row but is marked `abandoned` and is never the target of new work.
+
+Two revisions may build exactly the same system for a host, for example when a commit changes only a README. The
+evaluation finds this, and everything after it is keyed by the store path, so such a revision costs one evaluation and
+nothing else.
+
+### Evaluation
+
+`evaluations (revision_id, deployment_id, operation_hash, state, drv_path, out_path, job_id, error)`
+
+The deployment's toplevel at that revision: the derivation and the store path it builds. Evaluation of a locked flake
+is pure, so one success per revision, deployment and operation is final. `operation_hash` covers what else shapes the
+evaluation (the attribute, overrides, the evaluating host's Nix), so a config change asks for a new one.
+
+### System build
+
+`system_builds (out_path, drv_path, builder, state, job_id)`
+
+A system is built once per store path wherever the deployment's `direct_on` says, whatever revision or deployment
+asked for it. Two hosts that share a system, or two revisions with the same system, share the build.
+
+### Cache entry
+
+`cache_entries (cache_id, out_path, state, job_id, checked_epoch)`
+
+Whether a cache holds the system. `present` is learnt from a push that succeeded or a check of the cache's narinfo;
+`absent` from a check or from the cache server's garbage collection.
+
+### Host deployment
+
+`host_deployments (deployment_id, revision_id, out_path, state, job_id, activated_epoch)`
+
+A switch of a deployment to a revision's system, with the states `waiting`, `switching`, `activated`, `confirmed`,
+`rolled_back`, `failed`. The host's running system, read by its probe, is mapped back to revisions through
+`evaluations.out_path`: the host *runs* revision R when its running system is R's system for that deployment, and
+*is at* the newest such revision.
+
+## Absences and the jobs that resolve them
+
+For the target revision `R` of each flake (the newest one on its branch, or the pin's), the reconciler walks this
+list for every deployment `D` following it and starts the first job each chain is missing:
+
+| Absence                                                                          | Job started                | Parent job                    |
+| -------------------------------------------------------------------------------- | -------------------------- | ----------------------------- |
+| No successful evaluation of `(R, D)`                                             | `eval`                     | The job that found `R`        |
+| No successful build of the evaluation's `out_path` where `D` builds, and no cache that `D` reads from holds it | `build`                    | The evaluation                |
+| A cache serving `D` has no entry for `out_path`                                  | `push` (or the cache's own build when the cache builds) | The build              |
+| `D` switches automatically, its host is at a revision older than `R`, and nothing holds the switch | `switch`                   | The push, or the build when no cache is involved |
+
+A host whose running system no revision names (switched by hand from a checkout, or by another tool) is handled as
+the server's environment says, through `X_NIX_UNKNOWN_SYSTEM`:
+
+- `hold` (the default): the switch is held with the reason "the running system was not built from this flake", as
+  today, until someone switches the host once by hand.
+- `replace`: the host counts as behind and gets `R`'s system like any other.
+
+Holds stay what they are today, read at the last step only: a pin, a maintenance window, the fleet freeze, a staged
+rollout's earlier stage still soaking, `auto_switch_after`. A held switch is an absence that is known and waiting,
+shown with the reason that holds it, not a job.
+
+A failed job leaves its absence in place with a back-off (`retry_interval`), so a broken revision is retried a few
+times and then shown as failed at that revision until a newer one arrives.
+
+## Events
+
+The reconciler runs for a flake whenever something changes either side of its comparison, at once and one run at a
+time per flake (later events during a run fold into one more run):
+
+| Event                                                        | What it changes                                    |
+| ------------------------------------------------------------ | -------------------------------------------------- |
+| The head query, an update job's end or a flake read finds a new commit | A new revision; the target revision moves. |
+| Any job of the chain ends                                    | An absence resolved, or failed.                    |
+| A host's probe reads a different running system, or its agent connects | Which revision the host is at.            |
+| A cache check or the cache server's garbage collection       | Cache entries present or absent.                   |
+| A config reload, a pin set or cleared, a freeze or window that ends | Which revision is the target; what holds a switch. |
+
+### Watching branch heads
+
+New revisions are found by asking GitHub, not by waiting for a webhook, since X-Nix's server is often reachable only
+on a private network. Every 10 seconds (`X_NIX_HEAD_POLL`) the server sends **one** GraphQL query to
+`https://api.github.com/graphql` that asks, through one alias per repository, for the head commit (`oid`,
+`committedDate`) of every branch it follows: each flake's own branch and the branch of every input (an input locked to
+a commit is skipped, and an input with no ref follows the repository's `defaultBranchRef`). One query of any number of
+repositories costs about one point of the token's 5,000 points an hour, so polling every 10 seconds uses about 360.
+The query runs with an installation token of X-Nix's GitHub App (see [decisions](/decisions/#one-github-app-created-and-connected-from-the-page-instead-of-tokens)).
+
+Every input is queried, but how soon a move is taken depends on the input:
+
+| Input                              | When it moves                                                                     |
+| ---------------------------------- | --------------------------------------------------------------------------------- |
+| Named in `watch_inputs`            | Updated at once: only the inputs that moved are updated (`nix flake update <input>…`), so an upstream input never rides along with a change being landed. |
+| Any other                          | Noted ("nixpkgs moved 3 hours ago; updates in 9 hours") and updated with the others every `update_every` (default `1d`, at `update_at` when set). |
+
+So the inputs being worked on (one's own apps, say) land within seconds, while a fast-moving upstream such as nixpkgs
+reaches the fleet once a day, and a fleet nobody is developing on is not rebuilt and switched all day long.
+
+When a head moves and is taken:
+
+- **A flake's own branch:** the flake is read at once, which records the new revision and starts its evaluations,
+  builds, cache pushes and deployments.
+- **An input's branch:** the flake is updated (above); the update lands on the flake's branch (pushed, or through its
+  pull request), the next query sees that branch move, and the chain above follows.
+
+An input outside GitHub keeps today's `git ls-remote` check every `input_check_interval`. When the query fails or the
+token runs out of points, the server backs off and the slow resync still finds the move.
+
+Polling stays only for facts nothing announces: the flake's branch moving without a webhook, a host switched by hand,
+a cache emptied behind X-Nix's back. Each is read on a slow timer, and a difference it finds is an event like any
+other. A job's run is still followed by offset as today ([long runs](/developer/flows/#long-runs)); its end is the
+event.
+
+## Superseding
+
+Because every job knows its revision, superseding needs no per-owner rules. When the target revision of a flake moves
+from `R1` to `R2`:
+
+1. Every running evaluation of a revision older than `R2` is stopped.
+2. Every running build or push is kept until `R2`'s evaluation for the same deployment ends; it is stopped then only
+   if `R2` builds a different system, so a build of an unchanged system is never thrown away. A build several
+   deployments share is stopped only when none of them still needs it.
+3. Every waiting or building switch of an older revision is stopped. A switch past its pre-switch checks (its
+   activation has begun) is never stopped; it ends, and the host is then simply behind `R2`.
+4. The stopped jobs end as "Superseded by revision …", which nothing reads as a failure, and their absences move to
+   `R2`.
+
+`max_supersede_delay` stays as the guard against a flake that moves faster than it builds: once the chain of a
+deployment has been superseded for that long, the running build is left to finish and its system is deployed, then the
+deployment catches up.
+
+## The job tree
+
+Every job row gains `revision_id` and `absence` (`eval`, `build`, `push`, `switch`). `parent_job_id` stays the job
+whose end started it. Together they draw the tree the Jobs page shows:
+
+```text
+Revision a1b2c3d (fleet-config, main, position 412)
+└─ update #9001
+   └─ eval desktop #9002 ─▶ /nix/store/…-nixos-system-desktop
+      └─ build #9005 on desktop
+         ├─ push to cache-main #9007
+         │  └─ switch desktop #9010   confirmed
+         └─ push to cache-spare #9008
+   └─ eval laptop #9003 ─▶ /nix/store/…-nixos-system-laptop
+      └─ build #9006 on desktop   (shared by server: same system)
+```
+
+A revision's page shows the same tree as a grid: one row per deployment, one column per step, each cell present,
+running, absent, held (with why) or failed.
+
+## Moving there
+
+The reconciler can grow beside today's owners, one step at a time, each step shippable on its own:
+
+1. Record revisions: write `flake_revisions` from every flake read, update and webhook, and `revision_id` on every
+   job. Nothing else changes.
+2. Evaluate per revision: `evaluations` replace the deployment's single `Evaluation` as the source of the target, and
+   a new revision starts evaluations at once. `eval_interval` goes.
+3. Build and cache per store path: `system_builds` and `cache_entries`; the cache's check writes entries rather than
+   its own target rows, and Build all becomes the reconciler's build absences.
+4. Deploy per revision: `host_deployments` and the switch absence replace drift and the automatic-switch steps of the
+   deployment's state machine.
+5. Supersede by revision, as above, replacing `supersede.ts`'s per-owner rules.
+6. Drop the owners' cycles down to the slow reads that remain.
