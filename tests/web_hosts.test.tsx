@@ -106,7 +106,7 @@ describe("one host", () => {
     expect(Object.keys(buttons_of(html))).toEqual(expect.arrayContaining(["Check now", "Switch", "Reboot", "Read again"]));
     expect([...html.matchAll(/<button[^>]*>Reboot<\/button>/g)]).toHaveLength(1);
     expect(html).toContain("href=\"#/hosts/orbit/machine\"");
-    expect(calls.map((call) => call.url)).toContain("/api/jobs?deployment=orbit&limit=10");
+    expect(calls.map((call) => call.url)).toContain("/api/jobs?deployment=orbit&evaluations=1&limit=10");
   });
 
   it("opens on the Store tab for a host with no deployment, and leaves out the System tab", async () => {

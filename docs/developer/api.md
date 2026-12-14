@@ -151,7 +151,7 @@ Registered only when the server has a provisioner.
 
 | Method & path                            | Does                                                                     |
 | ---------------------------------------- | ------------------------------------------------------------------------ |
-| `GET /api/jobs`                          | `?deployment=&kind=&evaluations=1&revision=&since=&limit=`: jobs without output; `revision`, an id from the flake's revisions, gives only its jobs, evaluations and checks among them. |
+| `GET /api/jobs`                          | `?deployment=&kind=&evaluations=1&revision=&parents=1&since=&limit=`: jobs without output; `revision`, an id from the flake's revisions, gives only its jobs, evaluations and checks among them; `parents=1` adds each listed job's chain of parents, marked `context`. |
 | `GET /api/jobs/:id`                      | One job with its output; `?from=&cuts=` only what follows (see below).   |
 | `POST /api/jobs/:id/stop`                | Ends a running job's run on its agent; the job fails as stopped.         |
 | `POST /api/jobs/:id/force-start`         | Starts a held Build or a switch waiting to build now, freezing the host's other evaluations and builds until it ends. |

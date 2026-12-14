@@ -171,7 +171,7 @@ describe("the System tab", () => {
     expect(data.deployments).toEqual([]);
     expect(calls.map((call) => call.url).sort()).toEqual([
       "/api/deployments/my%20orbit/deployments?limit=10", "/api/deployments/my%20orbit/evaluations?limit=10", "/api/deployments/my%20orbit/events", "/api/deployments/my%20orbit/target",
-      "/api/jobs?deployment=my%20orbit&limit=10",
+      "/api/jobs?deployment=my%20orbit&evaluations=1&limit=10",
     ]);
   });
 

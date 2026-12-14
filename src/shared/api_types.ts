@@ -65,6 +65,12 @@ export interface Job {
   revision_id: number | null;
 }
 
+// A job as list_jobs gives it: context is set when it is listed only because a job the list holds descends from it
+// (parents 1), though the list's own filter or limit would leave it out, such as a job older than the newest asked for.
+export interface ListedJob extends Job {
+  context?: true;
+}
+
 // A job another started, as the job it came from lists it.
 export type JobLink = Pick<Job, "id" | "deployment_id" | "kind" | "state" | "trigger" | "started_epoch" | "finished_epoch">;
 

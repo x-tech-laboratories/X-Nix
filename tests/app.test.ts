@@ -18,7 +18,7 @@ import { clock, collect, current_closure, FakeAgent, generations_result, make_de
 import type { CoverageEntry, DriftEntry } from "../src/server/summaries.ts";
 import { defined } from "./helpers/defined.ts";
 import { before } from "../src/shared/text.ts";
-import type { CacheEntryView, DeploymentEvaluations, DeploymentTarget } from "../src/shared/api_types.ts";
+import type { CacheEntryView, DeploymentEvaluations, DeploymentTarget, ListedJob } from "../src/shared/api_types.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -238,6 +238,23 @@ describe("/api/deployments", () => {
     expect(jobs[0]?.trigger).toBe("admin");
     expect((await inject("GET", `/api/jobs/${defined(jobs[0]).id}`)).json()).toHaveProperty("output");
     expect((await inject("GET", "/api/jobs?kind=collect")).json()).toEqual([]);
+  });
+
+  it("lists with parents 1 the chain of jobs each listed job descends from, marked context, though the filter leaves them out", async () => {
+    const harness = make_deployment();
+    const { inject } = await start_app(harness);
+    const job = (kind: "check" | "build" | "switch" | "update", parent_job_id: number | null) => harness.store.create_job({
+      deployment_id: "host-deploy", kind, command: "{}", agent: null, run_id: null, trigger: "schedule", started_epoch: 1, parent_job_id,
+    });
+    const update = job("update", null);
+    const check = job("check", update);
+    const build = job("build", check);
+    const alone = job("switch", null);
+
+    const plain = (await inject("GET", "/api/jobs?limit=2")).json<ListedJob[]>();
+    expect(plain.map((listed) => listed.id)).toEqual([alone, build]);
+    const nested = (await inject("GET", "/api/jobs?limit=2&parents=1")).json<ListedJob[]>();
+    expect(nested.map((listed) => [listed.id, listed.context ?? false])).toEqual([[alone, false], [build, false], [check, true], [update, true]]);
   });
 
   it("answers 404 for an unknown deployment, and 400 for an unknown action", async () => {

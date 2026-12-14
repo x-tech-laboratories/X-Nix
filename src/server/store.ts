@@ -848,6 +848,18 @@ export class Store {
     return job_row.all(rows);
   }
 
+  // Every job the given jobs descend from that they do not hold themselves, whatever its kind or age: the job whose
+  // end started each, and the one that started that, up to a job nothing started. A pruned parent is no longer kept,
+  // so a chain ends at the oldest job still kept.
+  job_ancestors(jobs: Job[]): Job[] {
+    const held = new Set(jobs.map((job) => job.id));
+    const wanted = [...new Set(jobs.map((job) => job.parent_job_id).filter((id): id is number => id !== null && !held.has(id)))];
+    if (wanted.length === 0) return [];
+    const rows = this.statement(`WITH RECURSIVE chain(id) AS (SELECT value FROM json_each(?) UNION SELECT jobs.parent_job_id FROM jobs JOIN chain ON jobs.id = chain.id
+      WHERE jobs.parent_job_id IS NOT NULL) SELECT ${job_columns} FROM jobs WHERE id IN (SELECT id FROM chain) ORDER BY id DESC`).all(JSON.stringify(wanted));
+    return job_row.all(rows).filter((job) => !held.has(job.id));
+  }
+
   // ── Flake revisions ──────────────────────────────────────────────────────
 
   revision(id: number): FlakeRevision | null {

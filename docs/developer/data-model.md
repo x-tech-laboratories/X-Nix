@@ -232,7 +232,8 @@ start)`), so adding output writes only the new piece. `Store.job` joins them; `j
 
 `JobKind` is one of `eval`, `update`, `build`, `switch`, `boot`, `test`, `dry-activate`, `rollback`, `diff`, `reboot`,
 `collect`, `check`, `build-target`, `build-all`, `push`, `next-boot`, `install`, `media`. Evaluations and checks are
-left out of job lists unless asked for, since they run every hour.
+left out of `list_jobs` unless asked for (`evaluations=1`); the page's job lists always ask. With `parents=1` the list
+also holds every job a listed job descends from (`parent_job_id`), whatever the filter or limit, marked `context`.
 
 ### `events`
 

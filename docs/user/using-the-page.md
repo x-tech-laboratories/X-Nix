@@ -103,8 +103,9 @@ Every action that changes a machine asks you to confirm first, and answers with 
 
 ## Jobs
 
-The Jobs page lists every job, newest first, with what started it and its last line. **Show evaluations and checks**
-adds the hourly evaluations and cache checks. The **Builds** tab lists every finished build. See
+The Jobs page lists every job, evaluations and cache checks among them, newest first, with what started it and its
+last line. Each job sits under the job whose end started it, even when that job is older than the newest the page
+shows; such a job is dimmed, as it is listed only for the jobs under it. The **Builds** tab lists every finished build. See
 [Jobs and builds](/user/jobs-and-builds/).
 
 ![The Jobs page](/assets/screenshots/jobs.png)

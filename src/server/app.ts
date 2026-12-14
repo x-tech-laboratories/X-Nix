@@ -26,11 +26,11 @@ import { collect_command } from "./nixos/garbage.ts";
 import { agent_snippet, parse_install_request } from "./nixos/provision.ts";
 import { metric_families, readiness, type Readiness } from "./metrics.ts";
 import { clear_history } from "./retention.ts";
-import { metric_names, sample_retention_in_seconds, type EventRow, type FlakeRevisionView, type Job, type JobKind, type Metric, type Sample, type Store } from "./store.ts";
+import { metric_names, sample_retention_in_seconds, type EventRow, type FlakeRevisionView, type JobKind, type Metric, type Sample, type Store } from "./store.ts";
 import { agent_runs, forget_agent_run, stop_agent_run, stop_job, type AgentRunView } from "./runs.ts";
 import type { NixWorld } from "./services.ts";
 import { coverage_entry, drift_entry, type CoverageEntry, type DriftEntry } from "./summaries.ts";
-import type { ProvisioningView, BuildsAnswer, HealthAnswer, FlakeView, HeadWatchView, HostView, DeploymentView, FleetView, CacheView, DeploymentEvaluations, DeploymentTarget, CacheEntryView, HostDeploymentView } from "../shared/api_types.ts";
+import type { ListedJob, ProvisioningView, BuildsAnswer, HealthAnswer, FlakeView, HeadWatchView, HostView, DeploymentView, FleetView, CacheView, DeploymentEvaluations, DeploymentTarget, CacheEntryView, HostDeploymentView } from "../shared/api_types.ts";
 export type { ProvisioningView, BuildsAnswer, HealthAnswer, ActionView, FlakeUser, FlakeView, GcView, HostView, DeploymentView, FleetView, CacheView } from "../shared/api_types.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
@@ -769,9 +769,9 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   // ── Jobs ─────────────────────────────────────────────────────────────────
 
   // A `since` time lets charts take every job after it, rather than the newest few hundred.
-  serve(app, "list_jobs", async (request): Promise<Job[]> => {
+  serve(app, "list_jobs", async (request): Promise<ListedJob[]> => {
     const since = request.query.since || undefined;
-    return store.jobs({
+    const jobs = store.jobs({
       deployment_id: request.query.deployment || undefined,
       kind: (request.query.kind as JobKind | undefined) || undefined,
       include_evaluations: request.query.evaluations === "1",
@@ -779,6 +779,10 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
       revision_id: request.query.revision,
       limit: Math.min(since === undefined ? 500 : 5000, request.query.limit ?? 100),
     });
+    // With parents, each listed job's chain of parents comes too, so the Jobs page can always nest a job under the one
+    // that started it, though the filter or the limit left that one out.
+    if (request.query.parents !== "1") return jobs;
+    return [...jobs, ...store.job_ancestors(jobs).map((job): ListedJob => ({ ...job, context: true }))];
   });
 
   // A job with its whole output, or with ?from=<characters>&cuts=<count> only what follows the output a page already has,

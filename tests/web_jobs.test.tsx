@@ -24,22 +24,36 @@ const with_output = (id: number, output: string, values: Partial<JobWithOutput &
 describe("the Jobs list", () => {
   it("lists only a revision's jobs, evaluations among them, with a way back to every job", async () => {
     const calls = serve({ "/api/jobs": [job(7, { kind: "eval", revision_id: 5 })] });
-    const html = await render_loaded(<JobsView show_evaluations={false} revision={5} />);
-    expect(calls.map((call) => call.url)).toEqual(["/api/jobs?limit=200&revision=5"]);
+    const html = await render_loaded(<JobsView revision={5} />);
+    expect(calls.map((call) => call.url)).toEqual(["/api/jobs?limit=200&parents=1&revision=5"]);
     expect(text_of(html)).toContain("The jobs of revision 5");
     expect(text_of(html)).toContain("Job ID For");
     expect(text_of(html)).toContain("eval 7 orbit");
     expect(text_of(html)).toContain("Show every job");
   });
 
-  it("lists every job with its owner, and links to show evaluations", async () => {
+  it("lists every job with its owner, evaluations and checks among them, with the jobs each descends from", async () => {
     const calls = serve({ "/api/jobs": [job(3, { kind: "switch", deployment_id: "tide", progress: "activating" })] });
-    const html = await render_loaded(<JobsView show_evaluations={false} />);
+    const html = await render_loaded(<JobsView />);
     expect(text_of(html)).toContain("switch 3 tide");
-    expect(text_of(html)).toContain("Show evaluations and checks");
+    expect(text_of(html)).not.toContain("evaluations and checks");
     expect(html).toContain("href=\"#/deployments/tide\"");
-    expect(html).toContain("href=\"#/jobs?evaluations=1\"");
-    expect(calls.map((call) => call.url)).toEqual(["/api/jobs?limit=200"]);
+    expect(calls.map((call) => call.url)).toEqual(["/api/jobs?limit=200&parents=1&evaluations=1"]);
+  });
+
+  it("nests a job under a parent listed only for context, dimmed, where the parent's newest descendant would come", async () => {
+    serve({ "/api/jobs": [
+      job(40, { kind: "switch", deployment_id: "tide" }),
+      job(39, { kind: "build", deployment_id: "tide", parent_job_id: 20 }),
+      { ...job(20, { kind: "check", deployment_id: "fleet" }), context: true },
+    ] });
+    const html = await render_loaded(<JobsView />);
+    const text = text_of(html);
+    const order = ["switch 40", "check 20", "build 39"].map((name) => text.indexOf(name));
+    expect(order.every((position) => position >= 0)).toBe(true);
+    expect([...order].sort((first, second) => first - second)).toEqual(order);
+    expect(text).not.toContain("from job");
+    expect(html).toContain("Shown because a job below it descends from it");
   });
 
   it("nests each job under the job that started it when the page shows both, and links to a parent it does not show", async () => {
@@ -50,7 +64,7 @@ describe("the Jobs list", () => {
       job(11, { kind: "check", deployment_id: "fleet", parent_job_id: 10 }),
       job(9, { kind: "build", deployment_id: "tide", parent_job_id: 4 }),
     ] });
-    const html = await render_loaded(<JobsView show_evaluations />);
+    const html = await render_loaded(<JobsView />);
     const text = text_of(html);
     // The check heads its chain, its children follow it oldest first, and the build stays at the top.
     const order = ["check from job 10 11", "build-all 12", "push 13", "switch 14", "build from job 4 9"].map((name) => text.indexOf(name));
@@ -64,15 +78,13 @@ describe("the Jobs list", () => {
 
   it("builds the trees of what started what", () => {
     const trees = job_tree([job(3, { parent_job_id: 1 }), job(2, { parent_job_id: 1 }), job(1), job(5, { parent_job_id: 4 })]);
-    expect(trees.map((node) => [node.job.id, node.children.map((child) => child.job.id)])).toEqual([[1, [2, 3]], [5, []]]);
+    expect(trees.map((node) => [node.job.id, node.children.map((child) => child.job.id)])).toEqual([[5, []], [1, [2, 3]]]);
   });
 
-  it("asks for evaluations when shown, and says when there are no jobs", async () => {
-    const calls = serve({ "/api/jobs": [] });
-    const text = text_of(await render_loaded(<JobsView show_evaluations />));
+  it("says when there are no jobs", async () => {
+    serve({ "/api/jobs": [] });
+    const text = text_of(await render_loaded(<JobsView />));
     expect(text).toContain("No jobs yet.");
-    expect(text).toContain("Hide evaluations and checks");
-    expect(calls.map((call) => call.url)).toEqual(["/api/jobs?limit=200&evaluations=1"]);
   });
 });
 

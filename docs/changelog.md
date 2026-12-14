@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-14
 
+- feat(jobs): show evaluations and checks on every job list, and on the Jobs page nest each job under the job that started it, loading that job too when the list would leave it out and dimming it
 - feat(revisions): count a host ahead of its target as in sync, retry a failed or undone automatic switch up to three times with back-off before latching it until a new target, a person's switch or Clear, and have a fleet run retry a host a newer revision superseded at that revision before its stage finishes
 - feat(jobs): show each job's ID in its own column on the Jobs list, apart from its kind
 - feat(agent): run a switch's pre-switch checks again once its fetch or build is done, right before it begins to change the host, refusing the switch when one fails after the build and keeping it stoppable through that second pass, and build a checked nixos-rebuild switch first so its checks have a build to follow

@@ -66,7 +66,7 @@ export function FlakeView({ id }: { id: string }) {
   const page = use_resource(async (): Promise<FlakePage> => {
     const [flake, jobs, events, revisions] = await Promise.all([
       api<Flake>(path),
-      api<Job[]>(`/api/jobs?deployment=${encodeURIComponent(id)}&limit=10`),
+      api<Job[]>(`/api/jobs?deployment=${encodeURIComponent(id)}&evaluations=1&limit=10`),
       api<EventRow[]>(`${path}/events`),
       api<FlakeRevisionView[]>(`${path}/revisions?limit=20`),
     ]);
