@@ -48,14 +48,21 @@ describe("read_nix_settings", () => {
   it("reads each setting from its variable, with the machine's name and a 10 s debounce by default", () => {
     expect(read_nix_settings({})).toEqual({
       server_name: hostname(), webhook_secret_file: null, webhook_debounce_seconds: 10, server_key_file: null, history_retention_seconds: 180 * 86_400, local_agent: false, github_app: null,
+      head_poll_seconds: 10,
     });
     expect(read_nix_settings({
       X_NIX_SERVER_NAME: "odin", X_NIX_WEBHOOK_SECRET_FILE: "/run/secret", X_NIX_WEBHOOK_DEBOUNCE: "30s", X_NIX_SERVER_KEY_FILE: "/run/key",
-      X_NIX_HISTORY_RETENTION: "7d", X_NIX_LOCAL_AGENT: "YES", X_NIX_GITHUB_APP_ID: "1234567", X_NIX_GITHUB_APP_KEY_FILE: "/run/app.pem",
+      X_NIX_HISTORY_RETENTION: "7d", X_NIX_LOCAL_AGENT: "YES", X_NIX_GITHUB_APP_ID: "1234567", X_NIX_GITHUB_APP_KEY_FILE: "/run/app.pem", X_NIX_HEAD_POLL: "30s",
     })).toEqual({
       server_name: "odin", webhook_secret_file: "/run/secret", webhook_debounce_seconds: 30, server_key_file: "/run/key", history_retention_seconds: 7 * 86_400, local_agent: true,
-      github_app: { app_id: "1234567", key_file: "/run/app.pem" },
+      github_app: { app_id: "1234567", key_file: "/run/app.pem" }, head_poll_seconds: 30,
     });
+  });
+
+  it("asks GitHub for branch heads every X_NIX_HEAD_POLL, never with off, and no more than once a second", () => {
+    expect(read_nix_settings({ X_NIX_HEAD_POLL: "off" }).head_poll_seconds).toBeNull();
+    expect(read_nix_settings({ X_NIX_HEAD_POLL: "1m" }).head_poll_seconds).toBe(60);
+    expect(() => read_nix_settings({ X_NIX_HEAD_POLL: "0s" })).toThrow("X_NIX_HEAD_POLL must be at least 1s, or off");
   });
 
   it("takes the GitHub App's id and key file only together, the id a number", () => {
@@ -102,7 +109,7 @@ describe("read_named_server_key", () => {
 // ── Services ─────────────────────────────────────────────────────────────────
 
 describe("nix_services", () => {
-  const settings: NixSettings = { server_name: "odin", webhook_secret_file: null, webhook_debounce_seconds: 10, server_key_file: null, history_retention_seconds: null, local_agent: false, github_app: null };
+  const settings: NixSettings = { server_name: "odin", webhook_secret_file: null, webhook_debounce_seconds: 10, server_key_file: null, history_retention_seconds: null, local_agent: false, github_app: null, head_poll_seconds: null };
   let stop: (() => void | Promise<void>) | null = null;
 
   // Each item's first cycle starts with the services and ends a few turns of the event loop later; the store closes on

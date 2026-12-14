@@ -360,6 +360,18 @@ in
       description = "How long after the last push to a deployment its evaluation starts.";
     };
 
+    headPoll = mkOption {
+      type = types.str;
+      default = "10s";
+      example = "30s";
+      description = ''
+        How often the server asks GitHub, in one GraphQL query with its GitHub App's token, where the branches its
+        flakes follow point: each github: flake's own branch and every GitHub input's branch. A flake whose branch
+        moved is read at once, and an input that moved is updated at once or with the others every update_every.
+        "off" never asks. Without a connected App it does nothing.
+      '';
+    };
+
     historyRetention = mkOption {
       type = types.str;
       default = "180d";
@@ -495,6 +507,7 @@ in
       environment = {
         HOME = state_directory;
         X_NIX_WEBHOOK_DEBOUNCE = cfg.webhookDebounce;
+        X_NIX_HEAD_POLL = cfg.headPoll;
         X_NIX_HISTORY_RETENTION = cfg.historyRetention;
         X_NIX_LOCAL_AGENT = if cfg.localAgent then "yes" else "no";
       }

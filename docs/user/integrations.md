@@ -52,6 +52,13 @@ services.x-nix.githubApp = {
 };
 ```
 
+Once the App is installed, the server watches the branches its flakes follow through it: every `headPoll`
+(`X_NIX_HEAD_POLL`, 10 seconds by default) one GraphQL query asks for the head of each `github:` flake's branch and of
+every GitHub input's branch, with the token of the installation on the account owning most of the flakes. A flake
+whose branch moved is read at once, and an input that moved is updated at once or on its schedule, as
+[Branch heads on GitHub](/user/flakes/#branch-heads-on-github) describes. That needs no webhook, so it works on a
+server GitHub cannot reach.
+
 ## Monitoring
 
 A monitoring app reads what X-Nix already knows rather than evaluating the flake again, with a read-only token

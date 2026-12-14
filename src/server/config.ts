@@ -95,6 +95,9 @@ export interface FlakeSettings {
   update_timeout: number;
   max_input_age: number | null;
   update_at: TimeOfDay | null;
+  // How often the inputs that are not taken at once are updated together once one moved, when update_at is not set;
+  // null never updates them by itself.
+  update_every: number | null;
   // How often the inputs' remotes are asked whether they moved, starting an update when one did; null never asks.
   input_check_interval: number | null;
   // The inputs that check watches; null watches every one.
@@ -470,6 +473,7 @@ export function flake_settings(entry: unknown, index = 0): FlakeSettings {
     update_timeout: read.duration("update_timeout", "2h"),
     max_input_age: read.optional_duration("max_input_age"),
     update_at: read.time_of_day("update_at"),
+    update_every: values.update_every === null ? null : read.duration("update_every", "1d"),
     input_check_interval: values.input_check_interval === null ? null : read.duration("input_check_interval", "1m"),
     watch_inputs: values.watch_inputs == null ? null : read.list("watch_inputs", []),
     access_tokens_file: read.text("access_tokens_file"),
@@ -499,7 +503,7 @@ function github_app_settings(values: Record<string, unknown>, read: Reader): Git
 }
 
 // The settings that describe the flake rather than the host, which only a flake under flakes takes.
-const flake_only_keys = ["update_at", "push_ssh_key", "github_app_id", "github_app_key_file", "commit_signing_key", "commit_author", "commit_message", "check_update", "land_update", "merge_pull_request", "max_input_age"];
+const flake_only_keys = ["update_at", "update_every", "push_ssh_key", "github_app_id", "github_app_key_file", "commit_signing_key", "commit_author", "commit_message", "check_update", "land_update", "merge_pull_request", "max_input_age"];
 
 // The settings of a deployment's own build, which its cache takes over when it names one.
 const cache_only_keys = ["cache_url", "build_at", "build_agent", "build_root_dir"];

@@ -76,13 +76,15 @@ export function diff(values: Partial<ClosureDiff> = {}): ClosureDiff {
 
 export function flake(id: string, values: Partial<Flake> = {}): Flake {
   return {
-    id, name: id.charAt(0).toUpperCase() + id.slice(1), host: null, url: "github:me/infra", interval: 600, update_at: null, scheduled_update: null, update_refusal: null,
+    id, name: id.charAt(0).toUpperCase() + id.slice(1), host: null, url: "github:me/infra", interval: 600, update_at: null, scheduled_update: null, update_every: 86400, update_refusal: null,
     pushes_to: null, commit_author: "X-Nix <x-nix@localhost>", commit_message: "flake.lock: update", max_input_age: null,
     reading: {
       status: "online", checked_epoch: now - 60, messages: [], revision: "fedcba9876543210", last_modified_epoch: now - 7200, oldest_input: "nixpkgs",
       inputs_last_modified_epoch: now - 86400, inputs: [], metadata_error: null,
     },
-    last_update: null, running_job: null, deployments: [], caches: [], ...values,
+    last_update: null, running_job: null, deployments: [], caches: [],
+    input_heads: [], head_watch: { state: "off", detail: "No GitHub App is connected", interval: 10, polled_epoch: null, next_epoch: null, branches: 0, refused: [], rate_remaining: null },
+    ...values,
   };
 }
 

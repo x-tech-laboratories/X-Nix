@@ -6,10 +6,10 @@ import { Card, Cards, Crumbs, Facts, PageHeading, Section, Stack, Tile, Tiles, t
 import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
 import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
 import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
-import { age, duration, stamp } from "@x-tech-laboratories/x-app/web/format";
+import { age, duration, stamp, until } from "@x-tech-laboratories/x-app/web/format";
 import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { link } from "@x-tech-laboratories/x-app/web/router";
-import { api, type EventRow, type Flake, type Job, type LockedInput, type Status } from "../api.ts";
+import { api, type EventRow, type Flake, type HeadWatch, type InputHead, type Job, type LockedInput, type Status } from "../api.ts";
 import { Age, use_now } from "@x-tech-laboratories/x-app/web/react/time";
 import { StatusBadge } from "../ui.tsx";
 import { JobsTable, MessagesList, live, short_revision, run_action } from "./shared.tsx";
@@ -170,6 +170,7 @@ function InputAges({ flake }: { flake: Flake }) {
 }
 
 function InputsTable({ flake }: { flake: Flake }) {
+  const heads = new Map(flake.input_heads.map((head) => [head.name, head]));
   return (
     <DataTable<LockedInput> caption="Locked inputs" rows={flake.reading!.inputs} row_key={(input) => input.name} columns={[
       { label: "Input", cell: (input) => <strong>{input.name}</strong> },
@@ -180,8 +181,29 @@ function InputsTable({ flake }: { flake: Flake }) {
           {age(input.last_modified_epoch)}{is_stale(flake, input.last_modified_epoch) && <span className="visually-hidden"> (older than max_input_age)</span>}
         </span>
       )) },
+      { label: "Upstream", cell: (input) => <UpstreamHead head={heads.get(input.name) ?? null} /> },
     ]} />
   );
+}
+
+// The latest head seen on an input's branch: current, or how long ago it moved past the lock and when that is taken.
+function UpstreamHead({ head }: { head: InputHead | null }) {
+  if (head === null) return <span className="muted">—</span>;
+  const via = head.via === "graphql" ? "GitHub" : "git ls-remote";
+  const title = `${head.revision} from ${via}${head.committed_epoch === null ? "" : `, committed ${stamp(head.committed_epoch)}`}`;
+  if (!head.moved) return <span title={title}>current</span>;
+  const since = head.moved_epoch === null ? "" : ` ${age(head.moved_epoch)}`;
+  const taken = head.pace === "at_once" ? "updating at once" : head.pace === "by_hand" ? "updated by hand" : head.due_epoch === null ? "updated on schedule" : `updates ${until(head.due_epoch)}`;
+  return <span className="tone-warn" title={title}>moved{since} to <code>{short_revision(head.revision)}</code>; {taken}</span>;
+}
+
+// How the server watches branch heads, in a few words.
+function head_watch_words(watch: HeadWatch): string {
+  if (watch.state === "off") return `off: ${watch.detail ?? "not running"}`;
+  const polled = watch.polled_epoch === null ? "not yet" : age(watch.polled_epoch);
+  const refused = watch.refused.length === 0 ? "" : `; ${watch.refused.join(", ")} asked with git ls-remote`;
+  if (watch.state === "backing_off") return `backing off, last answered ${polled}: ${watch.detail ?? ""}`;
+  return `every ${duration(watch.interval ?? 0)} through the GitHub App, last ${polled}${refused}${watch.detail === null ? "" : `; ${watch.detail}`}`;
 }
 
 interface UsedEntry {
@@ -213,6 +235,8 @@ function Details({ flake }: { flake: Flake }) {
     ["Read every", duration(flake.interval)],
     ["Last read", <Age epoch={reading?.checked_epoch} />],
     ["Daily update", flake.update_at === null ? "off" : <span>at {flake.update_at}, last slot <Age epoch={flake.scheduled_update} /></span>],
+    ["Moved inputs", flake.update_at !== null ? `updated at ${flake.update_at}` : flake.update_every === null ? "updated by hand" : `updated together every ${duration(flake.update_every)}`],
+    ["Branch heads", head_watch_words(flake.head_watch)],
     ["Update", flake.update_refusal !== null && flake.running_job === null ? flake.update_refusal : flake.pushes_to === null ? "writes the lock in place" : <span>pushes to <code>{flake.pushes_to}</code></span>],
   ];
   if (flake.pushes_to !== null) rows.push(["Commit author", flake.commit_author], ["Commit message", <code>{flake.commit_message}</code>]);

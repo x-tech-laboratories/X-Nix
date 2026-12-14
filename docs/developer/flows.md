@@ -150,6 +150,43 @@ The watchdog's own states:
 
 ![A flake's cycle: reads, input checks and Update](/assets/diagrams/flake-cycle.png)
 
+### Branch heads through the GitHub App
+
+`src/server/head_watch.ts`, `Flake.take_watched_heads()` in `src/server/flake.ts`.
+
+1. `HeadWatcher` runs on its own timer, every `X_NIX_HEAD_POLL` (`head_poll_seconds`, 10 seconds by default). Without
+   an App (`GithubApp.credentials()` null or throwing) or with one installed nowhere, it is off: it hands every flake
+   `null`, which leaves each input to the flake's own `git ls-remote` check, and looks again every minute.
+2. It collects the branches: each `github:` flake's own (`own_branch`) and each lock input whose remote is on
+   github.com and follows a branch or the default branch (`input_branch`; tags and other refs are left to `git
+   ls-remote`). `heads_query` turns them into one GraphQL query, one alias per repository (`r0`, `r1`, …) holding one
+   alias per branch (`b0`, … for `ref(qualifiedName:)`, `d` for `defaultBranchRef`), every owner, name and ref passed
+   as a variable, plus `rateLimit`.
+3. The token is an installation token of the installation on the account owning most flakes' own repositories, else
+   the first; the list of installations is kept ten minutes.
+4. `read_heads` reads each branch's `oid` and `committedDate`; a branch GitHub answered null for (a repository it
+   refused, or a missing branch) is handed to the flake as refused.
+5. Each flake gets `WatchedHeads`, unless it is still taking the last poll. `take_watched_heads` records which inputs
+   GitHub covered and refused, then, serialised with the flake's cycle: a new own-branch head that differs from the
+   last read and from `branch_head_read` reads the flake (no read while an update runs), and the input heads go
+   through `take_input_heads`, the same path the `git ls-remote` check takes.
+6. `take_input_heads` keeps each head in `input_heads` (written only when the head, the locked revision or the source
+   changed, with `moved_epoch` from when it first passed the lock), then starts an update of only the inputs taken at
+   once (`takes_at_once`) that moved and are not in `input_heads_tried`, unless an update runs or the fleet is
+   frozen. `update_operation(settings, attributes, inputs)` passes the names as `inputs`, which the agent appends to
+   `nix flake update` after checking each is an input's name.
+7. The cycle's `check_inputs` asks with `git ls-remote` the watched inputs GitHub did not cover, every
+   `input_check_interval`, and the refused ones every five minutes (`refused_checked_epoch`).
+8. Inputs not taken at once wait: `inputs_update_due_epoch` is `inputs_updated_epoch` (or the earliest `moved_epoch`)
+   plus `update_every`, and the cycle's `update_moved_inputs` updates them together, only those. With `update_at` set
+   the daily update takes them instead.
+9. Back-off: a failed query waits `interval × 2^failures`, at most 15 minutes, or what GitHub said (`retry-after`, or
+   `x-ratelimit-reset` with none left); a good answer with fewer than ten points left waits for `rateLimit.resetAt`.
+   After six intervals, at least five minutes, without a good answer, every flake is handed `null` again.
+
+`HeadWatcher.view()` is the server's watch state (`HeadWatchView`), and `Flake.input_heads()` each input's latest head
+with its pace and due time; both are on the flake's view.
+
 ## Superseding
 
 `supersede.ts`, with `deployment/superseding.ts` for deployments and `Cache.supersede()` for caches. When an update or a

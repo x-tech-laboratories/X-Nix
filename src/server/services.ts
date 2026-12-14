@@ -25,6 +25,7 @@ import { Deployment } from "./deployment.ts";
 import { Fleet } from "./fleet.ts";
 import { Flake } from "./flake.ts";
 import { GithubApp } from "./github_app.ts";
+import { HeadWatcher } from "./head_watch.ts";
 import { Host } from "./host.ts";
 import { target_attributes } from "./nixos/attic.ts";
 import { OverdueJobs } from "./overdue.ts";
@@ -50,6 +51,8 @@ export interface NixWorld {
   provisioner: Provisioner;
   webhook?: Webhook;
   github_app: GithubApp;
+  // Watches the branches the flakes follow through the GitHub App.
+  head_watch: HeadWatcher;
   // What the page calls this machine.
   server_name: string;
   // Reads the config file again and applies what may change without a restart, as SIGHUP does; null without a file or
@@ -99,6 +102,8 @@ export interface NixSettings {
   local_agent: boolean;
   // The GitHub App the environment names, or null when the page makes one.
   github_app: { app_id: string; key_file: string } | null;
+  // How often the head watcher asks GitHub where the followed branches point, in seconds; null never asks.
+  head_poll_seconds: number | null;
 }
 
 // The page announces changes at most once a second, as a running build writes its output many times a second.
@@ -120,7 +125,16 @@ export function read_nix_settings(variables: NodeJS.ProcessEnv = process.env): N
     history_retention_seconds: retention === "never" ? null : parse_duration(retention, "X_NIX_HISTORY_RETENTION"),
     local_agent: yes_or_no(variables.X_NIX_LOCAL_AGENT, "no", "X_NIX_LOCAL_AGENT"),
     github_app: github_app_setting(variables.X_NIX_GITHUB_APP_ID, variables.X_NIX_GITHUB_APP_KEY_FILE),
+    head_poll_seconds: head_poll_setting(variables.X_NIX_HEAD_POLL || "10s"),
   };
+}
+
+// X_NIX_HEAD_POLL: a duration of at least a second, or off.
+function head_poll_setting(value: string): number | null {
+  if (value.toLowerCase() === "off") return null;
+  const seconds = parse_duration(value, "X_NIX_HEAD_POLL");
+  if (seconds < 1) throw new Error("X_NIX_HEAD_POLL must be at least 1s, or off");
+  return seconds;
 }
 
 // The App named by X_NIX_GITHUB_APP_ID and X_NIX_GITHUB_APP_KEY_FILE, which go together.
@@ -300,7 +314,10 @@ export async function nix_services(
 
   // X-Nix's GitHub App: the one the environment names, or one made on the page and kept in the state folder.
   const github_app = new GithubApp({ environment: settings.github_app, state_directory: resolve(state_directory), server_name });
-  const world: NixWorld = { store, poller, hub, agents, fleet, provisioner, ...(webhook ? { webhook } : {}), github_app, server_name, reload_config };
+  // The branches the flakes follow are watched through the App, every X_NIX_HEAD_POLL.
+  const head_watch = new HeadWatcher({ app: github_app, flakes: () => poller.flakes.values(), interval: settings.head_poll_seconds });
+  head_watch.start();
+  const world: NixWorld = { store, poller, hub, agents, fleet, provisioner, ...(webhook ? { webhook } : {}), github_app, head_watch, server_name, reload_config };
   return {
     own: world,
     stop: () => {
@@ -311,6 +328,7 @@ export async function nix_services(
       if (waiting !== null) clearTimeout(waiting);
       stop_pruning();
       nudges.stop();
+      head_watch.stop();
       poller.stop();
       fleet.stop_timer();
       overdue_jobs.stop();

@@ -204,6 +204,8 @@ describe("one flake", () => {
         pushes_to: "git@github.com:me/infra.git", max_input_age: 30 * 86400, update_at: "05:00",
         last_update: { job_id: 9, succeeded: true, finished_epoch: now - 3600, summary: "Pushed 1a2b3c" },
         deployments: [{ id: "orbit", name: "Orbit" }], caches: [{ id: "main", name: "Main" }],
+        input_heads: [{ name: "nixpkgs", revision: "1234567890abcdef1234567890abcdef12345678", committed_epoch: now - 4 * 3600, seen_epoch: now - 3 * 3600, moved_epoch: now - 3 * 3600, locked: "abcdef0123456789", via: "graphql", moved: true, pace: "scheduled", due_epoch: now + 9 * 3600 }],
+        head_watch: { state: "watching", detail: null, interval: 10, polled_epoch: now - 5, next_epoch: now + 5, branches: 3, refused: ["NixOS/nixpkgs"], rate_remaining: 4900 },
         reading: {
           ...base.reading!, inputs_last_modified_epoch: now - 60 * 86400, metadata_error: "lock unreadable",
           inputs: [
@@ -231,6 +233,10 @@ describe("one flake", () => {
     expect(text).toContain("Main Cache");
     expect(text).toContain("follows nixpkgs");
     expect(text).toContain("abcdef01");
+    expect(text).toMatch(/moved 3h ago to 12345678 ; updates in 9h/);
+    expect(text).toContain("Branch heads every 10s through the GitHub App");
+    expect(text).toContain("NixOS/nixpkgs asked with git ls-remote");
+    expect(text).toContain("Moved inputs updated at 05:00");
     expect(html).toContain("title=\"Older than the flake&#x27;s max_input_age\"");
     expect(text).toContain("No events yet.");
     expect(buttons_of(html)).toMatchObject({ "Read now": false, Update: false });
@@ -249,5 +255,7 @@ describe("one flake", () => {
     expect(text).toContain("Not read yet.");
     expect(text).toContain("Read revision fedcba98");
     expect(text).toContain("Daily update off");
+    expect(text).toContain("Moved inputs updated together every 1d");
+    expect(text).toContain("Branch heads off: No GitHub App is connected");
   });
 });
