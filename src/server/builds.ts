@@ -1,7 +1,7 @@
 // The build history: every finished build of a deployment or cache target, with its store path and the products it made.
 //
 // When a Build, a cache target's Build or a Build all ends, each target it built is recorded with the job that holds its
-// log. A built store path is read once for Hydra's `nix-support/hydra-build-products`, and each product that is a
+// log, and each store path's build on the job's host is kept in system_builds (see store_paths.ts). A built store path is read once for Hydra's `nix-support/hydra-build-products`, and each product that is a
 // regular file inside that store path is recorded with its size. Such a file can be downloaded through the agent that
 // built it, which checks again that it lies inside the store path and sends it in base64 pieces, one `piece` run each.
 
@@ -14,6 +14,7 @@ import { decode_build_products, decode_located_file, read_facts } from "../share
 import { is_store_path, type Operation } from "../shared/operations.ts";
 import type { BuildRecord, Job, Store } from "./store.ts";
 import type { BuildProduct } from "../shared/facts.ts";
+import { job_host, note_builds_ended } from "./store_paths.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -58,8 +59,10 @@ export function parse_products(output: string): BuildProduct[] {
 
 // ── Recording ────────────────────────────────────────────────────────────────
 
-// Records each target a finished job built, reading the products of every store path that built.
+// Records each target a finished job built, reading the products of every store path that built, and keeps how each
+// store path's build ended on the job's host in system_builds.
 export async function record_builds(store: Store, agents: AgentPool, job: Job, built: BuiltTarget[], now: number): Promise<void> {
+  note_builds_ended(store, job, job_host(job, agents.own_host), built, now);
   const agent = agents.get(job.agent);
   for (const entry of built) {
     let products: BuildProduct[] = [];

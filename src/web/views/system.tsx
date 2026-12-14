@@ -12,7 +12,7 @@ import { age, bytes } from "@x-tech-laboratories/x-app/web/format";
 import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { link } from "@x-tech-laboratories/x-app/web/router";
 import {
-  api, type Deployment, type DeploymentEvaluations, type DiffOutcome, type EventRow, type Generation, type GenerationSize, type Job, type RevisionEvaluationView,
+  api, type CacheEntry, type Deployment, type DeploymentEvaluations, type DeploymentTarget, type DiffOutcome, type EventRow, type Generation, type GenerationSize, type Job, type RevisionEvaluationView, type SystemBuild,
 } from "../api.ts";
 import { ChartTable } from "./chart_text.tsx";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
@@ -25,16 +25,19 @@ export interface SystemData {
   events: EventRow[];
   // Absent from a server older than evaluations per revision.
   evaluations?: DeploymentEvaluations | null;
+  // Absent from a server older than builds and cache entries per store path.
+  target?: DeploymentTarget | null;
 }
 
 export async function load_system(deployment: Deployment): Promise<SystemData> {
   const id = encodeURIComponent(deployment.id);
-  const [jobs, events, evaluations] = await Promise.all([
+  const [jobs, events, evaluations, target] = await Promise.all([
     api<Job[]>(`/api/jobs?deployment=${id}&limit=10`),
     api<EventRow[]>(`/api/deployments/${id}/events`),
     api<DeploymentEvaluations>(`/api/deployments/${id}/evaluations?limit=10`).catch(() => null),
+    api<DeploymentTarget>(`/api/deployments/${id}/target`).catch(() => null),
   ]);
-  return { jobs, events, evaluations };
+  return { jobs, events, evaluations, target };
 }
 
 export function SystemTab({ deployment, data, refresh }: { deployment: Deployment; data: SystemData; refresh: () => void }) {
@@ -44,6 +47,7 @@ export function SystemTab({ deployment, data, refresh }: { deployment: Deploymen
     <Section title="Details"><Details deployment={deployment} /></Section>
     <ChangesSection deployment={deployment} done={refresh} />
     <Section title="Pin"><PinForm deployment={deployment} done={refresh} /></Section>
+    {data.target != null && data.target.revision !== null && <Section title="Target system"><TargetSection target={data.target} /></Section>}
     {data.evaluations != null && <Section title="Evaluations"><EvaluationsSection evaluations={data.evaluations} /></Section>}
     <Section title="Jobs">{data.jobs.length === 0 ? <Empty title="No jobs yet." /> : <JobsTable jobs={data.jobs} show_deployment={false} />}</Section>
     <Section title="Events">{data.events.length === 0 ? <Empty title="No events yet." /> : <EventsList events={data.events} />}</Section>
@@ -316,6 +320,45 @@ export function EvaluationsSection({ evaluations }: { evaluations: DeploymentEva
           { label: "Age", cell: (row) => <Age epoch={row.finished_epoch ?? row.started_epoch} />, sort: (row) => row.finished_epoch ?? row.started_epoch },
           { label: "Job", cell: (row) => (row.job_id === null ? <span className="muted">—</span> : <a href={link(["jobs", String(row.job_id)])}>#{row.job_id}</a>),
             sort: (row) => row.job_id ?? 0 },
+        ]} />
+      )}
+    </Stack>
+  );
+}
+
+const build_tones: Record<SystemBuild["state"], "good" | "bad" | "info"> = { succeeded: "good", failed: "bad", running: "info" };
+
+const entry_tones: Record<CacheEntry["state"], "good" | "bad" | "info" | "warn"> = { present: "good", absent: "warn", pushing: "info", failed: "bad", unknown: "warn" };
+
+// The target revision's system: where it is built, which caches hold it, and what X-Nix does about it next.
+export function TargetSection({ target }: { target: DeploymentTarget }) {
+  const evaluation = target.evaluation;
+  const out_path = evaluation?.state === "succeeded" ? evaluation.out_path : null;
+  return (
+    <Stack>
+      <p className="muted">
+        {target.revision !== null && <>Revision <code title={target.revision.commit}>{revision_label(target.revision.commit)}</code>{out_path !== null && <> builds <code title={out_path}>{short_store_path(out_path)}</code></>}. </>}
+        Built on {target.build_hosts.join(", ") || "this server"} unless a cache serving it holds it. {target.absence.note}.
+      </p>
+      {out_path !== null && (target.builds.length === 0 ? <Empty title="Not built on any host yet." /> : (
+        <DataTable<SystemBuild> caption="Builds" rows={target.builds} row_key={(row) => row.builder_host} columns={[
+          { label: "Host", cell: (row) => <>{row.builder_host}{target.build_hosts.includes(row.builder_host) && <span className="muted"> builds here</span>}</>, text: (row) => row.builder_host },
+          { label: "State", cell: (row) => <>
+            <Badge tone={build_tones[row.state]} title={row.error ?? undefined}>{row.state}</Badge>
+            {row.attempts > 0 && row.state === "failed" && <span className="muted"> {row.attempts === 1 ? "1 attempt" : `${row.attempts} attempts`}</span>}
+          </>, text: (row) => row.state },
+          { label: "Age", cell: (row) => <Age epoch={row.finished_epoch ?? row.started_epoch} />, sort: (row) => row.finished_epoch ?? row.started_epoch },
+          { label: "Job", cell: (row) => (row.job_id === null ? <span className="muted">—</span> : <a href={link(["jobs", String(row.job_id)])}>#{row.job_id}</a>), sort: (row) => row.job_id ?? 0 },
+        ]} />
+      ))}
+      {out_path !== null && target.caches.length > 0 && (
+        <DataTable<DeploymentTarget["caches"][number]> caption="Caches" rows={target.caches} row_key={(row) => row.cache_id} columns={[
+          { label: "Cache", cell: (row) => <a href={link(["cache", row.cache_id])}>{row.name}</a>, text: (row) => row.name },
+          { label: "Entry", cell: (row) => (row.entry === null ? <span className="muted">not checked</span>
+            : <Badge tone={entry_tones[row.entry.state]} title={row.entry.error ?? undefined}>{row.entry.state}</Badge>), text: (row) => row.entry?.state ?? "" },
+          { label: "Checked", cell: (row) => (row.entry === null ? <span className="muted">—</span> : <Age epoch={row.entry.checked_epoch} />), sort: (row) => row.entry?.checked_epoch ?? 0 },
+          { label: "Job", cell: (row) => (row.entry?.job_id == null ? <span className="muted">—</span> : <a href={link(["jobs", String(row.entry.job_id)])}>#{row.entry.job_id}</a>),
+            sort: (row) => row.entry?.job_id ?? 0 },
         ]} />
       )}
     </Stack>

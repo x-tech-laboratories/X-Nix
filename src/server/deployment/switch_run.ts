@@ -3,14 +3,18 @@
 // recording its builds, judging a switch's marker lines and noting the outcome.
 
 import { record_builds } from "../builds.ts";
+import { parse_report } from "../nixos/attic.ts";
+import { job_host, learn_from_report } from "../store_paths.ts";
 import { confirm_operation, rollback_signal_operation, switch_verdict, watch_token } from "../nixos/switch.ts";
 import { tend_build } from "../live_builds.ts";
 import { rollback_failed_error, rolled_back_error, type EventLevel, type Job } from "../store.ts";
 import { command_marker_token, one_line } from "../../shared/operations.ts";
+import { serving_caches } from "./absences.ts";
 import type { DeploymentCore } from "./core.ts";
 import { advance_held_build } from "./held_build.ts";
 import { built_by, capitalise, follow, is_switch_kind, job_noun, note_switch_end } from "./jobs.ts";
 import { compute_diff } from "./reads.ts";
+import { target_evaluation } from "./targets.ts";
 import { advance_wait, copy_step_output } from "./switch_wait.ts";
 
 // How long confirming a switch or telling its watchdog to roll back may take.
@@ -31,11 +35,20 @@ export async function poll_job(d: DeploymentCore, job: Job): Promise<void> {
   d.tended_switches.delete(job.id);
   d.http_checks_started.delete(job.id);
   let finished = d.store.job(job.id)!;
-  // Whatever the job changed, the next cycle evaluates afresh.
-  d.force_eval = true;
+  // Whatever the job changed, the next cycle evaluates afresh, unless the target revision is evaluated already: a locked
+  // revision's evaluation only finds the same system again, and a changed running system asks for one by itself.
+  if (target_evaluation(d)?.state !== "succeeded") d.force_eval = true;
   if (job.kind === "build") {
     const target = d.attribute() ?? d.id;
     await record_builds(d.store, d.agents, finished, [{ target, store_path: built_by(d, finished), succeeded: finished.state === "succeeded" }], d.now());
+    // A build of the cache's own kind checked the cache for what it built, which its entries keep.
+    const building = d.building_cache();
+    if (building !== null) {
+      const report = parse_report(finished.output, command_marker_token(finished.command));
+      learn_from_report(d.store, building.cache.settings, finished, job_host(finished, d.agents.own_host), report, d.now());
+    }
+    // The caches serving the deployment push what was built, now rather than on their next check.
+    for (const cache of serving_caches(d)) void cache.reconcile();
   }
   const noun = capitalise(job_noun(job.kind));
   let event: { level: EventLevel; text: string } = finished.state === "succeeded"

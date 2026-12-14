@@ -30,7 +30,7 @@ import { metric_names, sample_retention_in_seconds, type EventRow, type FlakeRev
 import { agent_runs, forget_agent_run, stop_agent_run, stop_job, type AgentRunView } from "./runs.ts";
 import type { NixWorld } from "./services.ts";
 import { coverage_entry, drift_entry, type CoverageEntry, type DriftEntry } from "./summaries.ts";
-import type { ProvisioningView, BuildsAnswer, HealthAnswer, FlakeView, HeadWatchView, HostView, DeploymentView, FleetView, CacheView, DeploymentEvaluations } from "../shared/api_types.ts";
+import type { ProvisioningView, BuildsAnswer, HealthAnswer, FlakeView, HeadWatchView, HostView, DeploymentView, FleetView, CacheView, DeploymentEvaluations, DeploymentTarget, CacheEntryView } from "../shared/api_types.ts";
 export type { ProvisioningView, BuildsAnswer, HealthAnswer, ActionView, FlakeUser, FlakeView, GcView, HostView, DeploymentView, FleetView, CacheView } from "../shared/api_types.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
@@ -506,6 +506,12 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     return deployment === null ? reply : deployment.evaluations(Math.min(200, request.query.limit ?? 20));
   });
 
+  // What the deployment's target revision has come to: its evaluation, the builds of its system and the caches holding it.
+  serve(app, "get_deployment_target", async (request, reply): Promise<DeploymentTarget | FastifyReply> => {
+    const deployment = find(request.params.id, reply);
+    return deployment === null ? reply : deployment.target();
+  });
+
   // ── Fleet ────────────────────────────────────────────────────────────────
 
   serve(app, "get_fleet", async (): Promise<FleetView> => ({
@@ -623,6 +629,12 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   serve(app, "get_cache", async (request, reply) => {
     const cache = find_cache(request.params.id, reply);
     return cache === null ? reply : cache_view(cache, store, poller.deployments.values());
+  });
+
+  // The cache's entries per store path, with the target each is and the revisions that name it.
+  serve(app, "list_cache_entries", async (request, reply): Promise<CacheEntryView[] | FastifyReply> => {
+    const cache = find_cache(request.params.id, reply);
+    return cache === null ? reply : cache.entries(Math.min(1000, request.query.limit ?? 200));
   });
 
   // Checks every target now, unless a job is already running.

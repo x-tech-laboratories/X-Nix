@@ -26,11 +26,12 @@ import {
   event_levels, job_kinds, job_states, type EventLevel, type JobKind, type JobState, type Job, type JobWithOutput, type JobWithOutputFrom, type BuildRecord, type Metric,
   type Sample, type EventRow, type ProvisionedAgent, type FleetFreeze, revision_sources, type RevisionSource, type FlakeRevision, type FlakeRevisionView,
   evaluation_states, type EvaluationState, type RevisionEvaluation, type RevisionEvaluationView,
+  system_build_states, type SystemBuild, type SystemBuildState, cache_entry_states, type CacheEntry, type CacheEntryState,
 } from "../shared/api_types.ts";
 import { flag, integer, json, nullable, one_of, parse_json, real, row_decoder, stored_document, text as words } from "./rows.ts";
 export type {
   EventLevel, JobKind, JobState, Job, JobWithOutput, JobWithOutputFrom, BuildRecord, Metric, Sample, EventRow, ProvisionedAgent, FlakeRevision, FlakeRevisionView, RevisionSource,
-  EvaluationState, RevisionEvaluation, RevisionEvaluationView,
+  EvaluationState, RevisionEvaluation, RevisionEvaluationView, SystemBuild, SystemBuildState, CacheEntry, CacheEntryState,
 } from "../shared/api_types.ts";
 
 export interface SampleFilter {
@@ -81,6 +82,8 @@ export interface PruneCounts {
   builds: number;
   events: number;
   fleet_runs: number;
+  // Builds of systems and cache entries whose store path no kept evaluation names any more.
+  store_paths: number;
 }
 
 // ── Store ────────────────────────────────────────────────────────────────────
@@ -256,6 +259,36 @@ const migrations: MigrationStep[] = [
     "CREATE INDEX IF NOT EXISTS evaluations_by_deployment ON evaluations (deployment_id, id)",
     "CREATE INDEX IF NOT EXISTS evaluations_by_job ON evaluations (job_id) WHERE job_id IS NOT NULL",
   ],
+  // Each system built, being built or failed to build, once per store path and the host it was built on.
+  [
+    `CREATE TABLE IF NOT EXISTS system_builds (
+      out_path TEXT NOT NULL,
+      builder_host TEXT NOT NULL,
+      drv_path TEXT,
+      state TEXT NOT NULL,
+      job_id INTEGER,
+      error TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      started_epoch INTEGER NOT NULL,
+      finished_epoch INTEGER,
+      PRIMARY KEY (out_path, builder_host)
+    )`,
+    "CREATE INDEX IF NOT EXISTS system_builds_by_job ON system_builds (job_id) WHERE job_id IS NOT NULL",
+  ],
+  // Whether each cache holds each store path's closure, as its checks, builds and pushes found.
+  [
+    `CREATE TABLE IF NOT EXISTS cache_entries (
+      cache_id TEXT NOT NULL,
+      out_path TEXT NOT NULL,
+      state TEXT NOT NULL,
+      job_id INTEGER,
+      error TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      checked_epoch INTEGER NOT NULL,
+      PRIMARY KEY (cache_id, out_path)
+    )`,
+    "CREATE INDEX IF NOT EXISTS cache_entries_by_path ON cache_entries (out_path)",
+  ],
 ];
 
 // How a guarded switch that rolled itself back, or failed to, starts its job's error, which the metrics count.
@@ -297,6 +330,23 @@ const evaluation_fields = {
 
 const evaluation_row = row_decoder<RevisionEvaluation>("evaluations", evaluation_fields);
 const evaluation_view_row = row_decoder<RevisionEvaluationView>("evaluations", { ...evaluation_fields, commit: words });
+
+const system_build_columns = "out_path, builder_host, drv_path, state, job_id, error, attempts, started_epoch, finished_epoch";
+
+const system_build_row = row_decoder<SystemBuild>("system_builds", {
+  out_path: words, builder_host: words, drv_path: nullable(words), state: one_of(system_build_states), job_id: nullable(integer), error: nullable(words),
+  attempts: integer, started_epoch: integer, finished_epoch: nullable(integer),
+});
+
+const cache_entry_columns = "cache_id, out_path, state, job_id, error, attempts, checked_epoch";
+
+const cache_entry_row = row_decoder<CacheEntry>("cache_entries", {
+  cache_id: words, out_path: words, state: one_of(cache_entry_states), job_id: nullable(integer), error: nullable(words), attempts: integer, checked_epoch: integer,
+});
+
+const served_revision_row = row_decoder<{ out_path: string; id: number; commit: string; deployment_id: string }>("evaluations", {
+  out_path: words, id: integer, commit: words, deployment_id: words,
+});
 
 const build_row = row_decoder<BuildRecord>("builds", {
   id: integer, job_id: integer, owner_id: words, target: words, agent: nullable(words), store_path: nullable(words), succeeded: flag,
@@ -802,6 +852,102 @@ export class Store {
     this.run("DELETE FROM evaluations WHERE job_id = ? AND state = 'running'", job_id);
   }
 
+  // ── Systems built per store path ─────────────────────────────────────────
+
+  system_build(out_path: string, builder_host: string): SystemBuild | null {
+    return system_build_row.one(this.statement(`SELECT ${system_build_columns} FROM system_builds WHERE out_path = ? AND builder_host = ?`).get(out_path, builder_host));
+  }
+
+  // Every host's build of a store path, the latest started first.
+  system_builds(out_path: string): SystemBuild[] {
+    return system_build_row.all(this.statement(`SELECT ${system_build_columns} FROM system_builds WHERE out_path = ? ORDER BY started_epoch DESC, builder_host`).all(out_path));
+  }
+
+  // The builds a job runs or ran.
+  system_builds_of_job(job_id: number): SystemBuild[] {
+    return system_build_row.all(this.statement(`SELECT ${system_build_columns} FROM system_builds WHERE job_id = ? ORDER BY out_path`).all(job_id));
+  }
+
+  // Notes that a job started building a store path on a host; a build that already succeeded there stays succeeded, as
+  // building it again only finds it built.
+  start_system_build(out_path: string, builder_host: string, drv_path: string | null, job_id: number, started_epoch: number): void {
+    this.run(`INSERT INTO system_builds (out_path, builder_host, drv_path, state, job_id, started_epoch) VALUES (?, ?, ?, 'running', ?, ?)
+      ON CONFLICT (out_path, builder_host) DO UPDATE SET state = 'running', job_id = excluded.job_id, started_epoch = excluded.started_epoch,
+        finished_epoch = NULL, error = NULL, drv_path = COALESCE(excluded.drv_path, drv_path)
+      WHERE state != 'succeeded'`, out_path, builder_host, drv_path, job_id, started_epoch);
+  }
+
+  // Keeps how a build of a store path on a host ended. A failure counts towards the retry back-off and never overwrites a
+  // success; a success clears the count. `learnt` keeps a success found rather than built, such as a check finding the path
+  // in the host's store, which leaves a row that already says succeeded as it is.
+  finish_system_build(
+    out_path: string, builder_host: string, ended: { state: Exclude<SystemBuildState, "running">; job_id: number | null; error?: string | null; drv_path?: string | null; started_epoch: number; finished_epoch: number; learnt?: boolean },
+  ): void {
+    const failed = ended.state === "failed" ? 1 : 0;
+    const guard = ended.learnt ? "state != 'succeeded'" : "excluded.state = 'succeeded' OR state != 'succeeded'";
+    this.run(`INSERT INTO system_builds (out_path, builder_host, drv_path, state, job_id, error, attempts, started_epoch, finished_epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (out_path, builder_host) DO UPDATE SET state = excluded.state, job_id = excluded.job_id, error = excluded.error,
+        attempts = CASE WHEN excluded.state = 'succeeded' THEN 0 ELSE attempts + excluded.attempts END, drv_path = COALESCE(excluded.drv_path, drv_path),
+        started_epoch = excluded.started_epoch, finished_epoch = excluded.finished_epoch
+      WHERE ${guard}`,
+    out_path, builder_host, ended.drv_path ?? null, ended.state, ended.job_id, failed ? ended.error ?? null : null, failed, ended.started_epoch, ended.finished_epoch);
+  }
+
+  // Ends every build a job still runs, as when the job ended without reporting the path, or was stopped.
+  end_system_builds_of_job(job_id: number, state: Exclude<SystemBuildState, "running">, error: string | null, finished_epoch: number): void {
+    const failed = state === "failed" ? 1 : 0;
+    this.run(`UPDATE system_builds SET state = ?, error = ?, attempts = attempts + ?, finished_epoch = ? WHERE job_id = ? AND state = 'running'`,
+      state, failed ? error : null, failed, finished_epoch, job_id);
+  }
+
+  // Forgets a running build a job made, as when a newer revision superseded the job, so it counts as never tried.
+  forget_running_system_builds(job_id: number): void {
+    this.run("DELETE FROM system_builds WHERE job_id = ? AND state = 'running'", job_id);
+  }
+
+  // ── Cache entries ────────────────────────────────────────────────────────
+
+  cache_entry(cache_id: string, out_path: string): CacheEntry | null {
+    return cache_entry_row.one(this.statement(`SELECT ${cache_entry_columns} FROM cache_entries WHERE cache_id = ? AND out_path = ?`).get(cache_id, out_path));
+  }
+
+  // The cache's entries, the latest checked first.
+  cache_entries(cache_id: string, limit = 200): CacheEntry[] {
+    return cache_entry_row.all(this.statement(`SELECT ${cache_entry_columns} FROM cache_entries WHERE cache_id = ? ORDER BY checked_epoch DESC, out_path LIMIT ?`)
+      .all(cache_id, Math.trunc(limit)));
+  }
+
+  // The entries a job learnt or is pushing.
+  cache_entries_of_job(job_id: number): CacheEntry[] {
+    return cache_entry_row.all(this.statement(`SELECT ${cache_entry_columns} FROM cache_entries WHERE job_id = ? ORDER BY out_path`).all(job_id));
+  }
+
+  // Keeps what a check, build or push learnt of a store path in the cache. A present entry clears the failed pushes; a
+  // failed push counts one more.
+  set_cache_entry(cache_id: string, out_path: string, state: CacheEntryState, job_id: number | null, checked_epoch: number, error: string | null = null): void {
+    const failed = state === "failed" ? 1 : 0;
+    this.run(`INSERT INTO cache_entries (cache_id, out_path, state, job_id, error, attempts, checked_epoch) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (cache_id, out_path) DO UPDATE SET state = excluded.state, job_id = excluded.job_id, error = excluded.error,
+        attempts = CASE WHEN excluded.state = 'present' THEN 0 ELSE attempts + excluded.attempts END, checked_epoch = excluded.checked_epoch`,
+    cache_id, out_path, state, job_id, failed ? error : null, failed, checked_epoch);
+  }
+
+  // Marks every entry of the cache as unknown, as after its garbage collection, answering how many.
+  forget_cache_entries(cache_id: string, checked_epoch: number): number {
+    return Number(this.run("UPDATE cache_entries SET state = 'unknown', checked_epoch = ? WHERE cache_id = ? AND state IN ('present', 'absent')", checked_epoch, cache_id).changes);
+  }
+
+  // The revisions whose evaluations name each of these store paths, newest first, with the deployment evaluated.
+  revisions_naming(out_paths: string[]): Map<string, { id: number; commit: string; deployment_id: string }[]> {
+    const named = new Map<string, { id: number; commit: string; deployment_id: string }[]>();
+    if (out_paths.length === 0) return named;
+    const rows = served_revision_row.all(this.statement(`SELECT e.out_path AS out_path, r.id AS id, r."commit" AS "commit", e.deployment_id AS deployment_id
+      FROM evaluations e JOIN flake_revisions r ON r.id = e.revision_id WHERE e.state = 'succeeded' AND e.out_path IN (SELECT value FROM json_each(?))
+      ORDER BY r.position IS NULL, r.position DESC, r.id DESC`).all(JSON.stringify(out_paths)));
+    for (const row of rows) named.set(row.out_path, [...(named.get(row.out_path) ?? []), { id: row.id, commit: row.commit, deployment_id: row.deployment_id }]);
+    return named;
+  }
+
   // ── Provisioned agents ───────────────────────────────────────────────────
 
   provisioned_agents(): ProvisionedAgent[] {
@@ -963,9 +1109,10 @@ export class Store {
   // Deletes finished jobs older than the limit beyond the newest kept of each owner's kind, leaving every job a build or
   // one of the kept ids names, answering how many went.
   prune_jobs(limits: PruneLimits, kept_ids: Iterable<number>): number {
-    const lasting = limits.lasting_kinds.map(() => "?").join(", ") || "NULL";
+    // With no lasting kinds the condition is left out, as `NOT IN (NULL)` is never true and would keep every job.
+    const lasting = limits.lasting_kinds.length === 0 ? "" : `AND kind NOT IN (${limits.lasting_kinds.map(() => "?").join(", ")})`;
     const pruned = Number(this.run(`DELETE FROM jobs WHERE state != 'running' AND COALESCE(finished_epoch, started_epoch) < ?
-      AND kind NOT IN (${lasting})
+      ${lasting}
       AND id NOT IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY deployment_id, kind ORDER BY id DESC) AS position FROM jobs) WHERE position <= ?)
       AND id NOT IN (SELECT job_id FROM builds)
       AND id NOT IN (SELECT value FROM json_each(?))`,
@@ -976,6 +1123,8 @@ export class Store {
       this.statement("UPDATE jobs SET parent_job_id = NULL WHERE parent_job_id IS NOT NULL AND parent_job_id NOT IN (SELECT id FROM jobs)").run();
       this.statement("UPDATE flake_revisions SET seen_by_job_id = NULL WHERE seen_by_job_id IS NOT NULL AND seen_by_job_id NOT IN (SELECT id FROM jobs)").run();
       this.statement("UPDATE evaluations SET job_id = NULL WHERE job_id IS NOT NULL AND job_id NOT IN (SELECT id FROM jobs)").run();
+      this.statement("UPDATE system_builds SET job_id = NULL WHERE job_id IS NOT NULL AND job_id NOT IN (SELECT id FROM jobs)").run();
+      this.statement("UPDATE cache_entries SET job_id = NULL WHERE job_id IS NOT NULL AND job_id NOT IN (SELECT id FROM jobs)").run();
     }
     return pruned;
   }
@@ -989,6 +1138,17 @@ export class Store {
     // A revision's evaluations go with it.
     this.statement("DELETE FROM evaluations WHERE revision_id NOT IN (SELECT id FROM flake_revisions)").run();
     return pruned;
+  }
+
+  // Deletes the builds of systems and the cache entries learnt before the limit whose store path no kept evaluation names
+  // any more, answering how many went: a path still some revision's system stays known, as forgetting it would build or
+  // push it again. Rows of a build or push still running are kept.
+  prune_store_paths(limits: PruneLimits): number {
+    const builds = Number(this.run(`DELETE FROM system_builds WHERE state != 'running' AND COALESCE(finished_epoch, started_epoch) < ?
+      AND out_path NOT IN (SELECT out_path FROM evaluations WHERE out_path IS NOT NULL)`, limits.before_epoch).changes);
+    const entries = Number(this.run(`DELETE FROM cache_entries WHERE state != 'pushing' AND checked_epoch < ?
+      AND out_path NOT IN (SELECT out_path FROM evaluations WHERE out_path IS NOT NULL)`, limits.before_epoch).changes);
+    return builds + entries;
   }
 
   // Deletes events older than the limit beyond the newest kept of each owner, answering how many went.

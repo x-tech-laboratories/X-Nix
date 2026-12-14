@@ -1,4 +1,5 @@
-// Prunes the history older than the retention: finished jobs, builds, events, fleet runs and abandoned flake revisions,
+// Prunes the history older than the retention: finished jobs, builds, events, fleet runs, abandoned flake revisions, and
+// the builds of systems and cache entries of store paths no kept evaluation names,
 // keeping the newest of each owner's kind whatever their age, every running job, every job something still names by id,
 // such as a waiting switch, a cache's last Build all, a kept fleet run or a build, and every revision a kept job names.
 
@@ -35,7 +36,8 @@ export function prune_history(store: Store, retention_in_seconds: number, now: n
     const jobs = store.prune_jobs(limits, kept_ids);
     const revisions = store.prune_revisions(limits);
     const events = store.prune_events(limits);
-    return { jobs, revisions, builds, events, fleet_runs };
+    const store_paths = store.prune_store_paths(limits);
+    return { jobs, revisions, builds, events, fleet_runs, store_paths };
   });
 }
 
@@ -54,8 +56,9 @@ export function clear_history(store: Store, now: number): PruneCounts & { sample
     const jobs = store.prune_jobs(limits, kept_ids);
     const revisions = store.prune_revisions(limits);
     const events = store.prune_events(limits);
+    const store_paths = store.prune_store_paths(limits);
     const samples = store.clear_samples();
-    return { jobs, revisions, builds, events, fleet_runs, samples };
+    return { jobs, revisions, builds, events, fleet_runs, store_paths, samples };
   });
 }
 

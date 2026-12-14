@@ -8,7 +8,7 @@ import type { Job } from "../store.ts";
 import { with_marker_token } from "../../shared/operations.ts";
 import { build_host_gate } from "./build_gate.ts";
 import type { DeploymentCore } from "./core.ts";
-import { deployment_build_operation, launched_revision } from "./jobs.ts";
+import { deployment_build_operation, launched_revision, note_build_started } from "./jobs.ts";
 
 // Keeps a Build as a job without a run while another system builds on its host, answering null when it can start now.
 export function hold_build(d: DeploymentCore, trigger: string): { job_id: number; blocker: string } | null {
@@ -47,6 +47,7 @@ export async function advance_held_build(d: DeploymentCore, job: Job): Promise<v
   // It builds what the deployment last evaluated by now, so it works on that revision.
   d.store.set_job_revision(job.id, launched_revision(d, "build"));
   d.store.set_run_id(job.id, run_id);
+  note_build_started(d, job.id, job.agent);
   d.store.set_progress(job.id, `Building on ${host}`);
   d.store.add_event(d.id, d.now(), "info", `${job.trigger === "schedule" ? "Scheduled build" : "Build"} started`);
   if (waking !== null) {

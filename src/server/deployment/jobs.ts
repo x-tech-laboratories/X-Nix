@@ -13,6 +13,7 @@ import { follow_job, launch_job, record_failed_job, type Followed, type Launched
 import type { Job, JobKind, JobWithOutput } from "../store.ts";
 import type { ActionId } from "../../shared/action_ids.ts";
 import { command_marker_token, type Operation } from "../../shared/operations.ts";
+import { note_builds_started } from "../store_paths.ts";
 import { build_host_gate } from "./build_gate.ts";
 import type { DeploymentCore } from "./core.ts";
 
@@ -36,7 +37,14 @@ export async function launch(
     release?.();
   }
   if (announce && launched.job_id !== null) d.store.add_event(d.id, d.now(), "info", `${capitalise(job_noun(kind))} started`);
+  if (kind === "build" && launched.job_id !== null) note_build_started(d, launched.job_id, d.store.job(launched.job_id)?.agent ?? null);
   return launched;
+}
+
+// Notes in system_builds that a Build started building the evaluated system on its host, when the evaluation names it.
+export function note_build_started(d: DeploymentCore, job_id: number, agent: string | null): void {
+  const system = d.evaluated_system();
+  if (system !== null) note_builds_started(d.store, job_id, d.host_name(agent), [{ out_path: system.target, drv_path: system.drv }], d.now());
 }
 
 // Launches a job, holding a build's host from other builds until its job names the run.

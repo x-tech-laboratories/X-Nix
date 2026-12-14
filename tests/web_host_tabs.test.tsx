@@ -157,15 +157,52 @@ describe("the Store tab", () => {
 // ── System ───────────────────────────────────────────────────────────────────
 
 describe("the System tab", () => {
-  it("reads the deployment's jobs, events and evaluations", async () => {
+  it("reads the deployment's jobs, events, evaluations and target", async () => {
     const evaluations = { mode: "revision", target: null, operation_hash: "h", evaluations: [] };
-    const calls = serve({ "/api/jobs": [job(1)], "/api/deployments/my%20orbit/events": [], "/api/deployments/my%20orbit/evaluations": evaluations });
+    const target = { revision: null, evaluation: null, build_hosts: ["orbit"], builds: [], caches: [], absence: { kind: "none", note: "No system yet" } };
+    const calls = serve({
+      "/api/jobs": [job(1)], "/api/deployments/my%20orbit/events": [], "/api/deployments/my%20orbit/evaluations": evaluations, "/api/deployments/my%20orbit/target": target,
+    });
     const data = await load_system(deployment("my orbit"));
     expect(data.jobs).toHaveLength(1);
     expect(data.evaluations).toEqual(evaluations);
+    expect(data.target).toEqual(target);
     expect(calls.map((call) => call.url).sort()).toEqual([
-      "/api/deployments/my%20orbit/evaluations?limit=10", "/api/deployments/my%20orbit/events", "/api/jobs?deployment=my%20orbit&limit=10",
+      "/api/deployments/my%20orbit/evaluations?limit=10", "/api/deployments/my%20orbit/events", "/api/deployments/my%20orbit/target", "/api/jobs?deployment=my%20orbit&limit=10",
     ]);
+  });
+
+  it("shows where the target revision's system is built and which caches hold it", async () => {
+    const out_path = "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-nixos-system-orbit";
+    const revision = { id: 2, flake_id: "infra", commit: "b".repeat(40), nar_hash: null, last_modified_epoch: null, committed_epoch: null, position: 2, parent_commit: null,
+      seen_epoch: now, seen_by: "read" as const, seen_by_job_id: null, abandoned: false };
+    const target = {
+      revision,
+      evaluation: { id: 2, revision_id: 2, deployment_id: "orbit", operation_hash: "h", state: "succeeded" as const, drv_path: null, out_path, job_id: 12, error: null, attempts: 0, started_epoch: now - 600, finished_epoch: now - 300 },
+      build_hosts: ["builder"],
+      builds: [
+        { out_path, builder_host: "builder", drv_path: null, state: "succeeded" as const, job_id: 14, error: null, attempts: 0, started_epoch: now - 300, finished_epoch: now - 60 },
+        { out_path, builder_host: "spare", drv_path: null, state: "failed" as const, job_id: null, error: "out of memory", attempts: 2, started_epoch: now - 900, finished_epoch: now - 800 },
+      ],
+      caches: [
+        { cache_id: "main", name: "Main", entry: { cache_id: "main", out_path, state: "pushing" as const, job_id: 15, error: null, attempts: 0, checked_epoch: now - 30 } },
+        { cache_id: "spare", name: "Spare", entry: null },
+      ],
+      absence: { kind: "push" as const, note: "Built on builder; not yet in Main, Spare" },
+    };
+    const html = await render_loaded(<SystemTab deployment={deployment("orbit")} data={{ jobs: [], events: [], target }} refresh={refresh} />);
+    const text = text_of(html);
+    expect(text).toContain("Revision bbbbbbbb builds bbbbbbbb…-nixos-system-orbit . Built on builder unless a cache serving it holds it. Built on builder; not yet in Main, Spare.");
+    expect(text).toContain("builder builds here succeeded");
+    expect(text).toContain("spare failed 2 attempts");
+    expect(html).toContain("title=\"out of memory\"");
+    expect(html).toContain("href=\"#/jobs/14\"");
+    expect(text).toContain("Main pushing");
+    expect(text).toContain("Spare not checked");
+    expect(html).toContain("href=\"#/cache/main\"");
+
+    const unevaluated = await render_loaded(<SystemTab deployment={deployment("orbit")} data={{ jobs: [], events: [], target: { ...target, revision: null } }} refresh={refresh} />);
+    expect(text_of(unevaluated)).not.toContain("Target system");
   });
 
   it("lists the target revision and the evaluations of each revision", async () => {

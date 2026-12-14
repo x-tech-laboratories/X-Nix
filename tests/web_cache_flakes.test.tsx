@@ -110,6 +110,30 @@ describe("one cache", () => {
     expect(calls.map((call) => call.url)).toContain("/api/jobs?deployment=main&evaluations=1&limit=10");
   });
 
+  it("lists the store paths the cache holds or lacks, with the revisions that name them", async () => {
+    const entry = (out_path: string, values: Record<string, unknown>) => ({ cache_id: "main", out_path, state: "present", job_id: null, error: null, attempts: 0, checked_epoch: now - 120, name: null, revisions: [], ...values });
+    const calls = serve({
+      "/api/caches/main": cache("main"), "/api/jobs": [], "/api/caches/main/events": [], "/api/samples": [],
+      "/api/caches/main/entries": [
+        entry("/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-nixos-system-orbit", { name: "orbit", job_id: 61, revisions: [
+          { id: 7, commit: "b".repeat(40), deployment_id: "orbit" }, { id: 7, commit: "b".repeat(40), deployment_id: "tide" }, { id: 6, commit: "a".repeat(40), deployment_id: "orbit" },
+        ] }),
+        entry("/nix/store/cccccccccccccccccccccccccccccccc-nixos-system-tide", { state: "failed", attempts: 2, error: "upload refused" }),
+      ],
+    });
+    const html = await render_loaded(<CacheView id="main" />);
+    const text = text_of(html);
+    expect(text).toContain("bbbbbbbb…-nixos-system-orbit orbit bbbbbbbb , aaaaaaaa present");
+    expect(text).toContain("cccccccc…-nixos-system-tide — failed 2 failed pushes");
+    expect(html).toContain("title=\"upload refused\"");
+    expect(html).toContain("href=\"#/jobs?revision=7\"");
+    expect(html).toContain("href=\"#/jobs/61\"");
+    expect(calls.map((call) => call.url)).toContain("/api/caches/main/entries?limit=50");
+
+    serve({ "/api/caches/main": cache("main"), "/api/jobs": [], "/api/caches/main/events": [], "/api/samples": [], "/api/caches/main/entries": [] });
+    expect(text_of(await render_loaded(<CacheView id="main" />))).toContain("No store path checked yet.");
+  });
+
   it("disables Check now while a job runs and Build all when refused, and says what is not checked yet", async () => {
     serve({
       "/api/caches/main": cache("main", { running_job: job(5, { state: "running" }), build_all_refusal: "A Build all is running", can_push: false }),

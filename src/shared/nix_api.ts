@@ -96,6 +96,14 @@ export const nix_api = route_table({
       "absence (revision) or every eval_interval (interval).",
     params: [deployment, { name: "limit", schema: whole, optional: true }],
   },
+  get_deployment_target: {
+    route: "GET /api/deployments/:id/target",
+    description:
+      "Shows what one deployment's target revision has come to: the revision, its evaluation and the system it names, the hosts the deployment builds on, " +
+      "every host's build of that system (running, succeeded or failed, with its job), each cache serving the deployment with its entry for the system " +
+      "(present, absent, pushing, failed or unknown), and what is absent now: a build, a push, or nothing, with why it waits.",
+    params: [deployment],
+  },
   refresh_deployment: { route: "POST /api/deployments/:id/refresh", description: "Reads the host and evaluates the flake again now, and answers with the deployment.", params: [deployment] },
   run_deployment_action: {
     route: "POST /api/deployments/:id/actions/:action",
@@ -207,6 +215,13 @@ export const nix_api = route_table({
   },
 
   list_caches: { route: "GET /api/caches", description: "Lists the binary caches with each target and whether it is built and pushed.", params: [] },
+  list_cache_entries: {
+    route: "GET /api/caches/:id/entries",
+    description:
+      "Lists one cache's entries per store path, the latest checked first: whether the cache holds the path's whole closure (present), lacks it (absent), " +
+      "is pushing it, failed to push it, or may have lost it to its garbage collection (unknown); the job that learnt it, the target it is, and the revisions whose evaluations name it.",
+    params: [cache, { name: "limit", schema: whole, optional: true }],
+  },
   get_cache: { route: "GET /api/caches/:id", description: "Shows one binary cache with each target and whether it is built and pushed.", params: [cache] },
   list_cache_events: { route: "GET /api/caches/:id/events", description: "Lists the history of one cache, newest first.", params: [cache] },
   refresh_cache: { route: "POST /api/caches/:id/refresh", description: "Checks every target of a cache again now, and answers with the cache.", params: [cache] },

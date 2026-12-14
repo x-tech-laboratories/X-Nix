@@ -4,7 +4,7 @@ sidebar:
   order: 10
 ---
 
-**Status: design; steps 1 and 2 are built.** This page describes where X-Nix is going; [Flows](/developer/flows/) describes
+**Status: design; steps 1 to 3 are built.** This page describes where X-Nix is going; [Flows](/developer/flows/) describes
 what it does today. [Moving there](#moving-there) says which steps are built and how they differ from this design. The choice behind it is in [decisions](/decisions/#drive-everything-from-flake-revisions).
 
 ## The idea
@@ -65,12 +65,14 @@ rather than per revision:
    `src/agent/pull.ts`).
 3. **An evaluation does not lead to a build.** Builds start only from an automatic switch once drift has lasted
    `auto_switch_after`, the daily `build_at`, a cache's `build_pending`, a fleet run or a person. A deployment that
-   does not switch automatically and is in no cache is never built.
+   does not switch automatically and is in no cache is never built. *Step 3 closes this: an evaluated revision's
+   system is built at once where it is absent.*
 4. **Builds are not known per store path.** The `builds` table is keyed by owner and target name, so two deployments,
-   or two revisions, with the same system do not share what is built.
+   or two revisions, with the same system do not share what is built. *Step 3 adds `system_builds`.*
 5. **Cache presence is an hourly check of the whole cache**, kept as one reading of target rows, not entries per
    store path. A push happens only in a switch building elsewhere or through `retry_push`, one target per check.
-   Caches also evaluate their own target lists apart from the deployments.
+   Caches also evaluate their own target lists apart from the deployments. *Step 3 adds `cache_entries` and pushes
+   every absent one; caches still evaluate their own target lists.*
 6. **Deploying is timed, not driven by revisions.** Drift must last `auto_switch_after` (30 minutes by default),
    judged on the deployment's 5-minute probe cycle.
 7. **New revisions are found by polling.** With the GitHub App connected, the head watcher finds a `github:` flake's
@@ -261,7 +263,7 @@ The reconciler can grow beside today's owners, one step at a time, each step shi
 2. Evaluate per revision: `evaluations` replace the deployment's single `Evaluation` as the source of the target, and
    a new revision starts evaluations at once. `eval_interval` goes. **Built** (see below).
 3. Build and cache per store path: `system_builds` and `cache_entries`; the cache's check writes entries rather than
-   its own target rows, and Build all becomes the reconciler's build absences.
+   its own target rows, and Build all becomes the reconciler's build absences. **Built** (see below).
 4. Deploy per revision: `host_deployments` and the switch absence replace drift and the automatic-switch steps of the
    deployment's state machine.
 5. Supersede by revision, as above, replacing `supersede.ts`'s per-owner rules.
@@ -325,3 +327,43 @@ revision, and the flake's revisions count them. Where it differs from the design
   then only if the system differs; with the same system, or a failed evaluation, it runs on. `cancel_superseded`, pins,
   a fleet run's Build, a switch someone asked for and `max_supersede_delay` keep their meaning. The rest of step 5 is
   still to come.
+
+### Step 3 as built
+
+`system_builds` and `cache_entries` are in the [data model](/developer/data-model/#system_builds), the absences in the
+[flows](/developer/flows/#building-and-pushing-per-store-path); the host's system tab shows the target revision's
+builds and cache entries (`GET /api/deployments/:id/target`), and the cache's page its entries with the revisions that
+name them (`GET /api/caches/:id/entries`). Where it differs from the design above:
+
+- **Who builds.** A deployment resolves its own build absence: once its target revision's evaluation names a system
+  that no host it builds on has built and no cache serving it holds, it starts a Build there at once (trigger
+  `revision`, the evaluation as its parent), as its own job, where `direct_on` says, as before. With a building cache
+  that Build is the cache's build, which also pushes. It waits, with the reason on the system tab, while the same
+  store path builds anywhere, another system builds on its host (the held-build gate), the deployment runs another
+  job or its evaluation is due, or the fleet is frozen. Maintenance windows do not hold it. A failed build is retried
+  after `retry_interval`, doubling, at most three times per store path and host.
+- **Who pushes.** A cache resolves its push absences: the target system of each deployment it serves (one listing the
+  deployment's configuration and named by its `cache`, or else serving its `cache_url`) and each of its own targets,
+  that it lacks and one of its hosts has built, is pushed from there, one job at a time, after every job it runs ends,
+  before each check and as soon as a serving deployment's build ends. `retry_push` (on by default) turns this off,
+  where before it pushed one target per check. A failed push waits 15 minutes, doubling, at most three times.
+- **`build_pending`** now builds, one target at a time, those of the cache's own targets no deployment builds (an
+  installable, or a configuration no deployment names) that are built nowhere it pushes from, with the same back-off,
+  instead of starting Build all once per revision; the remembered `pending_build` is gone.
+- **`build_at` and Build all** stay as they were, as scheduled or manual extras; their results write the same rows, so
+  what they build is no longer absent.
+- **A switch building elsewhere** still goes build → push → activate; when a serving cache's entry says it holds the
+  system already, the build is skipped and the push step only checks the switching host can fetch it.
+- **Caches still evaluate their own targets.** The check's `TargetRow` reading stays as the cache page's Tracked
+  targets, written from the same report as the entries.
+- **Collect now** marks the cache's entries `unknown` and starts a check, rather than the cache server's garbage
+  collection being an event.
+- **Cache superseding by store path.** A cache's running check is stopped at once, as before. A running Build or Build
+  all is kept until the new revision's evaluations of the deployments it serves have ended, then stopped only when
+  none of the store paths it builds is still any deployment's target; a failed evaluation keeps it. One building a
+  path no evaluation names (an installable) runs on, as only the next check learns its new path, and so does every
+  build of a cache whose check evaluates the deployments it serves (`cache` set and no pin), since that check waits for
+  the build. A stopped build someone asked for starts again from the new revision; one an absence started is left to the
+  new revision's absences. A deployment's Build whose system another deployment still targets runs on.
+- **No forced evaluation after a job's end** when the target revision is already evaluated, as it would only find the
+  same system; a changed running system still asks for one.

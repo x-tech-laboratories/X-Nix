@@ -89,6 +89,8 @@ export async function stop_superseded(store: Store, agents: AgentPool, job: Job,
   }
   store.append_output(job.id, `${reason}; stopped so the new revision runs in its place\n`);
   store.finish_job(job.id, "failed", null, reason, now());
+  // A build superseded is no failure of its systems, so they count as never tried.
+  store.forget_running_system_builds(job.id);
   store.add_event(job.deployment_id, now(), "info", `Job #${job.id} (${job.kind}) stopped: ${reason.toLowerCase()}`);
   return true;
 }

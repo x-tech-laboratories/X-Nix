@@ -4,7 +4,8 @@
 // no run yet and moves through steps, each cycle advancing it:
 //
 //   build  waits while another system builds on the build host (see build_gate.ts), then starts a Build there and
-//          follows it (step_job_id), copying its output into the switch's job.
+//          follows it (step_job_id), copying its output into the switch's job. A system a cache serving the deployment
+//          holds already (its cache entry is present) skips the build and goes to the push step at once.
 //   push   once the build made the evaluated system on another host, waits up to push_wait_in_seconds for it to reach
 //          the cache, checked from the switching host.
 //   then   start_switch gives the job its run, which fetches and activates exactly that store path, and switch_wait is
@@ -25,6 +26,7 @@ import { output_cut_line, type Job } from "../store.ts";
 import type { ActionId } from "../../shared/action_ids.ts";
 import type { ActionOutcome, SwitchWait } from "../../shared/api_types.ts";
 import { operation_of, quote_markers, unfetchable_exit_code, with_marker_token, type Operation, type SwitchSource } from "../../shared/operations.ts";
+import { held_by_cache, serving_caches } from "./absences.ts";
 import { build_host_gate } from "./build_gate.ts";
 import type { DeploymentCore } from "./core.ts";
 import { sync_pending } from "./evaluation.ts";
@@ -77,6 +79,14 @@ export async function advance_wait(d: DeploymentCore, job: Job, waiting: SwitchW
 // Builds where direct_on says, once no other build runs there, then switches once the system the build pushed reaches the cache.
 async function advance_build(d: DeploymentCore, job: Job, waiting: SwitchWait): Promise<void> {
   if (waiting.step_job_id === null) {
+    // A system a serving cache holds already needs no build; the push step checks that the switching host can fetch it.
+    const target = d.evaluated_system()?.target ?? null;
+    const held = target === null ? null : held_by_cache(d, target);
+    if (held !== null) {
+      d.store.append_output(job.id, `The ${held.cache_id} cache holds ${target} already, so nothing is built\n`);
+      save_wait(d, { job_id: job.id, step: "push", step_job_id: null, target, since_epoch: d.now() });
+      return advance_push(d, job, d.evaluation().switch_wait!);
+    }
     const host = d.host_name(d.agent_for("build"));
     const blocker = build_host_gate.blocker(d.store, host, d.agents.own_host);
     if (blocker !== null) return d.store.set_progress(job.id, `Waiting to build on ${host}: ${blocker}`);
@@ -117,6 +127,7 @@ async function advance_push(d: DeploymentCore, job: Job, waiting: SwitchWait): P
   const checker = d.agents.pick([job.agent, ...d.build_agents()], false);
   const holds = await cache_holds(d, target, checker).catch(() => "absent" as const);
   if (holds === "held") {
+    for (const cache of serving_caches(d)) d.store.set_cache_entry(cache.id, target, "present", job.id, d.now());
     d.store.append_output(job.id, "The cache holds the system; switching\n");
     return start_switch(d, job, target);
   }

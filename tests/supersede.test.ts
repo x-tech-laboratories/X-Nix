@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { AgentPool } from "../src/server/agents/agent.ts";
 import { Cache } from "../src/server/cache.ts";
-import { cache_settings } from "../src/server/config.ts";
+import { cache_settings, flake_settings } from "../src/server/config.ts";
+import type { DeploymentCore } from "../src/server/deployment/core.ts";
 import { Store, type Job } from "../src/server/store.ts";
 import { job_revision, Supersessions } from "../src/server/supersede.ts";
 import { clock, collect, FakeAgent, make_deployment, metadata, newer_closure, result, target_closure, type Harness } from "./fake_agent.ts";
@@ -239,45 +240,87 @@ describe("superseding a cache's jobs", () => {
     return { cache, agent, store };
   }
 
-  it("stops Build all and starts it again from the new revision", async () => {
-    const harness = make_cache();
-    const outcome = await harness.cache.build_all();
-    const run = run_of(harness, outcome.job_id!);
+  // A cache of the declared flake "config" serving one deployment through its cache_url, whose target the test sets per
+  // revision, with the cache's running build of `built` noted in system_builds.
+  async function serving(built: string, trigger: "manual" | "revision" = "manual", evaluated = built) {
+    const store = new Store(":memory:");
+    const agent = new FakeAgent();
+    const flakes = new Map([["config", flake_settings({ id: "config", url: "github:owner/config" })]]);
+    let deployments: DeploymentCore[] = [];
+    const cache = new Cache(cache_settings({ id: "fleet", flake: "config", configurations: ["host"], cache_url: "https://cache.example/fleet/", info_url: false }, 0, flakes), {
+      store, agents: new AgentPool("host", agent), now: () => clock.now, deployments: () => deployments,
+    });
+    const deployment = make_deployment({ flake: "config", configuration: "host", cache_url: "https://cache.example/fleet/" }, { store, agent, caches: [cache], flakes }).deployment;
+    deployments = [deployment];
+    const hash = deployment.evaluations().operation_hash!;
+    const revision = (commit: string, position: number, out_path: string | null) => {
+      const kept = store.upsert_revision({ flake_id: "config", commit, nar_hash: null, last_modified_epoch: null, committed_epoch: null, parent_commit: null, seen_by: "read", seen_by_job_id: null }, clock.now);
+      store.place_revision(kept.id, position);
+      if (out_path !== null) store.finish_revision_evaluation({ revision_id: kept.id, deployment_id: deployment.id, operation_hash: hash }, { state: "succeeded", out_path, job_id: null, counted: false, started_epoch: clock.now, finished_epoch: clock.now });
+      return kept.id;
+    };
+    revision(older, 1, evaluated);
+    const id = store.create_job({ deployment_id: "fleet", kind: "build-target", command: JSON.stringify({ kind: "cache_build", target: { name: "host" } }), agent: null, run_id: "build-run", trigger, started_epoch: clock.now });
+    await agent.start("build-run", { kind: "probe" } as never);
+    store.start_system_build(built, "host", null, id, clock.now);
     clock.now += 60;
+    return { cache, store, agent, deployment, hash, revision, id };
+  }
 
+  it("keeps a build until the new revision is evaluated, then stops it when its system is no target any more", async () => {
+    const harness = await serving(target_closure);
     await harness.cache.supersede(newer);
+    const kept = harness.revision(newer, 2, null);
+    await harness.cache.cycle();
+    expect(harness.store.job(harness.id)!.state).toBe("running");
 
-    expect(run.stopped).toBe(true);
-    expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "failed", error: reason });
-    const again = harness.cache.running_job()!;
-    expect(again.kind).toBe("build-all");
-    expect(again.id).not.toBe(outcome.job_id);
+    harness.store.finish_revision_evaluation({ revision_id: kept, deployment_id: harness.deployment.id, operation_hash: harness.hash }, {
+      state: "succeeded", out_path: newer_closure, job_id: null, counted: false, started_epoch: clock.now, finished_epoch: clock.now,
+    });
+    await harness.cache.cycle();
+
+    expect(harness.store.job(harness.id)).toMatchObject({ state: "failed", error: reason });
+    expect(harness.store.system_build(target_closure, "host")).toBeNull();
+    // A build someone asked for starts again from the new revision.
+    expect(harness.cache.running_job()).toMatchObject({ kind: "build-target", trigger: "manual" });
   });
 
-  it("starts a build_pending Build all again as pending, remembering the new revision as built", async () => {
-    const harness = make_cache({ build_pending: true });
-    const id = harness.store.create_job({ deployment_id: "fleet", kind: "build-all", command: "{}", agent: null, run_id: "pending-run", trigger: "pending", started_epoch: clock.now });
-    await harness.agent.start("pending-run", { kind: "probe" } as never);
-    clock.now += 60;
-
+  it("lets a build run on when the new revision builds the same system", async () => {
+    const harness = await serving(target_closure);
     await harness.cache.supersede(newer);
+    harness.revision(newer, 2, target_closure);
+    await harness.cache.cycle();
 
-    expect(harness.store.job(id)).toMatchObject({ state: "failed", error: reason });
-    expect(harness.cache.running_job()).toMatchObject({ kind: "build-all", trigger: "pending" });
-    expect(harness.store.evaluation<{ pending_build: string }>("fleet")?.pending_build).toBe(newer);
+    expect(harness.store.job(harness.id)!.state).toBe("running");
+    expect(harness.store.events("fleet").map((event) => event.message)).toContain(`Job #${harness.id} (build-target) runs on: ${target_closure} is still a target`);
   });
 
-  it("stops one target's build and builds that target again", async () => {
-    const harness = make_cache();
-    const outcome = await harness.cache.act("build", "host");
-    clock.now += 60;
+  it("lets a build run on when the new evaluation failed, or the system is one of the cache's own targets", async () => {
+    const failed = await serving(target_closure);
+    await failed.cache.supersede(newer);
+    const kept = failed.revision(newer, 2, null);
+    failed.store.finish_revision_evaluation({ revision_id: kept, deployment_id: failed.deployment.id, operation_hash: failed.hash }, {
+      state: "failed", error: "boom", job_id: null, counted: true, started_epoch: clock.now, finished_epoch: clock.now,
+    });
+    await failed.cache.cycle();
+    expect(failed.store.job(failed.id)!.state).toBe("running");
 
+    const own = await serving("/nix/store/kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk-kernel", "manual", target_closure);
+    await own.cache.supersede(newer);
+    own.revision(newer, 2, newer_closure);
+    await own.cache.cycle();
+    expect(own.store.job(own.id)!.state).toBe("running");
+    expect(own.store.events("fleet").map((event) => event.message)).toContain(`Job #${own.id} (build-target) runs on: it builds a target no deployment evaluates`);
+  });
+
+  it("leaves a build an absence started to the new revision's absences", async () => {
+    const harness = await serving(target_closure, "revision");
     await harness.cache.supersede(newer);
+    harness.revision(newer, 2, newer_closure);
+    await harness.cache.cycle();
 
-    expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "failed", error: reason });
-    const again = harness.cache.running_job()!;
-    expect(again.kind).toBe("build-target");
-    expect(again.command).toContain('"name":"host"');
+    expect(harness.store.job(harness.id)).toMatchObject({ state: "failed", error: reason });
+    expect(harness.cache.running_job()?.kind).not.toBe("build-target");
   });
 
   it("checks the new revision at once after a merged update stops the old check, the check naming the update as its parent", async () => {

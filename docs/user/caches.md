@@ -35,20 +35,31 @@ Each target is:
   `missing_limit` missing paths listed;
 - **failed**, when its evaluation fails.
 
-With `retry_push`, after each check X-Nix pushes again the first target built here whose closure the cache still lacks
-paths of, so a failed upload is retried every `interval`.
+Every check, build and push also keeps, per store path, whether the cache holds it (its **Store paths**: present,
+absent, pushing, failed or unknown, with the revisions whose evaluations name each) and which of its hosts has it built.
 
-With `build_pending`, off by default, a check that finds one or more targets not built from the flake's revision starts
-Build all at once, rather than leaving them pending until `build_at` or someone builds them. The job's **Started by**
-is `pending`. Targets whose evaluation failed, or that are built here but not fully pushed (which `retry_push`
-handles), do not start it, and neither does a check while another job of the cache runs or while the fleet is frozen.
-Each revision is built this way at most once: when its Build all fails, later checks of the same revision leave it
-pending, and the next revision, or the daily `build_at`, builds it again. A flake moving while it builds is handled as
-any Build all is, by `cancel_superseded` and `max_supersede_delay`.
+**What builds and pushes now.** Every new revision of the flake is evaluated for each deployment, and each
+deployment's system is built at once where the deployment builds, unless a cache serving it already holds it (see
+[Deployments](/user/deployments/#build)). The cache then pushes what it lacks: the system of every deployment it serves
+(one naming it as its `cache`, or whose `cache_url` it serves) and each of its own targets, once one of its hosts has
+built it, one push at a time, as soon as the build ends and after every check. `retry_push`, on by default, turns
+this pushing off when set to `false`. A failed push is tried again after 15 minutes, then 30, then an hour, and then
+waits for the path to change or someone to push it.
 
-With `cancel_superseded`, on by default, a cache whose declared flake moves to a newer revision stops the check,
-Build all or build still running at the older one, then starts Build all or that build again from the new revision; a
-push always runs to its end. When jobs keep being superseded for `max_supersede_delay`, the next one runs to its end so
+With `build_pending`, off by default, the cache also builds its own targets no deployment builds (an installable, or a
+configuration no deployment names) when they are built nowhere it pushes from, one target at a time, each as its own
+job **Started by** `revision`, with the same back-off; not while the fleet is frozen. It no longer starts Build all.
+
+Build all and the daily `build_at` still run as before, as extras: what they build is kept in the same table, so it is
+not built again.
+
+With `cancel_superseded`, on by default, a cache whose declared flake moves to a newer revision stops the check still
+running at the older one at once. A Build or Build all runs on until the new revision is evaluated for the deployments
+the cache serves, and is stopped only when none of the systems it builds is still a deployment's target; one building
+an installable, or one of a cache whose check evaluates its deployments (`cache` set on them), runs to its end. A
+stopped Build or Build all someone started starts again from the new revision. A push always runs to its end.
+
+After Collect now, every store path the cache held is unknown until the check it starts at once. When jobs keep being superseded for `max_supersede_delay`, the next one runs to its end so
 a flake that changes faster than it builds still gets built.
 
 ## Build, Push and Build all
@@ -161,9 +172,9 @@ values read meanwhile.
 | `build_links`    | `<cache id>-<target>`             | Each target's link name under `build_root_dir`.                         |
 | `build_at`       | none                              | Run Build all daily at this local time, such as `04:00`.                |
 | `push_command`   | none                              | Run with a store path appended to push it; Build also pushes with it.   |
-| `retry_push`     | `true`                            | Push again a target whose closure the cache still lacks paths of.       |
-| `build_pending`  | `false`                           | Start Build all when a check finds targets not built, once per revision. |
-| `cancel_superseded` | `true`                         | Stop a check, Build all or build a newer revision of the flake made stale. |
+| `retry_push`     | `true`                            | Push every system the cache lacks that one of its hosts built.          |
+| `build_pending`  | `false`                           | Build the cache's own targets no deployment builds when they are built nowhere. |
+| `cancel_superseded` | `true`                         | Stop a check a newer revision made stale, and a Build or Build all once none of its systems is a target. |
 | `max_supersede_delay` | `30m`                        | How long jobs may keep being superseded before one runs to its end.     |
 | `drop_pushed`    | none                              | Targets kept only in the cache once fully pushed.                       |
 | `eval_jobs_bin`  | `nix-eval-jobs`                   | The program Build all evaluates every target with.                      |
