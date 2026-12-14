@@ -40,7 +40,10 @@ instead and opens a pull request from it to the branch the flake follows, so CI 
 deployments build it. There is only ever one: a later update replaces that branch and brings the open pull request up to
 date, so commit nothing of your own there. A [GitHub App](#github-app) opens it when `github_app_id` is set, otherwise
 the `github.com` token in `access_tokens_file`, which needs permission to write pull requests and contents; the job's
-last line links the pull request.
+last line links the pull request. With `merge_pull_request` set to `merge`, `squash` or `rebase`, the update also
+turns on the pull request's auto-merge with that method, so GitHub merges it once the checks the branch requires pass,
+or merges it at once when none are left to wait for. Auto-merge must be allowed in the repository's settings, and the
+App or token needs **Contents: Read and write** to merge.
 
 Before either writes or pushes the new lock, it is checked: the system of every deployment naming the flake, and every
 target of a cache naming the flake, is built against it, one after another on the flake's host, which takes as long as
@@ -133,6 +136,7 @@ services.x-nix.flakes.fleet = {
 | `commit_message`       | `chore(flake): update inputs` | The update commit's message.                               |
 | `check_update`         | `build`                       | What an update does to everything naming the flake before it writes the lock: `evaluate`, `build` or `none`. |
 | `land_update`          | `push`                        | How a `github:` flake's update lands: `push` to its branch, or `pull_request`, which needs `github_app_id` or `access_tokens_file`. |
+| `merge_pull_request`   | none                          | `merge`, `squash` or `rebase`: how a `pull_request` update's pull request merges itself once its required checks pass. |
 | `require_sudo`         | `true`                        | Update a local checkout under `sudo -n`.                   |
 | `nix_bin`              | `nix`                         | The nix program.                                           |
 | `nix_args`             | the experimental features     | Arguments before nix's subcommand.                         |

@@ -325,17 +325,51 @@ async function land_as_pull_request(
   const owner = request.repository.split("/")[0];
   const open = await api(`/pulls?state=open&head=${encodeURIComponent(`${owner}:${request.head}`)}&base=${encodeURIComponent(base)}`);
   if (!open.ok) return refused(open, "list its pull requests");
-  const [existing] = (await open.json()) as { number: number; html_url: string }[];
+  const [existing] = (await open.json()) as PullRequest[];
+  let pull: PullRequest;
   if (existing !== undefined) {
     const edited = await api(`/pulls/${existing.number}`, { method: "PATCH", body: words });
     if (!edited.ok) return refused(edited, `update pull request #${existing.number}`);
-    say(`Updated pull request ${existing.html_url}`);
+    pull = existing;
+    say(`Updated pull request ${pull.html_url}`);
+  } else {
+    const created = await api("/pulls", { method: "POST", body: { ...words, head: request.head, base } });
+    if (!created.ok) return refused(created, "open the pull request");
+    pull = (await created.json()) as PullRequest;
+    say(`Opened pull request ${pull.html_url}`);
+  }
+  if (request.merge == null) return 0;
+
+  // Auto-merge waits for the checks the branch requires; GitHub refuses it for a pull request with none left to wait
+  // for, which is merged at once instead.
+  const graphql = await fetcher("https://api.github.com/graphql", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      query: "mutation($id: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { clientMutationId } }",
+      variables: { id: pull.node_id, method: request.merge.toUpperCase() },
+    }),
+  });
+  if (!graphql.ok) return refused(graphql, `set pull request #${pull.number} to merge`);
+  const errors = ((await graphql.json()) as { errors?: { message: string }[] }).errors ?? [];
+  if (errors.length === 0) {
+    say(`Pull request #${pull.number} will ${request.merge} once its required checks pass`);
     return 0;
   }
-  const created = await api("/pulls", { method: "POST", body: { ...words, head: request.head, base } });
-  if (!created.ok) return refused(created, "open the pull request");
-  say(`Opened pull request ${((await created.json()) as { html_url: string }).html_url}`);
+  if (!errors.some((error) => /clean status/i.test(error.message))) {
+    say(`GitHub refused to set pull request #${pull.number} to merge: ${errors.map((error) => error.message).join("; ").slice(0, 300)}`);
+    return 1;
+  }
+  const merged = await api(`/pulls/${pull.number}/merge`, { method: "PUT", body: { merge_method: request.merge } });
+  if (!merged.ok) return refused(merged, `merge pull request #${pull.number}`);
+  say(`Merged pull request #${pull.number} (${request.merge})`);
   return 0;
+}
+
+interface PullRequest {
+  number: number;
+  node_id: string;
+  html_url: string;
 }
 
 // A token of the App's installation on the repository, good for an hour and for that repository alone: a JWT the App

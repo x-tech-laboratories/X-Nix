@@ -538,7 +538,7 @@ describe("the update", () => {
     it("is asked for per flake, which needs a github: flake and an access_tokens_file", () => {
       const operation = inner_config(update_operation(flake(as_pull_request)).operation) as GithubUpdateOperation;
 
-      expect(operation.pull_request).toEqual({ repository: "owner/config", head: "x-nix/flake-update", token_file, app: null });
+      expect(operation.pull_request).toEqual({ repository: "owner/config", head: "x-nix/flake-update", token_file, app: null, merge: null });
       expect((inner_config(update_operation(flake({ ...github, access_tokens_file: token_file })).operation) as GithubUpdateOperation).pull_request).toBeNull();
       expect(() => flake({ ...github, land_update: "pull_request" })).toThrow(/access_tokens_file/);
       expect(() => flake({ land_update: "pull_request", access_tokens_file: token_file })).toThrow(/github: flake/);
@@ -589,6 +589,74 @@ describe("the update", () => {
     });
   });
 
+  describe("landed as a pull request that merges itself", () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-nix-merge-"));
+    const token_file = join(folder, "nix-access-tokens.conf");
+    writeFileSync(token_file, "access-tokens = github.com=test-token\n");
+    const as_merging = { ...github, land_update: "pull_request", access_tokens_file: token_file, merge_pull_request: "squash" };
+
+    // A fetch answering GitHub as the test says for GraphQL, with no pull request open, keeping every request.
+    function fake_github(graphql: unknown, merge: { status: number; body: unknown } = { status: 200, body: { merged: true } }) {
+      const requests: { url: string; method: string; body: unknown }[] = [];
+      const fetcher = (async (url: string, init: RequestInit) => {
+        requests.push({ url, method: init.method!, body: init.body === undefined ? undefined : JSON.parse(String(init.body)) });
+        const answer = url.endsWith("/graphql") ? { status: 200, body: graphql }
+          : url.endsWith("/merge") ? merge
+          : init.method === "GET" ? { status: 200, body: [] }
+          : { status: 201, body: { number: 8, node_id: "PR_node8", html_url: "https://github.com/owner/config/pull/8" } };
+        return new Response(JSON.stringify(answer.body), { status: answer.status });
+      }) as typeof fetch;
+      return { fetcher, requests };
+    }
+
+    const changed_lock = (argv: string[]) => {
+      if (argv.includes("rev-parse")) return { stdout: "main\n" };
+      if (argv.includes("update")) return { stderr: "• Updated input 'nixpkgs':\n" };
+      return argv.includes("diff") ? { exit_code: 1 } : {};
+    };
+
+    it("takes merge, squash or rebase, and only with land_update pull_request", () => {
+      const operation = inner_config(update_operation(flake(as_merging)).operation) as GithubUpdateOperation;
+
+      expect(operation.pull_request?.merge).toBe("squash");
+      expect((inner_config(update_operation(flake({ ...as_merging, merge_pull_request: undefined })).operation) as GithubUpdateOperation).pull_request?.merge).toBeNull();
+      expect(() => flake({ ...as_merging, merge_pull_request: "fast-forward" })).toThrow(/merge, squash, rebase/);
+      expect(() => flake({ ...github, merge_pull_request: "squash" })).toThrow(/land_update/);
+    });
+
+    it("sets the pull request to squash once its required checks pass", async () => {
+      const operation = inner_config(update_operation(flake(as_merging)).operation) as GithubUpdateOperation;
+      const { context, output } = fake_context(changed_lock);
+      const github_api = fake_github({ data: { enablePullRequestAutoMerge: { clientMutationId: null } } });
+
+      expect(await github_update(context, operation, github_api.fetcher)).toBe(0);
+
+      const enabled = github_api.requests.at(-1);
+      expect(enabled?.url).toBe("https://api.github.com/graphql");
+      expect(enabled?.body).toMatchObject({ variables: { id: "PR_node8", method: "SQUASH" } });
+      expect(output()).toContain("Pull request #8 will squash once its required checks pass");
+    });
+
+    it("merges at once when no required check is left to wait for", async () => {
+      const operation = inner_config(update_operation(flake(as_merging)).operation) as GithubUpdateOperation;
+      const { context, output } = fake_context(changed_lock);
+      const github_api = fake_github({ errors: [{ message: "Pull request Pull request is in clean status" }] });
+
+      expect(await github_update(context, operation, github_api.fetcher)).toBe(0);
+
+      expect(github_api.requests.at(-1)).toMatchObject({ url: "https://api.github.com/repos/owner/config/pulls/8/merge", method: "PUT", body: { merge_method: "squash" } });
+      expect(output()).toContain("Merged pull request #8 (squash)");
+    });
+
+    it("fails with GitHub's answer when it refuses auto-merge for another reason", async () => {
+      const operation = inner_config(update_operation(flake(as_merging)).operation) as GithubUpdateOperation;
+      const { context, output } = fake_context(changed_lock);
+
+      expect(await github_update(context, operation, fake_github({ errors: [{ message: "Resource not accessible by integration" }] }).fetcher)).toBe(1);
+      expect(output()).toContain("GitHub refused to set pull request #8 to merge: Resource not accessible by integration");
+    });
+  });
+
   describe("landed as a pull request a GitHub App opens", () => {
     const folder = mkdtempSync(join(tmpdir(), "x-nix-app-"));
     const key_file = join(folder, "app.pem");
@@ -619,7 +687,7 @@ describe("the update", () => {
     it("needs no access_tokens_file, and takes the App's id and key file together", () => {
       const operation = inner_config(update_operation(flake(as_app)).operation) as GithubUpdateOperation;
 
-      expect(operation.pull_request).toEqual({ repository: "owner/config", head: "x-nix/flake-update", token_file: null, app: { app_id: "12345", private_key_file: key_file } });
+      expect(operation.pull_request).toEqual({ repository: "owner/config", head: "x-nix/flake-update", token_file: null, app: { app_id: "12345", private_key_file: key_file }, merge: null });
       expect(() => flake({ ...github, land_update: "pull_request", github_app_id: 12345 })).toThrow(/github_app_key_file/);
       expect(() => flake({ ...github, land_update: "pull_request", github_app_id: "my-app", github_app_key_file: key_file })).toThrow(/numeric id/);
     });

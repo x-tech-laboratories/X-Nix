@@ -12,7 +12,7 @@ import { read_channels, type Channel } from "@x-tech-laboratories/x-app/server/n
 import type { WakeSettings } from "./agents/wake.ts";
 import { day_names, known_time_zone, type DayName, type MaintenanceWindow } from "./windows.ts";
 import { is_pin, pinned_flake } from "./nixos/flake.ts";
-import { defer_parts, host_command_name, type DeferPart, type GithubApp } from "../shared/operations.ts";
+import { defer_parts, host_command_name, type DeferPart, type GithubApp, type MergeMethod } from "../shared/operations.ts";
 import type { Status, DirectOn } from "../shared/api_types.ts";
 export type { Status, DirectOn } from "../shared/api_types.ts";
 
@@ -31,6 +31,7 @@ const check_update_values: CheckUpdate[] = ["evaluate", "build", "none"];
 export type LandUpdate = "push" | "pull_request";
 
 const land_update_values: LandUpdate[] = ["push", "pull_request"];
+const merge_methods: MergeMethod[] = ["merge", "squash", "rebase"];
 
 export const level_of_status: Record<Status, "info" | "warning" | "error"> = { online: "info", info: "info", unavailable: "warning", warning: "warning", failed: "error" };
 
@@ -109,6 +110,8 @@ export interface FlakeSettings {
   commit_message: string;
   check_update: CheckUpdate;
   land_update: LandUpdate;
+  // How a pull_request update's pull request merges once its required checks pass; null leaves it open.
+  merge_pull_request: MergeMethod | null;
   require_sudo: boolean;
   nix_bin: string;
   nix_args: string[];
@@ -443,6 +446,11 @@ export function flake_settings(entry: unknown, index = 0): FlakeSettings {
   if (land_update === "pull_request" && (!url.startsWith("github:") || (github_app === null && read.text("access_tokens_file") === null))) {
     throw new ConfigError(`\`land_update\` pull_request of ${read.owner} needs a github: flake and a \`github_app_id\` with its \`github_app_key_file\`, or an \`access_tokens_file\` with a github.com token that may open pull requests`);
   }
+  const merge_pull_request = read.text("merge_pull_request");
+  if (merge_pull_request !== null && !merge_methods.includes(merge_pull_request as MergeMethod)) {
+    throw new ConfigError(`\`merge_pull_request\` of ${read.owner} must be one of ${merge_methods.join(", ")}`);
+  }
+  if (merge_pull_request !== null && land_update !== "pull_request") throw new ConfigError(`\`merge_pull_request\` of ${read.owner} needs \`land_update\` pull_request`);
   return {
     id,
     name: read.text("name") ?? id,
@@ -464,6 +472,7 @@ export function flake_settings(entry: unknown, index = 0): FlakeSettings {
     commit_message: read.text("commit_message") ?? "chore(flake): update inputs",
     check_update: check_update as CheckUpdate,
     land_update: land_update as LandUpdate,
+    merge_pull_request: merge_pull_request as MergeMethod | null,
     require_sudo: read.flag("require_sudo", true),
     nix_bin: read.text("nix_bin") ?? "nix",
     nix_args: read.list("nix_args", ["--extra-experimental-features", "nix-command flakes"]),
@@ -482,7 +491,7 @@ function github_app_settings(values: Record<string, unknown>, read: Reader): Git
 }
 
 // The settings that describe the flake rather than the host, which only a flake under flakes takes.
-const flake_only_keys = ["update_at", "push_ssh_key", "github_app_id", "github_app_key_file", "commit_signing_key", "commit_author", "commit_message", "check_update", "land_update", "max_input_age"];
+const flake_only_keys = ["update_at", "push_ssh_key", "github_app_id", "github_app_key_file", "commit_signing_key", "commit_author", "commit_message", "check_update", "land_update", "merge_pull_request", "max_input_age"];
 
 // The settings of a deployment's own build, which its cache takes over when it names one.
 const cache_only_keys = ["cache_url", "build_at", "build_agent", "build_root_dir"];

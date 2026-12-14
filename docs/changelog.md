@@ -10,6 +10,10 @@ version.
 
 ## Unreleased
 
+### 2026-12-14
+
+- feat(update): set a pull_request update's pull request to merge itself, by merge_pull_request's method, once its required checks pass
+
 ### 2026-12-13
 
 - feat(update): open a pull_request update's pull request as a GitHub App, set by github_app_id and github_app_key_file

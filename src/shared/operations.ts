@@ -309,7 +309,11 @@ export interface UpdatePullRequest {
   head: string;
   token_file: string | null;
   app?: GithubApp | null;
+  // How the pull request merges once the checks the branch requires pass; absent or null leaves it to be merged by hand.
+  merge?: MergeMethod | null;
 }
+
+export type MergeMethod = "merge" | "squash" | "rebase";
 
 // A GitHub App installed on the repository, which opens the pull request with a token of its installation.
 export interface GithubApp {
