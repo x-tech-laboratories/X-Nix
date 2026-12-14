@@ -162,7 +162,9 @@ function github_token(context: Context, operation: GithubTokenOperation): Promis
   return perform({ ...context, stdin: null, program, github_token: token }, operation.operation);
 }
 
-// Whether the text looks like a GitHub token, so nothing else written to stdin can reach NIX_CONFIG or a header.
+// Whether the text looks like a GitHub token, so nothing else written to stdin can reach NIX_CONFIG or a header: letters,
+// digits, `_`, `.` and `-`, with no space, `=` or line break. An App installation token is `ghs_` and 36 characters in
+// the old format, or since 2026 `ghs_<app id>_<JWT>`, whose dots and length (about 520 characters) the old check refused.
 export function is_github_token(text: string): boolean {
-  return /^[A-Za-z0-9_]{20,255}$/.test(text);
+  return /^[A-Za-z0-9_.-]{20,4096}$/.test(text);
 }

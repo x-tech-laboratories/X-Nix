@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-14
 
+- fix(agent): accept GitHub App installation tokens in the stateless format GitHub issues since 2026, ghs_ with an app id and a JWT of about 520 characters, which the agent refused as no token at all, failing every update that reached GitHub through the App
 - refactor(revisions): call an automatic switch that stopped after three attempts locked rather than latched, on the page, in the API and in the docs
 - feat(jobs): show evaluations and checks on every job list, and on the Jobs page nest each job under the job that started it, loading that job too when the list would leave it out and dimming it
 - feat(revisions): count a host ahead of its target as in sync, retry a failed or undone automatic switch up to three times with back-off before locking it until a new target, a person's switch or Clear, and have a fleet run retry a host a newer revision superseded at that revision before its stage finishes
