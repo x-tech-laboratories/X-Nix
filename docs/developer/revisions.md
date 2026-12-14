@@ -211,7 +211,10 @@ When a head moves and is taken:
 - **A flake's own branch:** the flake is read at once, which records the new revision and starts its evaluations,
   builds, cache pushes and deployments.
 - **An input's branch:** the flake is updated (above); the update lands on the flake's branch (pushed, or through its
-  pull request), the next query sees that branch move, and the chain above follows.
+  pull request), the next query sees that branch move, and the chain above follows. The move stays pending until
+  such an update lands: each update carries every pending move, and one that fails, is stopped, is held by a failed
+  Build or whose pull request closes unmerged leaves its moves pending, tried again with the next move or after a
+  back-off that starts at `interval` and doubles to at most a day (a person's stop or close waits for the next update).
 
 An input outside GitHub keeps today's `git ls-remote` check every `input_check_interval`. When the query fails or the
 token runs out of points, the server backs off and the slow resync still finds the move. This part is built: `src/server/head_watch.ts`, described in the

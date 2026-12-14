@@ -138,8 +138,8 @@ for a `github:` flake, `land_update`.
 
 Every `input_check_interval` the flake's host runs `git ls-remote` against each watched input's remote, asking only where
 its branch or tag points. That uses Git's own protocol, not a forge's API, so it costs nothing against GitHub's API
-rate limit. Once an input's remote points past its locked revision, Update starts at once. An update that fails is not
-retried for the same upstream commit.
+rate limit. Once an input's remote points past its locked revision, Update starts at once. The move stays pending
+until an update carrying it lands (see [pending moves](#pending-moves)).
 
 Watched: `github:`, `gitlab:`, `sourcehut:`, and `git+https://` or `git+ssh://` inputs. Not watched: `follows`, `path:`,
 tarball, registry (`nixpkgs` without a scheme) and commit-pinned inputs.
@@ -163,8 +163,8 @@ When a head moves:
   revision. This replaces waiting for `interval` or the push webhook.
 - **An input taken at once:** one watched by the input check, that is named in `watch_inputs`, or every input when
   `watch_inputs` is not set, as long as `input_check_interval` is not `null`. The flake updates at once, only the
-  inputs that moved. The fleet freeze holds it until the fleet thaws, and an update that failed is not retried for the
-  same upstream commit.
+  inputs that moved, with every other move still [pending](#pending-moves). The fleet freeze holds it until the fleet
+  thaws.
 - **Any other input:** nothing updates now. The page notes that it moved and when, such as "moved 3h ago to
   1a2b3c4d; updates in 9h", and the inputs that waited are updated together, only those, every `update_every` (default
   `1d`), counted from the last such update or from the first move. With `update_at` set, they wait for the daily update
@@ -180,6 +180,25 @@ answer the inputs go back to `git ls-remote` until it answers again.
 The flake's page shows, for each input, the latest head seen upstream and whether it moved past the locked revision,
 and under Details how the branch heads are watched: how often and when last, or why the watcher is off. Without an App
 it is off, and flakes check their inputs as described above.
+
+
+### Pending moves
+
+A move of an input taken at once stays pending until an update carrying it lands: the lock is written or pushed, or
+the update's pull request merges. Every update that starts, whatever started it, carries every pending move, so an
+update started by one input also takes another whose earlier update never landed. An update that fails, is stopped,
+leaves a candidate whose Builds fail (`check_update` `build`), or whose pull request closes without merging leaves its
+moves pending:
+
+- After a failure, including X-Nix closing the pull request because its checks failed, the pending moves are tried
+  again `interval` later, then after twice that for each failure in a row, at most a day, unless another move starts
+  an update sooner. A frozen fleet holds the retry until it thaws.
+- After you stop the update or close its pull request, they wait for the next update: another move, the scheduled
+  update or one you start.
+
+A move is never tried again just because the head watch or the input check sees it once more, so an update that keeps
+failing does not run in a loop. Pending moves are worked out from the last head seen and the lock, and kept with the
+retry's count and time in the flake's state, so a restart of the server keeps them.
 
 ## The server's GitHub App
 
