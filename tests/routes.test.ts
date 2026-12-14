@@ -53,11 +53,11 @@ async function signed_in_cookie(app: FastifyInstance): Promise<string> {
 // ── nix_routes ───────────────────────────────────────────────────────────────
 
 describe("X-Nix's routes", () => {
-  it("let the health and readiness checks, the agents' socket and the webhook in without signing in, and nothing else", async () => {
+  it("let the health and readiness checks, the agents' socket, the webhook and GitHub's way back in without signing in, and nothing else", async () => {
     const harness = make_deployment();
     server = await build_app({ accounts, store: harness.store, poller: new Poller([harness.deployment], null, [], [], [], []) });
 
-    expect(nix_routes.open_paths).toEqual(["/api/health", "/api/ready", "/api/agent", "/api/webhook"]);
+    expect(nix_routes.open_paths).toEqual(["/api/health", "/api/ready", "/api/agent", "/api/webhook", "/api/github/app/created"]);
     expect((await server.inject({ method: "GET", url: "/api/health" })).statusCode).toBe(200);
     // Ready or not, the readiness check answers what it found rather than asking for a session.
     expect([200, 503]).toContain((await server.inject({ method: "GET", url: "/api/ready" })).statusCode);

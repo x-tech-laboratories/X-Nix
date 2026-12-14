@@ -98,6 +98,7 @@ server's `main.ts` and the page's `pages.tsx`.
 | `runs.ts`          | Starts a long run (waking and keeping awake when needed) and follows its output into a job. |
 | `fleet.ts`         | Fleet runs: selection, parallelism, stages, sync verification.                              |
 | `fleet_freeze.ts`  | The fleet's freeze: why automatic switches, scheduled builds and flake updates hold while an admin has frozen the fleet. |
+| `github_app.ts`    | X-Nix's GitHub App: the environment's or one made through GitHub's manifest flow, its JWT and installation tokens, and whether they read public repositories. |
 | `windows.ts`       | Maintenance windows: whether an automatic switch may start now, and when the next window opens. |
 | `overdue.ts`       | Spots jobs running far past their usual time; warns and notifies once.                      |
 | `provisioning.ts`  | nixos-anywhere installs, agent keys it made, install media.                                 |

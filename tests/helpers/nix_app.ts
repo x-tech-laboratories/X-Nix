@@ -24,6 +24,7 @@ import { nix_routes } from "../../src/server/routes.ts";
 import { stop_job } from "../../src/server/runs.ts";
 import type { NixWorld } from "../../src/server/services.ts";
 import type { Store } from "../../src/server/store.ts";
+import type { GithubApp } from "../../src/server/github_app.ts";
 import type { Webhook } from "../../src/server/webhook.ts";
 
 export { hash_password, parse_accounts } from "@x-tech-laboratories/x-app/server/passwords";
@@ -43,6 +44,7 @@ export interface TestAppOptions {
   agents?: AgentPool;
   fleet?: Fleet;
   webhook?: Webhook;
+  github_app?: GithubApp;
   backups?: BackupMethods;
   // The config's `tokens` list, read as the server reads it.
   tokens?: unknown;
@@ -72,6 +74,7 @@ export async function build_app(options: TestAppOptions): Promise<FastifyInstanc
     agents: options.agents,
     provisioner: options.provisioner,
     ...(options.webhook ? { webhook: options.webhook } : {}),
+    ...(options.github_app ? { github_app: options.github_app } : {}),
   } as unknown as NixWorld;
   const accounts = new AccountStore({
     database: new DatabaseSync(":memory:"), app_name: "X-Nix", roles: [...roles], token_prefix: "xn", declared: options.accounts,

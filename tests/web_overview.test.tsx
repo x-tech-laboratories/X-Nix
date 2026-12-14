@@ -103,17 +103,44 @@ describe("the overview and settings", () => {
     expect(text_of(await render_loaded(<OverviewView />))).toContain("X-Nix 0.3.0 on odin, started 60m ago");
   });
 
-  it("shows what the server runs, how AI clients reach it and the button that clears the history", async () => {
-    serve({ "/api/health": health });
+  it("shows what the server runs, how AI clients reach it, the GitHub App and the button that clears the history", async () => {
+    serve({ "/api/health": health, "/api/github/app": { connected: false, source: null, app: null, installations: [], public_read: null, error: null } });
     vi.stubGlobal("window", { innerHeight: 800, location: { origin: "https://nix.example" } });
     const sections = general_sections({ settings: {}, set_setting: async () => {} });
-    expect(sections.map((section) => section.id)).toEqual(["about", "ai-clients", "history"]);
+    expect(sections.map((section) => section.id)).toEqual(["about", "ai-clients", "github", "history"]);
     const text = text_of(await render_loaded(<>{sections.map((section) => <div key={section.id}>{section.content}</div>)}</>));
     expect(text).toContain("Version 0.3.0");
     expect(text).toContain("Server odin");
     expect(text).toContain("https://nix.example/api/mcp");
     expect(text).toContain("Make a token");
     expect(text).toContain("Clear history");
+    expect(text).toContain("Make GitHub App");
+  });
+
+  it("shows a connected App, where it is installed and what its token read, or why it cannot be used", async () => {
+    const app = { id: "1", name: "X-Nix fleet", slug: "x-nix-fleet", html_url: "https://github.com/apps/x-nix-fleet", owner: "someone", install_url: "https://github.com/apps/x-nix-fleet/installations/new" };
+    serve({ "/api/github/app": {
+      connected: true, source: "environment", app, installations: [{ id: 1, account: "someone", repository_selection: "all", html_url: "https://github.com" }],
+      public_read: { works: false, detail: "Could not resolve", checked_epoch: now - 60 }, error: null,
+    } });
+    const [, , github] = general_sections({ settings: {}, set_setting: async () => {} });
+    const text = text_of(await render_loaded(<>{github!.content}</>));
+    expect(text).toContain("X-Nix fleet");
+    expect(text).toContain("The server's environment (X_NIX_GITHUB_APP_ID)");
+    expect(text).toContain("someone (all repositories)");
+    expect(text).toContain("Refused, so they are read anonymously with git ls-remote: Could not resolve");
+    expect(text).not.toContain("Disconnect");
+
+    serve({ "/api/github/app": { connected: true, source: "page", app, installations: [], public_read: null, error: null } });
+    const made = text_of(await render_loaded(<>{github!.content}</>));
+    expect(made).toContain("Nowhere yet");
+    expect(made).toContain("Not tried yet");
+    expect(made).toContain("Disconnect");
+
+    serve({ "/api/github/app": { connected: false, source: "environment", app: null, installations: [], public_read: null, error: "The key cannot be read" } });
+    const broken = text_of(await render_loaded(<>{github!.content}</>));
+    expect(broken).toContain("The key cannot be read");
+    expect(broken).not.toContain("Make GitHub App");
   });
 });
 

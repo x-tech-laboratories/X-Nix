@@ -161,6 +161,7 @@ file when it opens it and once a day: it vacuums once a tenth of the file is fre
 | `backups/`                   | Daily and manual copies, `x-nix-<time>.sqlite`, in the config's `backups_folder`. |
 | `agent/`                     | With `localAgent`, the built-in agent's long runs, one folder each (`operation.json`, `out`, `exit`), and `switches/`. |
 | `media/`                     | Garbage-collector roots of built install media.                       |
+| `github-app.json`, `github-app.pem` | The GitHub App made on the page: its id, slug and address, and its private key, readable only by the server. |
 
 On every agent, `X_NIX_AGENT_STATE_DIR` holds its long-run folders, `pull.json`, the pull-mode switches not yet
 reported, `pull.git`, where pull mode fetches a revision to check its signature, and `switches/`, where a guarded

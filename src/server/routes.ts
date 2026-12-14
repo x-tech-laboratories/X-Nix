@@ -12,9 +12,9 @@ import type { NixWorld } from "./services.ts";
 // ── Routes ───────────────────────────────────────────────────────────────────
 
 export const nix_routes: AppRoutes = {
-  // An agent proves its host's key over its own socket, and a webhook its shared secret, rather than with a session; the
-  // health and readiness checks say nothing about the fleet.
-  open_paths: ["/api/health", "/api/ready", "/api/agent", "/api/webhook"],
+  // An agent proves its host's key over its own socket, a webhook its shared secret and GitHub's return from making the
+  // App the state it was handed, rather than with a session; the health and readiness checks say nothing about the fleet.
+  open_paths: ["/api/health", "/api/ready", "/api/agent", "/api/webhook", "/api/github/app/created"],
   needed,
   register: (server, services) =>
     register_nix_routes(server, () => {

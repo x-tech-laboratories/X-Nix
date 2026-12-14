@@ -24,6 +24,7 @@ import { host_lookups, parse_config, read_config_file, type Config } from "./con
 import { Deployment } from "./deployment.ts";
 import { Fleet } from "./fleet.ts";
 import { Flake } from "./flake.ts";
+import { GithubApp } from "./github_app.ts";
 import { Host } from "./host.ts";
 import { target_attributes } from "./nixos/attic.ts";
 import { OverdueJobs } from "./overdue.ts";
@@ -48,6 +49,7 @@ export interface NixWorld {
   fleet: Fleet;
   provisioner: Provisioner;
   webhook?: Webhook;
+  github_app: GithubApp;
   // What the page calls this machine.
   server_name: string;
   // Reads the config file again and applies what may change without a restart, as SIGHUP does; null without a file or
@@ -95,6 +97,8 @@ export interface NixSettings {
   server_key_file: string | null;
   history_retention_seconds: number | null;
   local_agent: boolean;
+  // The GitHub App the environment names, or null when the page makes one.
+  github_app: { app_id: string; key_file: string } | null;
 }
 
 // The page announces changes at most once a second, as a running build writes its output many times a second.
@@ -115,7 +119,16 @@ export function read_nix_settings(variables: NodeJS.ProcessEnv = process.env): N
     server_key_file: variables.X_NIX_SERVER_KEY_FILE || null,
     history_retention_seconds: retention === "never" ? null : parse_duration(retention, "X_NIX_HISTORY_RETENTION"),
     local_agent: yes_or_no(variables.X_NIX_LOCAL_AGENT, "no", "X_NIX_LOCAL_AGENT"),
+    github_app: github_app_setting(variables.X_NIX_GITHUB_APP_ID, variables.X_NIX_GITHUB_APP_KEY_FILE),
   };
+}
+
+// The App named by X_NIX_GITHUB_APP_ID and X_NIX_GITHUB_APP_KEY_FILE, which go together.
+function github_app_setting(app_id: string | undefined, key_file: string | undefined): NixSettings["github_app"] {
+  if (!app_id && !key_file) return null;
+  if (!app_id || !/^[0-9]+$/.test(app_id)) throw new Error("X_NIX_GITHUB_APP_ID must be the GitHub App's numeric id when X_NIX_GITHUB_APP_KEY_FILE is set");
+  if (!key_file) throw new Error("X_NIX_GITHUB_APP_KEY_FILE must name the GitHub App's private key when X_NIX_GITHUB_APP_ID is set");
+  return { app_id, key_file };
 }
 
 // A server key file that is named but cannot be used stops the server before it starts, so agents are never left
@@ -285,7 +298,9 @@ export async function nix_services(
   fleet.start_timer();
   overdue_jobs.start();
 
-  const world: NixWorld = { store, poller, hub, agents, fleet, provisioner, ...(webhook ? { webhook } : {}), server_name, reload_config };
+  // X-Nix's GitHub App: the one the environment names, or one made on the page and kept in the state folder.
+  const github_app = new GithubApp({ environment: settings.github_app, state_directory: resolve(state_directory), server_name });
+  const world: NixWorld = { store, poller, hub, agents, fleet, provisioner, ...(webhook ? { webhook } : {}), github_app, server_name, reload_config };
   return {
     own: world,
     stop: () => {

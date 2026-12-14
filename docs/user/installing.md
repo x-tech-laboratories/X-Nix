@@ -84,6 +84,7 @@ reference](/user/configuration/). The module writes them into the config file th
 | `hosts`, `flakes`, `deployments`, `caches` | none | The things X-Nix watches, by id.                              |
 | `provisioning`, `fleet`, `notifications`   | none | Their settings.                                               |
 | `webhookSecretFile` | none            | Turns on the [push webhook](/user/integrations/#push-webhook).          |
+| `githubApp.id`, `githubApp.keyFile` | none | A [GitHub App](/user/integrations/#github-app) that exists, which X-Nix reaches GitHub as; without them it is made on the page. |
 | `serverKeyFile`     | none            | The server's own key, which signs what it sends agents; see [step 6](#6-sign-what-the-server-sends-agents). |
 | `webhookDebounce`   | `10s`           | How long after the last push an evaluation starts.                      |
 | `historyRetention`  | `180d`          | How long finished jobs, builds, events and fleet runs are kept; `never` keeps them all. See [Jobs and builds](/user/jobs-and-builds/#how-long-history-is-kept). |
@@ -109,6 +110,7 @@ name (`--host`, `--port`, `--config`, `--password-hash-file`, `--web-folder`); `
 | `X_NIX_WEB_FOLDER`           | the built page | The folder of the built page it serves.                             |
 | `X_NIX_SERVER_NAME`          | the hostname  | What the page calls the server's machine.                            |
 | `X_NIX_WEBHOOK_SECRET_FILE`  | none          | The push webhook's shared secret; the webhook is off without it.     |
+| `X_NIX_GITHUB_APP_ID`, `X_NIX_GITHUB_APP_KEY_FILE` | none | A [GitHub App](/user/integrations/#github-app) that exists and its private key, which go together. |
 | `X_NIX_SERVER_KEY_FILE`      | none          | The server's ed25519 private key, which signs what it sends agents; without it agents tell the server only by its TLS certificate. |
 | `X_NIX_WEBHOOK_DEBOUNCE`     | `10s`         | How long after the last push to a deployment or flake it is evaluated or read. |
 | `X_NIX_HISTORY_RETENTION`    | `180d`        | How long finished jobs, builds, events and fleet runs are kept; `never` keeps them all. |

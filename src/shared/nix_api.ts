@@ -141,6 +141,24 @@ export const nix_api = route_table({
       "people, fleet runs and running jobs carry on.",
     params: [{ name: "frozen", schema: flag }, { name: "reason", schema: { type: "string", maxLength: 200 }, optional: true }],
   },
+  get_github_app: {
+    route: "GET /api/github/app",
+    description:
+      "Shows X-Nix's GitHub App: whether one is connected and from where, the accounts it is installed on, and whether its installation tokens read public repositories it is not installed on.",
+    params: [],
+  },
+  start_github_app: {
+    route: "POST /api/github/app/manifest",
+    description:
+      "Starts making X-Nix's GitHub App through GitHub's manifest flow, answering where the browser posts the manifest; origin is the page's own address, which GitHub sends the browser back to, " +
+      "and organization makes the App under that organisation rather than the person's account.",
+    params: [{ name: "origin", schema: text }, { name: "organization", schema: any_text, optional: true }],
+  },
+  disconnect_github_app: {
+    route: "POST /api/github/app/disconnect",
+    description: "Forgets the GitHub App made on the page; it stays on GitHub until deleted there. An App the server's environment names cannot be disconnected here.",
+    params: [],
+  },
   clear_history: {
     route: "POST /api/history/clear",
     description:
