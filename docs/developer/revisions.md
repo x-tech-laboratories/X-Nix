@@ -231,8 +231,8 @@ from `R1` to `R2`:
 2. Every running build or push is kept until `R2`'s evaluation for the same deployment ends; it is stopped then only
    if `R2` builds a different system, so a build of an unchanged system is never thrown away. A build several
    deployments share is stopped only when none of them still needs it.
-3. Every waiting or building switch of an older revision is stopped. A switch past its pre-switch checks (its
-   activation has begun) is never stopped; it ends, and the host is then simply behind `R2`.
+3. Every waiting or building switch of an older revision is stopped. A switch past its pre-switch checks, which run
+   before its build and again after it (its activation has begun), is never stopped; it ends, and the host is then simply behind `R2`.
 4. The stopped jobs end as "Superseded by revision …", which nothing reads as a failure, and their absences move to
    `R2`.
 
@@ -467,14 +467,19 @@ from the design above:
   (`deployment/deadlines.ts`); a cache does the same for a push tried again. The readiness check still judges the
   poller by each owner's `interval`, not by an idle timer shortened for a deadline.
 - **A switch on its own host is superseded while it builds.** Agents now print `phase build` first. Its policy checks,
-  pre-switch checks and fetch or build change nothing the host runs, so the whole of that phase may be stopped, not only
-  what comes before the pre-switch checks: the agent runs the pre-switch checks before the fetch or build, so stopping
-  only before them would have left a switch that builds on its host unstoppable for as long as it builds. Before it
+  pre-switch checks, fetch or build and the pre-switch checks' second pass change nothing the host runs, so the whole
+  of that phase may be stopped, not only what comes before the pre-switch checks: the agent runs the pre-switch checks
+  before the fetch or build, so stopping only before them would have left a switch that builds on its host unstoppable
+  for as long as it builds. The agent then runs the same checks again right after the fetch or build, so what changed
+  while it ran (a `/boot` that filled up) still refuses the switch, saying the check `failed after the build`; that
+  pass prints `phase pre-switch-checks` too, so it stays inside the build phase for every server. Before it
   sets the next boot, starts its watchdog or activates, the switch takes its gate, a file made with `O_EXCL`; the
   server stops such a switch only once the agent's `stop_switch` took the gate first, so a stop either comes before the
   switch changes anything or is refused. A run without the marker (an older agent, or an older server's run with no
-  marker token) is never stopped. A plain `nixos-rebuild switch`, which builds and activates in one command, takes its
-  gate before that command, so it is stoppable only during its pre-switch checks.
+  marker token) is never stopped. A `nixos-rebuild switch` with pre-switch checks builds its configuration first, as a
+  watched one does, so it is stoppable through its build and both passes. One that builds and activates in one command
+  (a `build_host`, or no configuration named, and nothing watching it) runs its checks once and takes its gate before
+  that command, so it is stoppable only during its pre-switch checks.
 - **What still waits on the slow resync.** A host switched by hand, a flake moved without the App or a webhook, a cache
   collected behind X-Nix's back, a deployment naming a plain flake reference, and an automatic switch held by an earlier
   fleet stage, which is judged again on the deployment's next probe once that stage has switched and soaked.

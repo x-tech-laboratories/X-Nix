@@ -143,6 +143,18 @@ describe("switch operations", () => {
     expect(switch_of(switch_job_operation(settings({ magic_rollback: true, configuration: "Orbit", build_host: "root@tide" }), "switch", "ab12")).fetch_steps).toEqual([]);
   });
 
+  it("builds the system first for a checked nixos-rebuild, so its pre-switch checks run again between the build and the activation", () => {
+    const checked = (values: Parameters<typeof settings>[0]) => switch_of(switch_job_operation(settings({ magic_rollback: false, configuration: "Orbit", build_progress: false, ...values }), "switch", "ab12"));
+    const installable = '/etc/nixos#nixosConfigurations."Orbit".config.system.build.toplevel';
+
+    expect(checked({ pre_switch_checks: ["test -d /boot"] }).fetch_steps!.map((step) => step.argv.at(-1))).toEqual([installable]);
+    expect(checked({ host_pre_switch_checks: ["boot-space"] }).fetch_steps!.map((step) => step.argv.at(-1))).toEqual([installable]);
+    // Without a configuration nixos-rebuild alone knows what it builds, so its checks run once, before it.
+    expect(switch_of(switch_job_operation(settings({ magic_rollback: false, pre_switch_checks: ["true"] }), "switch", "ab12")).fetch_steps).toEqual([]);
+    // A dry activation runs no checks, so it builds nothing first.
+    expect(switch_of(switch_job_operation(settings({ magic_rollback: false, configuration: "Orbit", pre_switch_checks: ["true"] }), "dry-activate", "ab12")).fetch_steps).toEqual([]);
+  });
+
   it("with build_progress, builds a guarded system first printing nix's structured log, and leaves an unguarded one to nixos-rebuild", () => {
     const guarded = switch_of(switch_job_operation(settings({ magic_rollback: true, configuration: "Orbit" }), "switch", "ab12"));
     const plain = switch_of(switch_job_operation(settings({ configuration: "Orbit", magic_rollback: false }), "switch", "ab12"));

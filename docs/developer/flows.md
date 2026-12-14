@@ -230,6 +230,17 @@ or X-Nix asked for wins over a confirmation that came with it.
 
 ![Sequence of a guarded switch between the server, the switch run, the watchdog and the host](/assets/diagrams/guarded-switch.png)
 
+The switch's steps run in this order: the policy's checks, the pre-switch checks, the fetch or build (`fetch_steps`),
+the pre-switch checks again, then the gate and the activation side (the next boot, or the watchdog and the
+activation). The first pass refuses before a long build; the second, right before the activation side, refuses on what
+changed while the build ran, its refusal saying `failed after the build`. Both passes print `phase pre-switch-checks`,
+which the server reads as part of the build phase, so a switch stays stoppable through the second pass and an older
+server reads it as before. With nothing to fetch or build the checks run once, already right before the activation.
+For a nixos-rebuild switch with pre-switch checks, `switch_job_operation()` builds the configuration's toplevel first
+(`rebuild_build_steps()`), as it does for a watched or deferrable switch, so the second pass has a build to follow; a
+nixos-rebuild that builds elsewhere (`build_host`) or names no configuration builds and activates in one command and
+runs its checks once, before it.
+
 Stop on such a switch after `activated` and before `outcome` (`stop_job` in `src/server/runs.ts`, also the fleet's
 stop with its jobs) sends `signal_rollback` with the reason `Stopped by <who> after the activation` instead of stopping
 the run, whose unit holds the watchdog; the run then ends with the watchdog's outcome. `stop_overdue_rollbacks` stops it
@@ -313,7 +324,7 @@ read from the `evaluations` table each time. When an update or a read moves a fl
 5. **Switches** (`switch_verdict`): only a switch an automatic switch or a fleet run started is judged, while it is
    still in its `switch_wait` (building or waiting on the cache, its own run not started), or while its own run is
    still in its build phase (`still_building`: the run printed `phase build` and nothing past `pre-switch-checks` and
-   `fetch`). It waits for the deployment's target evaluation, runs on when that failed or names the system the switch
+   `fetch`, the second pass of the pre-switch checks after the build included). It waits for the deployment's target evaluation, runs on when that failed or names the system the switch
    takes (its revision's system, else its host deployment's), and is stopped otherwise. A waiting switch's build is
    then judged by step 4. A running switch is stopped through its agent (`stop_building_switch`): `stop_switch` takes
    the switch's gate, and only once the agent agreed is its run stopped; an agent that refuses, as the switch has taken
@@ -336,8 +347,9 @@ read from the `evaluations` table each time. When an update or a read moves a fl
    job's host as skipped, and an automatic switch that was superseded does not count as having run to its system.
 
 **Why a stopped switch never leaves a half-activated host.** The agent's switch (`agent/operations/switch.ts`) prints
-`phase build` first, runs its policy checks, pre-switch checks and fetch or build, none of which changes what the host
-runs, and then, before it sets anything for the next boot, starts its watchdog or activates, takes its gate: the file
+`phase build` first, runs its policy checks, pre-switch checks, fetch or build and the pre-switch checks again, none of
+which changes what the host runs, and then, before it sets anything for the next boot, starts its watchdog or
+activates, takes its gate: the file
 `x-nix-switch-<marker token>.gate` in the switch folders, made with `O_EXCL`. `stop_switch` makes the same file with the
 stop's reason. Exactly one of the two makes it; the other reads it. A stop that made it first keeps the switch from
 going past the gate: the switch prints `refused <reason>` and returns, whether the server's stop of its run came first
