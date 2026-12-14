@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
@@ -26,6 +27,7 @@ import { announcement, clock, FakeAgent, mark_line } from "./fake_agent.ts";
 import { defined } from "./helpers/defined.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "x-nix-provisioning-"));
+const run_file = promisify(execFile);
 
 const request: InstallRequest = {
   host: "freya", address: "192.0.2.10", user: "root", port: 22, flake: "github:owner/fleet", configuration: "freya",
@@ -277,11 +279,11 @@ if [ -n "$extra" ]; then cp -a "$extra" "${directory}/copied"; fi
 // ── Media ────────────────────────────────────────────────────────────────────
 
 describe("the media build", () => {
-  it("is an expression Nix parses for each format, rooted in the media folder", () => {
-    for (const format of ["iso", "netboot", "kexec"] as const) {
-      const expression = media_expression('/srv/fle"et${x}', "freya", format);
-      expect(() => execFileSync("nix-instantiate", ["--parse", "--expr", expression], { stdio: "pipe" })).not.toThrow();
-    }
+  it("is an expression Nix parses for each format, rooted in the media folder", async () => {
+    // Nix parses the formats side by side, so a busy machine slows the test by one run of Nix rather than three.
+    const parses = (["iso", "netboot", "kexec"] as const).map((format) =>
+      run_file("nix-instantiate", ["--parse", "--expr", media_expression('/srv/fle"et${x}', "freya", format)]).then(() => format));
+    expect(await Promise.all(parses)).toEqual(["iso", "netboot", "kexec"]);
     const operation = media_operation(settings(), "/var/lib/x-nix/media", "github:owner/fleet", "freya", "iso", "freya-iso-1");
     expect(operation.link).toBe("/var/lib/x-nix/media/freya-iso-1");
     expect(operation.expression).toContain("isoImage");
