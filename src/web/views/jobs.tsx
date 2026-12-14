@@ -83,9 +83,10 @@ function JobsTree({ jobs }: { jobs: Job[] }) {
     <DataTable<JobNode> caption="Jobs" rows={rows} row_key={(row) => String(row.job.id)} get_children={(row) => (row.children.length > 0 ? row.children : undefined)}
       expanded={expanded} on_expanded_change={set_expanded} columns={[
         { label: "Job", cell: ({ job }) => <>
-          <a href={link(["jobs", String(job.id)])}>{job.kind} #{job.id}</a>
+          <a href={link(["jobs", String(job.id)])}>{job.kind}</a>
           {job.parent_job_id !== null && !shown.has(job.parent_job_id) && <> <a className="muted small" href={link(["jobs", String(job.parent_job_id)])}>from job {job.parent_job_id}</a></>}
-        </>, text: ({ job }) => `${job.kind} #${job.id}` },
+        </>, text: ({ job }) => job.kind },
+        { label: "ID", cell: ({ job }) => <a href={link(["jobs", String(job.id)])}>{job.id}</a>, text: ({ job }) => String(job.id), sort: ({ job }) => job.id },
         { label: "For", cell: ({ job }) => <JobOwner job={job} /> },
         { label: "State", cell: ({ job }) => <JobBadge state={job.state} />, text: ({ job }) => job.state },
         { label: "Started", cell: ({ job }) => <Age epoch={job.started_epoch} />, sort: ({ job }) => job.started_epoch },

@@ -27,14 +27,15 @@ describe("the Jobs list", () => {
     const html = await render_loaded(<JobsView show_evaluations={false} revision={5} />);
     expect(calls.map((call) => call.url)).toEqual(["/api/jobs?limit=200&revision=5"]);
     expect(text_of(html)).toContain("The jobs of revision 5");
-    expect(text_of(html)).toContain("eval #7");
+    expect(text_of(html)).toContain("Job ID For");
+    expect(text_of(html)).toContain("eval 7 orbit");
     expect(text_of(html)).toContain("Show every job");
   });
 
   it("lists every job with its owner, and links to show evaluations", async () => {
     const calls = serve({ "/api/jobs": [job(3, { kind: "switch", deployment_id: "tide", progress: "activating" })] });
     const html = await render_loaded(<JobsView show_evaluations={false} />);
-    expect(text_of(html)).toContain("switch #3");
+    expect(text_of(html)).toContain("switch 3 tide");
     expect(text_of(html)).toContain("Show evaluations and checks");
     expect(html).toContain("href=\"#/deployments/tide\"");
     expect(html).toContain("href=\"#/jobs?evaluations=1\"");
@@ -52,7 +53,7 @@ describe("the Jobs list", () => {
     const html = await render_loaded(<JobsView show_evaluations />);
     const text = text_of(html);
     // The check heads its chain, its children follow it oldest first, and the build stays at the top.
-    const order = ["check #11", "build-all #12", "push #13", "switch #14", "build #9"].map((name) => text.indexOf(name));
+    const order = ["check from job 10 11", "build-all 12", "push 13", "switch 14", "build from job 4 9"].map((name) => text.indexOf(name));
     expect(order.every((position) => position >= 0)).toBe(true);
     expect([...order].sort((first, second) => first - second)).toEqual(order);
     expect(html).toContain("href=\"#/jobs/10\"");
