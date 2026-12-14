@@ -791,29 +791,21 @@ describe("automatic switch", () => {
     expect(inside.deployment.running_job()?.trigger).toBe("automatic");
   });
 
-  it("holds while the fleet is frozen, starting no switch found due before the freeze, and goes on once thawed", async () => {
-    const harness = await drift_long_enough();
+  it("holds while the fleet is frozen, and goes on once thawed", async () => {
+    const harness = make_deployment(automatic);
+    await collect(harness, { metadata: newer_flake() });
+    rewind_drift(harness, 1801);
     harness.store.set_fleet_freeze({ reason: "release week", by: "ada", since_epoch: 1_799_000_000 });
 
-    await cycle(harness);
-    expect(harness.deployment.running_job()).toBeNull();
     await collect(harness);
+    expect(harness.deployment.running_job()).toBeNull();
     expect(messages_of(harness)).toContain("Not switching automatically: the fleet is frozen by ada: release week");
     expect(status_of(harness)).toBe("warning");
+    expect(harness.store.waiting_host_deployment(harness.deployment.id)?.reason).toBe("the fleet is frozen by ada: release week");
 
     harness.store.set_fleet_freeze(null);
     await collect(harness);
-    await cycle(harness);
     expect(harness.deployment.running_job()?.trigger).toBe("automatic");
-  });
-
-  it("starts no switch found due once its window has closed", async () => {
-    const harness = await windowed(-30);
-    harness.deployment.settings = { ...harness.deployment.settings, time_zone: "Etc/GMT-12" };
-
-    await cycle(harness);
-
-    expect(harness.deployment.running_job()).toBeNull();
   });
 
   it("switches a system the flake built even when its generation is newer than the flake's last change", async () => {
@@ -892,19 +884,26 @@ describe("automatic switch", () => {
   });
 
   it("tries again when the host did not answer, but not after a failed start", async () => {
-    const unreachable = await drift_long_enough();
+    const drifted = async () => {
+      const harness = make_deployment(automatic);
+      await collect(harness, { metadata: newer_flake() });
+      rewind_drift(harness, 1801);
+      return harness;
+    };
+    const unreachable = await drifted();
     unreachable.agent.start_error = new AgentError("No agent named 'host' is connected", true);
-    await cycle(unreachable);
+    await collect(unreachable);
     expect(unreachable.deployment.running_job()).toBeNull();
+    expect(unreachable.store.waiting_host_deployment(unreachable.deployment.id)).not.toBeNull();
     unreachable.agent.start_error = null;
     await collect(unreachable);
-    await cycle(unreachable);
     expect(unreachable.deployment.running_job()?.trigger).toBe("automatic");
 
-    const broken = await drift_long_enough();
+    const broken = await drifted();
     broken.agent.start_error = new AgentError("Could not start sh.");
-    await cycle(broken);
+    await collect(broken);
     expect(broken.store.jobs()[0]).toMatchObject({ state: "failed", trigger: "automatic" });
+    expect(broken.store.host_deployments(broken.deployment.id)).toMatchObject([{ state: "failed", trigger: "automatic", job_id: broken.store.jobs()[0]!.id }]);
     broken.agent.start_error = null;
     await collect(broken);
     expect(broken.deployment.busy()).toBe(false);
@@ -942,21 +941,6 @@ describe("automatic switch", () => {
 
     expect(harness.store.jobs().find((job) => job.kind === "switch")).toMatchObject({ state: "running", trigger: "automatic" });
     expect(harness.builder.last_run('"kind":"cache_build"')).toBeDefined();
-  });
-
-  it("starts nothing when the build agent leaves between finding the switch due and starting it", async () => {
-    const harness = await drift_built_elsewhere();
-    harness.agents.add("builder", harness.builder);
-    await collect(harness);
-    harness.agents.remove("builder");
-
-    await cycle(harness);
-
-    expect(switch_jobs(harness)).toEqual([]);
-    harness.agents.add("builder", harness.builder);
-    await collect(harness);
-    await cycle(harness);
-    expect(harness.store.jobs().find((job) => job.kind === "switch")).toMatchObject({ state: "running", trigger: "automatic" });
   });
 
   it("never retries a target whose build failed", async () => {

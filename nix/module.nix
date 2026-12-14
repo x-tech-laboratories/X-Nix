@@ -372,6 +372,16 @@ in
       '';
     };
 
+    unknownSystem = mkOption {
+      type = types.enum [ "hold" "replace" ];
+      default = "hold";
+      description = ''
+        What an automatic switch does with a host running a system no revision of its flake names, such as one
+        switched by hand from a checkout: "hold" leaves it alone until someone switches it once by hand, "replace"
+        switches it to the target revision like any host behind.
+      '';
+    };
+
     historyRetention = mkOption {
       type = types.str;
       default = "180d";
@@ -508,6 +518,7 @@ in
         HOME = state_directory;
         X_NIX_WEBHOOK_DEBOUNCE = cfg.webhookDebounce;
         X_NIX_HEAD_POLL = cfg.headPoll;
+        X_NIX_UNKNOWN_SYSTEM = cfg.unknownSystem;
         X_NIX_HISTORY_RETENTION = cfg.historyRetention;
         X_NIX_LOCAL_AGENT = if cfg.localAgent then "yes" else "no";
       }

@@ -470,7 +470,7 @@ describe("building elsewhere", () => {
 
     const job = harness.store.jobs({ kind: "switch" })[0];
     expect(job).toMatchObject({ trigger: "automatic", state: "running", progress: "Building on builder" });
-    expect(harness.deployment.evaluation().auto_switch_target).toBe(target_closure);
+    expect(harness.store.host_deployments(harness.deployment.id)[0]).toMatchObject({ trigger: "automatic", state: "switching", job_id: job?.id, out_path: target_closure });
     expect(harness.agent.last_run("switch-to-configuration")).toBeUndefined();
 
     harness.builder.end(harness.builder.last_run('"kind":"cache_build"')!, `${target_closure}\n`, 0);
@@ -640,10 +640,8 @@ describe("a small host evaluated and built elsewhere", () => {
     expect(innermost(evaluation.operation)).toMatchObject({ kind: "evaluate", attribute: "pi", flake: "github:example/nixos-config", refresh: true });
     expect(pi.long_runs).toHaveLength(0);
 
-    const drifting = deployment.evaluation();
-    drifting.drift_since_epoch = clock.now - 1801;
-    store.save_evaluation(deployment.id, drifting);
-    await deployment.cycle();
+    // The switch it waits to run has waited out auto_switch_after.
+    store.update_host_deployment(store.waiting_host_deployment(deployment.id)!.id, { available_epoch: clock.now - 1801 });
     await deployment.cycle();
     const build = server.last_run('"kind":"build"')!;
     expect(build.operation).toMatchObject({ kind: "build", root_link: "/var/lib/x-nix/build-roots/pi", cache_url: "https://attic.example/fleet" });

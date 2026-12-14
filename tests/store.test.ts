@@ -127,7 +127,7 @@ describe("pruning the history", () => {
 
     const counts = prune_history(store, retention, now);
 
-    expect(counts).toEqual({ jobs: 0, revisions: 0, builds: 4, events: 3, fleet_runs: 3, store_paths: 0 });
+    expect(counts).toEqual({ jobs: 0, revisions: 0, builds: 4, events: 3, fleet_runs: 3, store_paths: 0, host_deployments: 0 });
     expect(store.events("db")).toHaveLength(1);
     expect(store.events("web", 1000)).toHaveLength(kept_events_per_owner);
     expect(store.fleet_run(defined(runs[0]))).toBeNull();

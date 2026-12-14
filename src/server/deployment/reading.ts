@@ -1,6 +1,6 @@
 // The cycle's reading: one cheap probe of the host's running system, booted system, generation and version, run beside
 // the evaluation's own step, and turned with the evaluation into the deployment's messages and worst-of status. Judging
-// drift here also arms the automatic switch (see auto_switch.ts).
+// drift here also judges the switch absence (see switch_absence.ts), which the cycle then resolves.
 
 import { format_age } from "@x-tech-laboratories/x-app/durations";
 
@@ -12,15 +12,16 @@ import { overdue_text } from "../overdue.ts";
 import { latest_slot } from "../schedule.ts";
 import type { Evaluation, Message, Reading } from "../../shared/api_types.ts";
 import { clip } from "../../shared/text.ts";
-import { consider_auto_switch } from "./auto_switch.ts";
 import type { DeploymentCore } from "./core.ts";
 import { schedule } from "./daily.ts";
 import { due_for_evaluation, fold_cache_check, launch_evaluation, poll_evaluation, shared_pass_for } from "./evaluation.ts";
+import { judge_switch, type SwitchAbsence } from "./switch_absence.ts";
 import { align_target } from "./targets.ts";
 
 export const probe_timeout_in_seconds = 60;
 
-export async function probe_cycle(d: DeploymentCore): Promise<void> {
+// Answers the switch absence the reading judged, or null when it judged none, as when the host could not be read.
+export async function probe_cycle(d: DeploymentCore): Promise<SwitchAbsence | null> {
   const evaluation_job = d.store.running_job(d.id, ["eval"]);
   const from_cache = evaluation_job === null ? d.evaluating_cache() : null;
   let evaluating: Promise<Evaluation | null> = Promise.resolve(null);
@@ -36,10 +37,14 @@ export async function probe_cycle(d: DeploymentCore): Promise<void> {
 
   const fields = parse_probe(probe.stdout);
   if (fields === null) {
-    return save_unavailable(d, `Could not read the deployed system: ${clip(probe.stderr || probe.stdout, 200) || `status ${probe.exit_code}`}`, evaluation);
+    save_unavailable(d, `Could not read the deployed system: ${clip(probe.stderr || probe.stdout, 200) || `status ${probe.exit_code}`}`, evaluation);
+    return null;
   }
-  if (fields.current === null) return save_unavailable(d, "/run/current-system is unreadable; is this a NixOS host?", evaluation);
-  assemble(d, fields, evaluation, folded !== null);
+  if (fields.current === null) {
+    save_unavailable(d, "/run/current-system is unreadable; is this a NixOS host?", evaluation);
+    return null;
+  }
+  return assemble(d, { ...fields, current: fields.current }, evaluation, folded !== null);
 }
 
 function save_unavailable(d: DeploymentCore, text: string, evaluation: Evaluation): void {
@@ -54,7 +59,7 @@ function save_unavailable(d: DeploymentCore, text: string, evaluation: Evaluatio
 }
 
 // Turns the probe's facts and the evaluation into this cycle's reading and worst-of status.
-function assemble(d: DeploymentCore, fields: ProbeFields, evaluation: Evaluation, evaluated: boolean): void {
+function assemble(d: DeploymentCore, fields: ProbeFields & { current: string }, evaluation: Evaluation, evaluated: boolean): SwitchAbsence | null {
   const now = d.now();
   const messages: Message[] = [];
   let status: Status = "online";
@@ -69,7 +74,7 @@ function assemble(d: DeploymentCore, fields: ProbeFields, evaluation: Evaluation
   });
 
   let up_to_date: boolean | null = null;
-  d.auto_switch_due = null;
+  let absence: SwitchAbsence | null = null;
   if (evaluation.eval_error !== null) {
     raise(evaluation.eval_unreachable ? "unavailable" : "failed");
     messages.push({ level: evaluation.eval_unreachable ? "warning" : "error", text: `Flake evaluation failed: ${evaluation.eval_error}` });
@@ -97,9 +102,11 @@ function assemble(d: DeploymentCore, fields: ProbeFields, evaluation: Evaluation
         evaluation.drift_target = target;
         evaluation.drift_since_epoch = now;
       }
-      // Armed only between jobs, so drift judged while a switch replaces the system never starts another after it.
-      if (d.running_job() === null) messages.push(...consider_auto_switch(d, fields, evaluation, target, now));
     }
+    // The switch absence, judged against the running system that was just read.
+    const judged = judge_switch(d, fields.current, evaluation, now, true);
+    absence = judged.absence;
+    messages.push(...judged.messages);
   }
 
   if (d.settings.auto_switch && !d.settings.magic_rollback && !has_health_checks(d.settings)) {
@@ -159,6 +166,7 @@ function assemble(d: DeploymentCore, fields: ProbeFields, evaluation: Evaluation
     hostname: fields.hostname, current: fields.current, booted: fields.booted, version: fields.version, generation: fields.generation,
     switched_epoch: fields.switched_epoch, up_to_date, reboot_required: reboot, flake_reachable: evaluation.evaluated_epoch === null ? null : evaluation.metadata_error === null,
   });
+  return absence;
 }
 
 // Saves the reading, noting a change of the deployment's status as an event.

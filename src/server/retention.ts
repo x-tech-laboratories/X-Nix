@@ -37,7 +37,8 @@ export function prune_history(store: Store, retention_in_seconds: number, now: n
     const revisions = store.prune_revisions(limits);
     const events = store.prune_events(limits);
     const store_paths = store.prune_store_paths(limits);
-    return { jobs, revisions, builds, events, fleet_runs, store_paths };
+    const host_deployments = store.prune_host_deployments(limits);
+    return { jobs, revisions, builds, events, fleet_runs, store_paths, host_deployments };
   });
 }
 
@@ -57,8 +58,9 @@ export function clear_history(store: Store, now: number): PruneCounts & { sample
     const revisions = store.prune_revisions(limits);
     const events = store.prune_events(limits);
     const store_paths = store.prune_store_paths(limits);
+    const host_deployments = store.prune_host_deployments(limits);
     const samples = store.clear_samples();
-    return { jobs, revisions, builds, events, fleet_runs, store_paths, samples };
+    return { jobs, revisions, builds, events, fleet_runs, store_paths, host_deployments, samples };
   });
 }
 

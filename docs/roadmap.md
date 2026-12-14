@@ -33,7 +33,7 @@ section on Settings, through X-App's `plugins`, `plugin_folder` and `server/plug
 Replace the owners' timers with a reconciler keyed on flake revisions: keep every revision, evaluate each deployment
 once per revision, build and cache per store path, deploy hosts that are behind the newest revision, and supersede by
 revision, all started by events rather than polling. The design and its steps are in
-[Revision-driven reconciliation](/developer/revisions/); steps 1 to 3 are built.
+[Revision-driven reconciliation](/developer/revisions/); steps 1 to 4 are built.
 
 ### Build the evaluated derivation more often
 

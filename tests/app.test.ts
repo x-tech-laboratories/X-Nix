@@ -193,7 +193,14 @@ describe("/api/deployments", () => {
       revision: { commit: "a".repeat(40) }, evaluation: { out_path: target_closure }, build_hosts: ["host"], builds: [{ builder_host: "host", state: "succeeded" }],
       caches: [{ cache_id: "fleet", entry: { state: "absent" } }],
     });
+    expect(target.host).toMatchObject({ relation: null, auto_switch: false, switch: { state: "none" } });
     expect((await inject("GET", "/api/deployments/missing/target")).statusCode).toBe(404);
+    store.add_host_deployment({
+      deployment_id: "host-deploy", revision_id: revision.id, out_path: target_closure, kind: "switch", trigger: "manual", state: "confirmed", job_id: null, reason: null,
+      started_epoch: clock.now, available_epoch: null, activated_epoch: clock.now, finished_epoch: clock.now,
+    });
+    expect((await inject("GET", "/api/deployments/host-deploy/deployments?limit=5")).json()).toMatchObject([{ state: "confirmed", commit: "a".repeat(40), position: 1 }]);
+    expect((await inject("GET", "/api/deployments/missing/deployments")).statusCode).toBe(404);
     const entries = (await inject("GET", "/api/caches/fleet/entries?limit=5")).json<CacheEntryView[]>();
     expect(entries).toMatchObject([{ out_path: target_closure, state: "absent", name: null, revisions: [{ commit: "a".repeat(40), deployment_id: "host-deploy" }] }]);
     expect((await inject("GET", "/api/caches/nope/entries")).statusCode).toBe(404);

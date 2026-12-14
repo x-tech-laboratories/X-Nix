@@ -33,12 +33,17 @@ export interface CoreOptions {
   siblings?: () => DeploymentCore[];
   // Keeps the revision each evaluation of a declared flake reads; absent keeps none.
   revisions?: FlakeRevisions;
+  // What an automatic switch does with a host running a system no revision names (X_NIX_UNKNOWN_SYSTEM); hold by default.
+  unknown_system?: UnknownSystem;
 }
+
+// Whether an automatic switch holds a host running a system no revision of its flake names, or replaces it.
+export type UnknownSystem = "hold" | "replace";
 
 const empty_evaluation: Evaluation = {
   evaluated_epoch: null, target: null, eval_error: null, eval_unreachable: false, metadata_error: null, flake_revision: null,
   flake_last_modified_epoch: null, oldest_input: null, inputs_last_modified_epoch: null, drift_target: null, drift_since_epoch: null,
-  auto_switch_target: null, scheduled: {}, last_diff: null,
+  scheduled: {}, last_diff: null,
 };
 
 // The jobs that hold the deployment's buttons, and any update still running under its id; an evaluation runs beside them.
@@ -57,12 +62,11 @@ export abstract class DeploymentCore {
   readonly read_flake: (flake_id: string) => void;
   readonly siblings: () => DeploymentCore[];
   readonly revisions: FlakeRevisions | null;
+  readonly unknown_system: UnknownSystem;
   // Set when a job ends or the running closure changes, so the next cycle evaluates at once.
   force_eval = false;
   // The job whose end asked for the next evaluation, such as a flake update, which that evaluation names as its parent.
   eval_cause: number | null = null;
-  // The target an automatic switch is due for on the next cycle.
-  auto_switch_due: string | null = null;
   // The disagreement between the evaluation's revision and the flake's own reading last asked about, so each is asked about once.
   revision_mismatch_asked: string | null = null;
   // Switch jobs this server has confirmed or told to roll back, which need nothing more from it.
@@ -87,6 +91,7 @@ export abstract class DeploymentCore {
     this.read_flake = options.read_flake ?? (() => {});
     this.siblings = options.siblings ?? (() => []);
     this.revisions = options.revisions ?? null;
+    this.unknown_system = options.unknown_system ?? "hold";
   }
 
   // Why an automatic switch to this revision waits on other deployments, such as earlier fleet stages, or null when it need not.

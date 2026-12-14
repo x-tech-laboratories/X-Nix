@@ -215,6 +215,59 @@ export interface DeploymentTarget {
   caches: { cache_id: string; name: string; entry: CacheEntry | null }[];
   // What is absent and why it waits, or null when nothing is.
   absence: { kind: "build" | "push" | "none"; note: string };
+  // Where the host stands against the target revision and what its switch absence is; absent from a server older than
+  // host deployments per revision.
+  host?: HostPlaceView;
+}
+
+export const host_deployment_states = ["waiting", "switching", "activated", "confirmed", "rolled_back", "failed"] as const;
+export type HostDeploymentState = (typeof host_deployment_states)[number];
+
+// One switch of a deployment's host to a revision's system that X-Nix ran, learnt of or waits to run: an automatic
+// switch, one a person or a fleet run started, or one an agent in pull mode reported. A switch X-Nix waits to run is the
+// one `waiting` row of its deployment, with the reason that holds it and no job.
+export interface HostDeployment {
+  id: number;
+  deployment_id: string;
+  // The revision whose system it switches to, null when no kept revision names it, such as a flake with no revisions.
+  revision_id: number | null;
+  out_path: string | null;
+  // The kind of switch: switch, boot or test.
+  kind: string;
+  // What started it: automatic, manual, a fleet run, agent pull.
+  trigger: string;
+  state: HostDeploymentState;
+  job_id: number | null;
+  // Why a waiting switch is held, or why a switch failed or rolled back.
+  reason: string | null;
+  // When the absence was first found, or the switch started.
+  started_epoch: number;
+  // When its system was first found available where the switch takes it from, which auto_switch_after counts from.
+  available_epoch: number | null;
+  activated_epoch: number | null;
+  finished_epoch: number | null;
+}
+
+// A host deployment as the host's page lists it, with its revision's commit and place on the branch.
+export interface HostDeploymentView extends HostDeployment {
+  commit: string | null;
+  position: number | null;
+}
+
+// Where the host stands against its deployment's target: running the target's system, at an older revision (behind), at
+// a newer one (ahead, never switched back), or on a system no revision names (unknown).
+export type HostRelation = "target" | "behind" | "ahead" | "unknown";
+
+// The deployment line of the host's Target system section.
+export interface HostPlaceView {
+  running: string | null;
+  relation: HostRelation | null;
+  // The revision the host is at, when one names its running system.
+  at: FlakeRevision | null;
+  target: FlakeRevision | null;
+  auto_switch: boolean;
+  // The switch absence: nothing to do, held with why, due now, or switching with its job.
+  switch: { state: "none" | "held" | "due" | "switching"; note: string; job_id: number | null };
 }
 
 // One target a build job built, or tried to.
@@ -303,7 +356,6 @@ export interface Evaluation {
   // The job that first evaluated to target, its own evaluation or the cache's check or Build all, which an automatic
   // switch to it names as its parent; absent or null when unknown.
   target_found_by?: number | null;
-  auto_switch_target: string | null;
   // The last slot of each daily job that has been handled.
   scheduled: Partial<Record<ScheduledKind, number>>;
   // The pin set on the page, null to follow the branch head, or absent to use the settings' pin.

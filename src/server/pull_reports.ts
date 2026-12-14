@@ -1,5 +1,6 @@
-// Takes the switches an agent ran on its own from Git while X-Nix was unreachable into the job history of every
-// deployment on that host, and the revisions it refused into their events, once the agent is back and reports them.
+// Takes the switches an agent ran on its own from Git while X-Nix was unreachable into the job history and the host
+// deployments of every deployment on that host, and the revisions it refused into their events, once the agent is back
+// and reports them.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -65,16 +66,23 @@ export function record_pulls(store: Store, deployments: Iterable<Deployment>, ho
     }
     for (const deployment of owners) {
       if (store.job_for_run(deployment.id, report.run_id) !== null) continue;
+      // The commit the agent pulled, when X-Nix has kept it as a revision of the deployment's flake.
+      const revision_id = deployment.settings.flake_id === null ? null : store.revision_by_commit(deployment.settings.flake_id, report.revision)?.id ?? null;
       const job_id = store.create_job({
         deployment_id: deployment.id, kind: "switch", command: report.command, agent: deployment.settings.host, run_id: report.run_id, trigger: "agent pull",
-        started_epoch: report.started_epoch,
-        // The commit the agent pulled, when X-Nix has kept it as a revision of the deployment's flake.
-        revision_id: deployment.settings.flake_id === null ? null : store.revision_by_commit(deployment.settings.flake_id, report.revision)?.id ?? null,
+        started_epoch: report.started_epoch, revision_id,
       });
       store.append_output(job_id, report.output);
       const ok = report.exit_code === 0;
       const error = ok ? null : report.exit_code === null ? "The run ended without writing an exit code" : `Exited with status ${report.exit_code}`;
-      store.finish_job(job_id, ok ? "succeeded" : "failed", report.exit_code, error, report.finished_epoch ?? now);
+      const finished_epoch = report.finished_epoch ?? now;
+      store.finish_job(job_id, ok ? "succeeded" : "failed", report.exit_code, error, finished_epoch);
+      // The switch is a host deployment too, to the system the deployment's evaluation of that revision named, when it has one.
+      store.add_host_deployment({
+        deployment_id: deployment.id, revision_id, out_path: revision_id === null ? null : store.revision_system(revision_id, deployment.id), kind: "switch",
+        trigger: "agent pull", state: ok ? "confirmed" : "failed", job_id, reason: error, started_epoch: report.started_epoch, available_epoch: null,
+        activated_epoch: ok ? finished_epoch : null, finished_epoch,
+      });
       const what = `${report.revision.slice(0, 12)} of ${report.branch} from ${report.remote}`;
       store.add_event(deployment.id, now, ok ? "info" : "error", ok
         ? `While X-Nix was unreachable, the agent switched to ${what}`

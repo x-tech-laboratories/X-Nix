@@ -68,17 +68,41 @@ for it. Each then runs its own evaluation, with its own job and errors, which re
 
 ### Automatic switch
 
-With `auto_switch`, a deployment switches by itself once drift has lasted `auto_switch_after`. It switches once per
-target system, and only from a system X-Nix saw the flake build: one the host ran while it matched the evaluation, or
-the one a switch X-Nix ran left it on. Any other running system came from somewhere else, such as an unpushed checkout
-or a switch made outside X-Nix, and switching would undo it, so the deployment holds and says why until it is switched
-once by hand. While the agent that builds or switches
-the system is not connected and its host cannot be woken, it waits and says so, and switches once the agent is back.
+With `auto_switch`, a deployment switches by itself once its host is **behind** its target revision, the newest
+revision on the flake's branch (or its pin's), and that revision's system is **available**: built on a host the
+deployment builds on, or held by a cache serving it. X-Nix builds and pushes it as soon as the revision is evaluated,
+so the switch follows on its own.
 
-`auto_switch_after` is also how long a new lock waits before it reaches the host by itself: its clock starts when X-Nix
-first sees the host drift to that exact system, which is never before the lock changed, and starts again for every new
-system. Raise it to give a bad upstream commit more time to be noticed before anything switches to it; a person, a
-fleet run or a manual switch never waits for it.
+Where the host stands is read from its running system. Each revision's evaluation names a system, so the running
+system names the revision the host is at, the newest one whose system it is:
+
+- **At the target**: it runs the target revision's system; nothing to do.
+- **Behind**: it is at a revision earlier on the branch. It switches.
+- **Ahead**: it is at a revision later on the branch than the target, as after a force push took the newest commits
+  off the branch, or a switch by hand to a later commit. It is **never switched back**, and the page says it is ahead.
+- **Unknown**: no revision of the flake names its system and X-Nix never saw the flake build it, such as a system
+  switched by hand from an unpushed checkout. By default it is left alone, and the page says so until it is switched
+  once by hand; with the server's [`X_NIX_UNKNOWN_SYSTEM=replace`](/user/installing/#without-the-module) (the module's
+  `unknownSystem`) it is switched like a host behind.
+
+A pinned deployment switches to its pin whichever side of it the host is, as a pin is a person's choice. A deployment
+whose flake has no revisions (a `path:` flake or a plain flake reference) switches as before revisions were kept:
+whenever its running system, one X-Nix saw the flake build, differs from what the flake evaluates to.
+
+An automatic switch runs once per system: one that failed or rolled back is not tried again until a newer revision
+names another system, or someone switches by hand. While the agent that builds or switches the system is not connected
+and its host cannot be woken, it waits and says so, and switches once the agent is back. It never starts while another
+job of the deployment runs.
+
+`auto_switch_after` (30 minutes by default) is how long the target's system must have been available before the host
+switches to it by itself; a deployment whose flake has no revisions counts it from when it first saw the drift. Raise
+it to give a bad commit more time to be noticed before anything switches to it; a person, a fleet run or a manual
+switch never waits for it.
+
+A held switch shows on the host's **System** tab, under **Target system**, with what holds it: the deployment line
+says where the host stands, and **Deployments** lists every switch of the host (automatic, by a person, by a fleet run
+or by the agent in pull mode) with its revision, state (waiting, switching, activated, confirmed, rolled back or
+failed), job and why.
 
 A deployment that switches automatically with `magic_rollback` off and no health checks warns that nothing would roll
 a bad switch back.
@@ -369,8 +393,8 @@ named `configuration`; a switch to a `target_host` always switches.
 | `switch_agent`      | the host                          | The host that runs switch.                                           |
 | `direct_on`         | `ranked`                          | Where Build and a switch build: `ranked`, `server` or `host`.        |
 | `target_host`       | none                              | `--target-host` for a plain switch; not with a guarded switch.       |
-| `auto_switch`       | `false`                           | Switch by itself once drift lasts `auto_switch_after`.               |
-| `auto_switch_after` | `30m`                             | How long drift lasts before an automatic switch.                     |
+| `auto_switch`       | `false`                           | Switch by itself to the target revision once the host is behind it and its system is available. |
+| `auto_switch_after` | `30m`                             | How long the target's system must have been available before an automatic switch. |
 | `auto_switch_max_input_age` | none                      | Do not switch by itself while the oldest locked input is older than this. |
 | `auto_switch_windows` | the fleet's                     | When an automatic switch may start; see [maintenance windows](#maintenance-windows). |
 | `cancel_superseded` | `true`                            | Stop an evaluation, Build or automatic switch still building that a newer revision made stale. |

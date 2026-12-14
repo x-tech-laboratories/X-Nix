@@ -4,7 +4,7 @@ import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
 import type { Boot, Generation } from "../src/web/api.ts";
 import { BootTab, load_boot } from "../src/web/views/boot.tsx";
 import { last_collection_tone, load_store, store_used_color, StoreTab } from "../src/web/views/store.tsx";
-import { GenerationsSection, load_system, SystemTab } from "../src/web/views/system.tsx";
+import { GenerationsSection, load_system, SystemTab, TargetSection } from "../src/web/views/system.tsx";
 import { defined } from "./helpers/defined.ts";
 import { deployment, diff, evaluation, host, job, now, reading, store_reading } from "./helpers/web_fixtures.ts";
 import { buttons_of, render_loaded, serve, text_of } from "./helpers/web_render.ts";
@@ -162,13 +162,16 @@ describe("the System tab", () => {
     const target = { revision: null, evaluation: null, build_hosts: ["orbit"], builds: [], caches: [], absence: { kind: "none", note: "No system yet" } };
     const calls = serve({
       "/api/jobs": [job(1)], "/api/deployments/my%20orbit/events": [], "/api/deployments/my%20orbit/evaluations": evaluations, "/api/deployments/my%20orbit/target": target,
+      "/api/deployments/my%20orbit/deployments": [],
     });
     const data = await load_system(deployment("my orbit"));
     expect(data.jobs).toHaveLength(1);
     expect(data.evaluations).toEqual(evaluations);
     expect(data.target).toEqual(target);
+    expect(data.deployments).toEqual([]);
     expect(calls.map((call) => call.url).sort()).toEqual([
-      "/api/deployments/my%20orbit/evaluations?limit=10", "/api/deployments/my%20orbit/events", "/api/deployments/my%20orbit/target", "/api/jobs?deployment=my%20orbit&limit=10",
+      "/api/deployments/my%20orbit/deployments?limit=10", "/api/deployments/my%20orbit/evaluations?limit=10", "/api/deployments/my%20orbit/events", "/api/deployments/my%20orbit/target",
+      "/api/jobs?deployment=my%20orbit&limit=10",
     ]);
   });
 
@@ -188,11 +191,26 @@ describe("the System tab", () => {
         { cache_id: "main", name: "Main", entry: { cache_id: "main", out_path, state: "pushing" as const, job_id: 15, error: null, attempts: 0, checked_epoch: now - 30 } },
         { cache_id: "spare", name: "Spare", entry: null },
       ],
-      absence: { kind: "push" as const, note: "Built on builder; not yet in Main, Spare" },
+      absence: { kind: "push" as const, note: "Built on builder, not yet in Main or Spare" },
+      host: {
+        running: "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-nixos-system-orbit", relation: "behind" as const, at: { ...revision, id: 1, commit: "a".repeat(40), position: 1 }, target: revision,
+        auto_switch: true, switch: { state: "held" as const, note: "waits until its system has been available for 30 minutes (auto_switch_after)", job_id: null },
+      },
     };
-    const html = await render_loaded(<SystemTab deployment={deployment("orbit")} data={{ jobs: [], events: [], target }} refresh={refresh} />);
+    const deployments = [
+      { id: 2, deployment_id: "orbit", revision_id: 2, out_path, kind: "switch", trigger: "automatic", state: "waiting" as const, job_id: null,
+        reason: "waits until its system has been available for 30 minutes (auto_switch_after)", started_epoch: now - 60, available_epoch: now - 60, activated_epoch: null,
+        finished_epoch: null, commit: "b".repeat(40), position: 2 },
+      { id: 1, deployment_id: "orbit", revision_id: 1, out_path: null, kind: "switch", trigger: "manual", state: "rolled_back" as const, job_id: 9, reason: "Rolled back to the previous system: health check failed",
+        started_epoch: now - 3600, available_epoch: null, activated_epoch: now - 3500, finished_epoch: now - 3400, commit: "a".repeat(40), position: 1 },
+    ];
+    const html = await render_loaded(<SystemTab deployment={deployment("orbit")} data={{ jobs: [], events: [], target, deployments }} refresh={refresh} />);
     const text = text_of(html);
-    expect(text).toContain("Revision bbbbbbbb builds bbbbbbbb…-nixos-system-orbit . Built on builder unless a cache serving it holds it. Built on builder; not yet in Main, Spare.");
+    expect(text).toContain("Revision bbbbbbbb builds bbbbbbbb…-nixos-system-orbit : built on builder, not yet in Main or Spare.");
+    expect(text).toContain("The host is at revision aaaaaaaa , behind the target. Its automatic switch waits until its system has been available for 30 minutes (auto_switch_after).");
+    expect(text).toContain("waiting automatic");
+    expect(text).toContain("rolled back manual");
+    expect(html).toContain("href=\"#/jobs/9\"");
     expect(text).toContain("builder builds here succeeded");
     expect(text).toContain("spare failed 2 attempts");
     expect(html).toContain("title=\"out of memory\"");
@@ -203,6 +221,25 @@ describe("the System tab", () => {
 
     const unevaluated = await render_loaded(<SystemTab deployment={deployment("orbit")} data={{ jobs: [], events: [], target: { ...target, revision: null } }} refresh={refresh} />);
     expect(text_of(unevaluated)).not.toContain("Target system");
+  });
+
+  it("says where the host stands against the target and what its automatic switch does", async () => {
+    const revision = { id: 2, flake_id: "infra", commit: "b".repeat(40), nar_hash: null, last_modified_epoch: null, committed_epoch: null, position: 2, parent_commit: null,
+      seen_epoch: now, seen_by: "read" as const, seen_by_job_id: null, abandoned: false };
+    const newer = { ...revision, id: 3, commit: "c".repeat(40), position: 3, abandoned: true };
+    const base = { revision, evaluation: null, build_hosts: ["orbit"], builds: [], caches: [], absence: { kind: "none" as const, note: "" } };
+    const line = async (host: Record<string, unknown>) => text_of(await render_loaded(<TargetSection target={{ ...base, host: {
+      running: "/nix/store/a", relation: "behind", at: null, target: revision, auto_switch: true, switch: { state: "none", note: "", job_id: null }, ...host,
+    } as never }} />));
+
+    expect(await line({ relation: "target" })).toContain("The host runs this revision's system.");
+    expect(await line({ relation: "ahead", at: newer })).toContain("The host is at revision cccccccc , ahead of the target; it is never switched back.");
+    expect(await line({ relation: "unknown", switch: { state: "held", note: "the running system was not built from this flake", job_id: null } }))
+      .toContain("The host runs a system no revision of the flake names. Its automatic switch is held: the running system was not built from this flake.");
+    expect(await line({ switch: { state: "switching", note: "", job_id: 7 } })).toContain("The host is behind the target. Switching now, job #7 .");
+    expect(await line({ switch: { state: "due", note: "", job_id: null } })).toContain("Its automatic switch starts now.");
+    expect(await line({ auto_switch: false })).toContain("It switches only when asked.");
+    expect(await line({ relation: null })).toContain("Where the host stands is not known yet.");
   });
 
   it("lists the target revision and the evaluations of each revision", async () => {

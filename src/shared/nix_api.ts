@@ -101,8 +101,17 @@ export const nix_api = route_table({
     description:
       "Shows what one deployment's target revision has come to: the revision, its evaluation and the system it names, the hosts the deployment builds on, " +
       "every host's build of that system (running, succeeded or failed, with its job), each cache serving the deployment with its entry for the system " +
-      "(present, absent, pushing, failed or unknown), and what is absent now: a build, a push, or nothing, with why it waits.",
+      "(present, absent, pushing, failed or unknown), and what is absent now: a build, a push, or nothing, with why it waits; and in host where the host " +
+      "stands against the target (target, behind, ahead or unknown, with the revision it is at) and its switch absence: none, held with why, due, or switching with its job.",
     params: [deployment],
+  },
+  list_host_deployments: {
+    route: "GET /api/deployments/:id/deployments",
+    description:
+      "Lists the switches of one deployment's host, the latest first: each one's revision (commit and position on the branch), the system it switches to, " +
+      "its kind and what started it (automatic, a person, a fleet run, agent pull), its state (waiting, switching, activated, confirmed, rolled_back or failed), " +
+      "its job, and why it is held, failed or rolled back. A waiting row is the automatic switch X-Nix holds, with no job yet.",
+    params: [deployment, { name: "limit", schema: whole, optional: true }],
   },
   refresh_deployment: { route: "POST /api/deployments/:id/refresh", description: "Reads the host and evaluates the flake again now, and answers with the deployment.", params: [deployment] },
   run_deployment_action: {
