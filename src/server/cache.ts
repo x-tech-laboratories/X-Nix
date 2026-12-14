@@ -19,8 +19,6 @@
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
-import { format_duration } from "@x-tech-laboratories/x-app/durations";
-
 import type { AgentPool } from "./agents/agent.ts";
 import { record_builds } from "./builds.ts";
 import {
@@ -30,21 +28,20 @@ import { level_of_status, type CacheSettings } from "./config.ts";
 import {
   build_all_operation, build_operation, check_operation, parse_report, push_operation, report_mark, rows_status, target_row, targets, type Report, type TargetRow,
 } from "./nixos/attic.ts";
-import { command_marker_token, innermost, operation_of, type Operation } from "../shared/operations.ts";
+import { command_marker_token, innermost, type Operation } from "../shared/operations.ts";
 import { parse_metadata } from "./nixos/flake.ts";
 import type { FlakeRevisions } from "./flake.ts";
 import { sighting_of } from "./revisions.ts";
 import { fleet_frozen } from "./fleet_freeze.ts";
 import { due_slot } from "./schedule.ts";
 import { build_translation, tend_build } from "./live_builds.ts";
-import { job_commit, note_kept, stop_superseded, Supersessions } from "./supersede.ts";
+import { build_verdict, evaluation_verdict, settle_verdict, stop_superseded, type Settling, type Superseding } from "./supersede.ts";
 import { follow_job, launch_job, type Launched } from "./runs.ts";
 import { clip, last_output_line } from "../shared/text.ts";
 import type { Job, JobKind, JobWithOutput, Store } from "./store.ts";
 import { build_host_gate } from "./deployment/build_gate.ts";
 import { serving_caches, target_system } from "./deployment/absences.ts";
 import type { DeploymentCore } from "./deployment/core.ts";
-import { evaluated_operation, evaluation_attempts, operation_hash, target_evaluation } from "./deployment/targets.ts";
 import { job_host, learn_from_report, note_builds_started, push_retry_in_seconds, retry_due, running_build_of } from "./store_paths.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -92,12 +89,11 @@ const action_kinds: Record<CacheActionId, JobKind> = { build: "build-target", pu
 
 const action_words: Record<CacheActionId, string> = { build: "Build", push: "Push" };
 
-// What a cache remembers between cycles: the daily Build all slot last handled, why the last read of the cache server's
-// storage failed, and the running build a newer revision waits to supersede until its evaluations end.
+// What a cache remembers between cycles: the daily Build all slot last handled, and why the last read of the cache
+// server's storage failed.
 interface CacheMemory {
   scheduled_build?: number;
   storage_error?: string | null;
-  superseding?: { revision: string; job_id: number; since_epoch: number } | null;
 }
 
 // ── Cache ────────────────────────────────────────────────────────────────────
@@ -113,7 +109,8 @@ export class Cache {
   private readonly deployments: () => DeploymentCore[];
   // Cycles and actions run one at a time.
   private queue: Promise<unknown> = Promise.resolve();
-  private readonly supersessions = new Supersessions();
+  // Why each job a newer revision did not stop runs on, as last noted in the history, so each reason is noted once.
+  private readonly superseding_noted = new Map<number, string>();
   // The job whose end asked for the next check, such as a flake update, which that check names as its parent.
   private check_cause: number | null = null;
 
@@ -201,8 +198,7 @@ export class Cache {
   // check, and reads the cache server's endpoints beside it.
   cycle(): Promise<void> {
     return this.serial(async () => {
-      const job = this.running_job();
-      if (job !== null) await this.settle_superseding(job);
+      await this.supersede_jobs();
       const running = this.running_job();
       const slot = running === null ? this.build_due() : null;
       const work = running !== null ? this.poll_job(running)
@@ -568,89 +564,33 @@ export class Cache {
 
   // ── Superseding ──────────────────────────────────────────────────────────
 
-  // Stops the running check when the flake moved to a newer revision, as the check the change asks for follows it. A
-  // running Build all or build is kept until the new revision's evaluations of the deployments the cache serves have
-  // ended (settle_superseding), and stopped only when none of the systems it builds is still any deployment's target.
-  supersede(revision: string): Promise<void> {
-    return this.serial(async () => {
-      if (!this.settings.cancel_superseded) return;
-      const job = this.running_job();
-      // A push or a collection changes the cache, which a newer revision does not undo.
-      if (job === null || job.kind === "push" || job.kind === "collect") return;
-      if (job.kind === "check") {
-        await this.stop_if_superseded(job, revision);
-        return;
-      }
-      if (job_commit(this.store, job) === revision) return;
-      this.remember({ superseding: { revision, job_id: job.id, since_epoch: this.now() } });
-    });
-  }
-
-  // Once the newer revision's evaluations have ended, stops the build it waits on when none of the store paths the build
-  // makes is still a target, starting a build someone asked for again from the new revision; otherwise lets it run on.
-  private async settle_superseding(job: Job): Promise<void> {
-    const superseding = this.remembered().superseding ?? null;
-    if (superseding === null) return;
-    if (superseding.job_id !== job.id) return this.remember({ superseding: null });
-    const verdict = this.superseded_verdict(superseding.revision);
-    if (verdict === undefined) return;
-    this.remember({ superseding: null });
-    if (verdict !== null) {
-      this.store.add_event(this.id, this.now(), "info", `Job #${job.id} (${job.kind}) runs on: ${verdict}`);
+  // Applies the rule set of supersede.ts to the cache's running job against the newest revision of its flake: a check
+  // of an older revision is stopped at once, as the check the change asks for follows it; a build or push is kept until
+  // that revision's evaluations of the deployments needing what it makes have ended, and stopped only when none of its
+  // store paths is still any deployment's target. A stopped build is not started again: the deployments' build absences
+  // and the cache's own build and push absences build and push what the new revision lacks.
+  private async supersede_jobs(): Promise<void> {
+    const flake_id = this.settings.flake_id;
+    const job = this.running_job();
+    if (!this.settings.cancel_superseded || flake_id === null || job === null || job.kind === "collect") return;
+    for (const id of this.superseding_noted.keys()) if (id !== job.id) this.superseding_noted.delete(id);
+    const target = this.store.latest_revision(flake_id);
+    if (target === null) return;
+    const deployments = this.deployments();
+    const s: Superseding = { store: this.store, flake_id, target, deployments };
+    const settling: Settling = { store: this.store, flake_id, max_delay: this.settings.max_supersede_delay, now: this.now(), noted: this.superseding_noted };
+    if (job.kind === "check") {
+      await settle_verdict(settling, job, evaluation_verdict(s, job), (by) => stop_superseded(this.store, this.agents, job, by, this.now));
       return;
     }
-    if (!(await this.stop_if_superseded(job, superseding.revision))) return;
-    // A build an absence started is started again by the absences of the new revision.
-    if (job.trigger === "revision") return;
-    const operation = operation_of(job.command);
-    const target = operation === null ? undefined : (innermost(operation) as { target?: { name?: string } }).target?.name;
-    // A target no longer tracked, since the settings changed, is not built again.
-    const tracked = targets(this.settings).some(([name]) => name === target);
-    if (job.kind === "build-target" && (target === undefined || !tracked)) return;
-    const again = job.kind === "build-all" || target === undefined ? build_all_operation(this.settings) : build_operation(this.settings, target);
-    const what = job.kind === "build-all" ? "Build all" : `Build of ${target}`;
-    const launched = await this.launch(job.kind, again, job.trigger, job.agent);
-    if (launched.job_id === null) this.store.add_event(this.id, this.now(), "error", `Could not start the ${what.toLowerCase()} again: ${launched.error}`);
-    else this.store.add_event(this.id, this.now(), "info", `${what} started again from the new revision`);
-  }
-
-  // Why a running build runs on although a newer revision arrived, null when it may be stopped, or undefined while the
-  // new revision's evaluations of the deployments the cache serves have not all ended. It runs on when a system it builds
-  // is still a deployment's target or is no deployment's system at all (one of the cache's own targets, whose new store
-  // path only the next check learns), when a new evaluation failed, or when the cache's own check evaluates a deployment
-  // in its place, as that check waits for the build.
-  private superseded_verdict(revision: string): string | null | undefined {
-    const job = this.running_job()!;
-    const paths = this.store.system_builds_of_job(job.id).map((row) => row.out_path);
-    if (paths.length === 0) return "the store paths it builds are not known";
-    const deployments = this.deployments();
+    const pushing = job.kind === "push";
+    const paths = pushing
+      ? this.store.cache_entries_of_job(job.id).filter((entry) => entry.state === "pushing").map((entry) => entry.out_path)
+      : this.store.system_builds_of_job(job.id).map((row) => row.out_path);
     const served = deployments.filter((d) => serving_caches(d).includes(this));
-    if (served.some((d) => d.evaluating_cache()?.cache === this)) return "this cache's check evaluates the deployments it serves, which waits for it";
-    const kept = this.settings.flake_id === null ? null : this.store.revision_by_commit(this.settings.flake_id, revision);
-    if (kept === null) return `revision ${revision.slice(0, 12)} is not kept, so its systems are not known`;
-    for (const d of served) {
-      const row = this.store.revision_evaluation(kept.id, d.id, operation_hash(evaluated_operation(d)));
-      if (row === null || row.state === "running") return undefined;
-      if (row.state === "failed" && row.attempts < evaluation_attempts && (row.finished_epoch ?? 0) < (this.remembered().superseding?.since_epoch ?? 0)) return undefined;
-      if (row.state === "failed") return `the evaluation of ${d.settings.name} at the new revision failed`;
-    }
-    const named = this.store.revisions_naming(paths);
-    if (paths.some((path) => !named.has(path))) return "it builds a target no deployment evaluates";
-    const targets_now = new Set(deployments.flatMap((d) => {
-      const row = target_evaluation(d);
-      const target = row?.state === "succeeded" ? row.out_path : d.evaluation().target;
-      return target === null ? [] : [target];
-    }));
-    const needed = paths.find((path) => targets_now.has(path));
-    return needed === undefined ? null : `${needed} is still a target`;
-  }
-
-  private async stop_if_superseded(job: Job, revision: string): Promise<boolean> {
-    const verdict = this.supersessions.verdict(job, revision, this.settings.max_supersede_delay, this.now(), job_commit(this.store, job));
-    if (verdict === "limit") note_kept(this.store, job, this.now(), format_duration(this.settings.max_supersede_delay));
-    if (verdict !== "stop" || !(await stop_superseded(this.store, this.agents, job, revision, this.now))) return false;
-    this.supersessions.stopped(job, this.now());
-    return true;
+    const stopped = await settle_verdict(settling, job, build_verdict(s, job, paths, served), (by) => stop_superseded(this.store, this.agents, job, by, this.now));
+    // A push stopped part-way leaves the cache holding some of the closure, which the next check finds out.
+    if (stopped && pushing) for (const path of paths) this.store.set_cache_entry(this.id, path, "unknown", job.id, this.now());
   }
 
   // Launches a job on the chosen host, else the one the cache picks; parent_job_id names the job whose end started it.

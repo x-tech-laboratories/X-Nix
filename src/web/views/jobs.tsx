@@ -155,6 +155,7 @@ export function JobView({ id }: { id: number }) {
                   ["Runs on", found.agent ?? "this server"],
                   ...(found.parent_job_id === null ? [] : [["Started after", <a href={link(["jobs", String(found.parent_job_id)])}>job {found.parent_job_id}</a>] as Fact]),
                   ...(found.revision === null ? [] : [["Revision", <RevisionFact revision={found.revision} />] as Fact]),
+                  ...(found.superseded_by == null ? [] : [["Superseded by", <RevisionFact revision={found.superseded_by} />] as Fact]),
                   ...(found.frozen_by === null ? [] : [["Frozen for", <a href={link(["jobs", String(found.frozen_by)])}>job {found.frozen_by}</a>] as Fact]),
                 ]}
                 command={operation === null ? undefined : { title: "Operation", text: operation }}>

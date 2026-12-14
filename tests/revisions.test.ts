@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { prune_history } from "../src/server/retention.ts";
 import { revision_identity, RevisionRecorder, sighting_of, type Comparison, type RevisionCompare, type Sighting } from "../src/server/revisions.ts";
 import { Store } from "../src/server/store.ts";
-import { job_commit, Supersessions } from "../src/server/supersede.ts";
+import { older, revision_of, stale } from "../src/server/supersede.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -217,28 +217,46 @@ describe("ordering revisions", () => {
 
 // ── Superseding ──────────────────────────────────────────────────────────────
 
-describe("a job's commit", () => {
-  it("is its kept revision's when it names one, else the commit its command is pinned at", () => {
+describe("a job's revision", () => {
+  it("is the kept revision it names, else the one its command is pinned at", () => {
     const store = new Store(":memory:");
-    const revision = store.upsert_revision({ flake_id: "config", commit: commit("a"), nar_hash: null, last_modified_epoch: null, committed_epoch: null, parent_commit: null, seen_by: "read", seen_by_job_id: null }, now);
+    const kept = (letter: string) => store.upsert_revision({ flake_id: "config", commit: commit(letter), nar_hash: null, last_modified_epoch: null, committed_epoch: null, parent_commit: null, seen_by: "read", seen_by_job_id: null }, now);
+    const a = kept("a");
+    const b = kept("b");
     const job = (command: string, revision_id: number | null) => store.job(store.create_job({ deployment_id: "web", kind: "build", command, agent: null, run_id: null, trigger: "t", started_epoch: now - 60, revision_id }))!;
 
-    expect(job_commit(store, job(`github:o/r?rev=${commit("b")}`, revision.id))).toBe(commit("a"));
-    expect(job_commit(store, job(`github:o/r?rev=${commit("b")}`, null))).toBe(commit("b"));
-    expect(job_commit(store, job("github:o/r", null))).toBeNull();
+    expect(revision_of(store, "config", job(`github:o/r?rev=${commit("b")}`, a.id))?.id).toBe(a.id);
+    expect(revision_of(store, "config", job(`github:o/r?rev=${commit("b")}`, null))?.id).toBe(b.id);
+    expect(revision_of(store, "config", job("github:o/r", null))).toBeNull();
+    // A revision of another flake is not this flake's.
+    expect(revision_of(store, "other", job("github:o/r", a.id))).toBeNull();
   });
 
-  it("decides superseding: a job of the new revision is current, one of an older revision is stopped", () => {
+  it("is older than a revision placed later on the branch, or abandoned; one following the head is older when it started before the target was seen", () => {
     const store = new Store(":memory:");
-    const revision = store.upsert_revision({ flake_id: "config", commit: commit("a"), nar_hash: null, last_modified_epoch: null, committed_epoch: null, parent_commit: null, seen_by: "read", seen_by_job_id: null }, now);
-    const running = store.job(store.create_job({ deployment_id: "cache", kind: "build-all", command: "{}", agent: null, run_id: null, trigger: "t", started_epoch: now - 60, revision_id: revision.id }))!;
-    const chains = new Supersessions();
+    const placed = (letter: string, position: number) => {
+      const revision = store.upsert_revision({ flake_id: "config", commit: commit(letter), nar_hash: null, last_modified_epoch: null, committed_epoch: null, parent_commit: null, seen_by: "read", seen_by_job_id: null }, now);
+      store.place_revision(revision.id, position);
+      return store.revision(revision.id)!;
+    };
+    const a = placed("a", 1);
+    const b = placed("b", 2);
+    const job = (revision_id: number | null, started_epoch = now - 60) => store.job(store.create_job({ deployment_id: "cache", kind: "build-all", command: "{}", agent: null, run_id: null, trigger: "t", started_epoch, revision_id }))!;
 
-    expect(chains.verdict(running, commit("a"), 3600, now, job_commit(store, running))).toBe("current");
-    expect(chains.verdict(running, commit("b"), 3600, now, job_commit(store, running))).toBe("stop");
-    // A job following the branch head that started this second may have read the new revision, whatever it names.
-    const fresh = { ...running, started_epoch: now };
-    expect(chains.verdict(fresh, commit("b"), 3600, now, job_commit(store, fresh))).toBe("current");
+    expect(older(a, b)).toBe(true);
+    expect(older(b, b)).toBe(false);
+    expect(older(b, a)).toBe(false);
+    expect(stale(store, "config", job(a.id), b)).toBe(true);
+    expect(stale(store, "config", job(b.id), b)).toBe(false);
+    // A job following the branch head that started the second the target was seen may have read it.
+    expect(stale(store, "config", job(null, now - 60), b)).toBe(true);
+    expect(stale(store, "config", job(null, now), b)).toBe(false);
+    store.abandon_revisions_after("config", 1);
+    const c = placed("c", 3);
+    expect(older(store.revision(b.id)!, c)).toBe(true);
+    // A revision not placed on the branch cannot be ordered, so nothing stops its jobs.
+    const loose = store.upsert_revision({ flake_id: "config", commit: commit("d"), nar_hash: null, last_modified_epoch: null, committed_epoch: null, parent_commit: null, seen_by: "read", seen_by_job_id: null }, now);
+    expect(older(loose, c)).toBe(false);
   });
 });
 

@@ -186,6 +186,22 @@ describe("one job", () => {
     expect(html).toContain("href=\"#/jobs?revision=5\"");
   });
 
+  it("names the newer revision that superseded it, linking to that revision's jobs", async () => {
+    serve({ "/api/jobs/19": with_output(19, "", {
+      state: "failed", error: "Superseded by revision fedcba987654",
+      superseded_by: {
+        id: 6, flake_id: "infra", commit: "fedcba9876543210fedcba9876543210fedcba98", nar_hash: null, last_modified_epoch: null, committed_epoch: null,
+        position: 42, parent_commit: null, seen_epoch: now - 30, seen_by: "head_watch", seen_by_job_id: null, abandoned: false,
+      },
+    }) });
+    const html = await render_loaded(<JobView id={19} />);
+    expect(text_of(html)).toContain("Superseded by fedcba98 of infra position 42 every job of this revision");
+    expect(html).toContain("href=\"#/jobs?revision=6\"");
+
+    serve({ "/api/jobs/20": with_output(20, "") });
+    expect(text_of(await render_loaded(<JobView id={20} />))).not.toContain("Superseded by");
+  });
+
   it("offers Force start to a build waiting for its build host", async () => {
     serve({ "/api/jobs/13": with_output(13, "", { state: "running", finished_epoch: null, progress: "Waiting to build on odin" }) });
     expect(buttons_of(await render_loaded(<JobView id={13} />))).toHaveProperty("Force start", false);

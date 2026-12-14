@@ -569,8 +569,8 @@ describe("the cache server's storage", () => {
     expect(harness.cache.collect_refusal()).toBe("A job is already running for this cache");
     expect((await harness.cache.collect()).ok).toBe(false);
 
-    // A newer revision of the flake leaves a collection running.
-    await harness.cache.supersede("f".repeat(40));
+    // Superseding leaves a collection running.
+    await harness.cache.cycle();
     expect(harness.cache.running_job()?.id).toBe(job.id);
 
     const reads = () => harness.agent.operations.filter((candidate) => candidate.kind === "cache_storage").length;

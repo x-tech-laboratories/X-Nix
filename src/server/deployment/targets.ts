@@ -33,17 +33,51 @@ function is_commit(text: string): boolean {
 }
 
 // The revision the deployment should run: the one its pin names when pinned (known once an evaluation read it), else
-// the newest revision still on its flake's branch; null for a deployment with no declared flake, a local flake, or a
-// flake none of whose revisions has been placed yet.
+// the newest revision still on its flake's branch, or the revision a build kept by max_supersede_delay lands first
+// (landing_revision); null for a deployment with no declared flake, a local flake, or a flake none of whose revisions
+// has been placed yet.
 export function target_revision(d: DeploymentCore): FlakeRevision | null {
   const flake_id = d.settings.flake_id;
   if (flake_id === null || local_path(d.settings.flake) !== null) return null;
   const pin = d.pin();
-  if (pin === null) return d.store.latest_revision(flake_id);
+  if (pin === null) {
+    const latest = d.store.latest_revision(flake_id);
+    return latest === null ? null : landing_revision(d, latest) ?? latest;
+  }
   if (is_commit(pin)) return d.store.revision_by_commit(flake_id, pin);
   // A tag names whichever commit the last evaluation at it read.
   const latest = d.store.latest_revision_evaluation(d.id, operation_hash(evaluated_operation(d)));
   return latest === null ? null : d.store.revision(latest.revision_id);
+}
+
+// The job kinds whose job, once its chain of superseded jobs reached max_supersede_delay and it was let run to its end,
+// lands its system on the hosts that need it before they catch up.
+const landing_kinds = new Set(["build", "build-target", "build-all"]);
+
+// The older revision a deployment that switches automatically targets before the newest, because a build of its
+// system was let run to its end once newer revisions had kept superseding builds for max_supersede_delay (see
+// supersede.ts): the deployment's evaluation of that revision succeeded, the kept build makes its system and has not
+// failed, and the host is neither at that revision or a later one nor saw its automatic switch to it fail. Null when
+// none, which is always so for a flake that moves slower than it builds.
+export function landing_revision(d: DeploymentCore, latest: FlakeRevision): FlakeRevision | null {
+  if (!d.settings.auto_switch || d.settings.flake_id === null || latest.position === null) return null;
+  const hash = operation_hash(evaluated_operation(d));
+  const current = d.reading()?.current ?? null;
+  const at = current === null ? null : d.store.revisions_running(d.id, current)[0] ?? null;
+  const landings = d.store.supersede_chains(d.settings.flake_id).flatMap((chain) => {
+    if (!landing_kinds.has(chain.kind) || chain.kept_job_id === null || chain.kept_revision_id === null) return [];
+    const kept = d.store.revision(chain.kept_revision_id);
+    if (kept === null || kept.abandoned || kept.position === null || kept.position >= latest.position!) return [];
+    if (at !== null && !at.abandoned && at.position !== null && at.position >= kept.position) return [];
+    const row = d.store.revision_evaluation(kept.id, d.id, hash);
+    if (row?.state !== "succeeded" || row.out_path === null || row.out_path === current) return [];
+    const builds = d.store.system_builds_of_job(chain.kept_job_id).filter((build) => build.out_path === row.out_path);
+    if (!builds.some((build) => build.state !== "failed")) return [];
+    const ran = d.store.last_automatic_switch(d.id, row.out_path);
+    if (ran !== null && (ran.state === "failed" || ran.state === "rolled_back")) return [];
+    return [kept];
+  });
+  return landings.sort((first, second) => second.position! - first.position!)[0] ?? null;
 }
 
 // Whether the deployment evaluates per revision: it follows a declared remote flake, and is pinned or its flake has a
@@ -101,10 +135,12 @@ export function launching_key(d: DeploymentCore): EvaluationKey | null {
 }
 
 // Takes the target system from the target revision's successful evaluation into the stored evaluation, which builds,
-// switches and drift read, when they disagree: so the table is where the target comes from, even when the target
+// switches and drift read, when they disagree (except while a switch waits on its build): so the table is where the target comes from, even when the target
 // revision moved back to one evaluated before, as after a force push. Answers whether it changed anything.
 export function align_target(d: DeploymentCore, evaluation: Evaluation): boolean {
-  if (!revision_driven(d)) return false;
+  // A switch still waiting on its build or push activates the system it was started for, so the target it checks the
+  // build against stays put until its run starts; a newer revision naming another system supersedes it instead.
+  if (!revision_driven(d) || evaluation.switch_wait !== undefined) return false;
   const row = target_evaluation(d);
   if (row?.state !== "succeeded" || row.out_path === null) return false;
   const revision = d.store.revision(row.revision_id);

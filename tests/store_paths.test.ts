@@ -385,7 +385,6 @@ describe("superseding a build two deployments share", () => {
     store.save_evaluation(second.deployment.id, { ...store.evaluation<Record<string, unknown>>(second.deployment.id), target: target_closure });
 
     place(store, "b", 2);
-    await first.deployment.supersede(commit("b"));
     // The new revision is evaluated beside the build.
     const launched = (await cycle(first))!;
     agent.end(launched, eval_output(result(0, `${newer_closure}\n`), metadata({ revision: commit("b") }), marker_token_of(launched.operation)), 0);
@@ -393,7 +392,7 @@ describe("superseding a build two deployments share", () => {
     await first.deployment.cycle();
 
     expect(store.job(build.id)!.state).toBe("running");
-    expect(store.events(first.deployment.id).map((event) => event.message)).toContain(`Job #${build.id} (build) runs on: ${second.deployment.settings.name} still targets the system it builds`);
+    expect(store.events(first.deployment.id).map((event) => event.message)).toContain(`Job #${build.id} (build) runs on: ${second.deployment.settings.name} still targets ${target_closure}`);
     expect(current_closure).not.toBe(target_closure);
   });
 });

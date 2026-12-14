@@ -312,6 +312,21 @@ const migrations: MigrationStep[] = [
     "CREATE INDEX IF NOT EXISTS host_deployments_by_deployment ON host_deployments (deployment_id, id)",
     "CREATE INDEX IF NOT EXISTS host_deployments_by_job ON host_deployments (job_id) WHERE job_id IS NOT NULL",
   ],
+  // The revision whose arrival stopped a job, which its page links; null for every job no newer revision stopped.
+  ["ALTER TABLE jobs ADD COLUMN superseded_by_revision_id INTEGER"],
+  // How long newer revisions of each flake have kept stopping each kind of job, and the job let run to its end once that
+  // reached max_supersede_delay, kept here so a restart of the server neither resets the chain nor forgets the job.
+  [
+    `CREATE TABLE IF NOT EXISTS supersede_chains (
+      flake_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      since_epoch INTEGER,
+      last_stop_epoch INTEGER,
+      kept_job_id INTEGER,
+      kept_revision_id INTEGER,
+      PRIMARY KEY (flake_id, kind)
+    )`,
+  ],
 ];
 
 // How a guarded switch that rolled itself back, or failed to, starts its job's error, which the metrics count.
@@ -371,6 +386,10 @@ const served_revision_row = row_decoder<{ out_path: string; id: number; commit: 
   out_path: words, id: integer, commit: words, deployment_id: words,
 });
 
+const supersede_chain_row = row_decoder<SupersedeChain>("supersede_chains", {
+  flake_id: words, kind: words, since_epoch: nullable(integer), last_stop_epoch: nullable(integer), kept_job_id: nullable(integer), kept_revision_id: nullable(integer),
+});
+
 const host_deployment_columns = "id, deployment_id, revision_id, out_path, kind, trigger, state, job_id, reason, started_epoch, available_epoch, activated_epoch, finished_epoch";
 
 const host_deployment_fields = {
@@ -415,6 +434,18 @@ export interface JobFilter {
   // Only the jobs of this revision (FlakeRevision.id), evaluations and checks among them.
   revision_id?: number;
   limit?: number;
+}
+
+// How long newer revisions of a flake have kept stopping one kind of job: since when the first job the chain stopped
+// started and when the last was stopped (both null once the chain let a job run to its end, until the next stop), and
+// the job it let run to its end with the revision that job works on.
+export interface SupersedeChain {
+  flake_id: string;
+  kind: string;
+  since_epoch: number | null;
+  last_stop_epoch: number | null;
+  kept_job_id: number | null;
+  kept_revision_id: number | null;
 }
 
 // A revision as a writer saw it, which upsert_revision keeps; the fields it may not know are null.
@@ -667,7 +698,41 @@ export class Store {
       id, deployment_id, kind, state, trigger, started_epoch, finished_epoch,
     }));
     const revision = row.revision_id === null ? null : this.revision(row.revision_id);
-    return { ...row, output: this.output_from(job_id, output_from), output_from, children, revision };
+    const superseding = this.superseded_by(job_id);
+    const superseded_by = superseding === null ? null : this.revision(superseding);
+    return { ...row, output: this.output_from(job_id, output_from), output_from, children, revision, superseded_by };
+  }
+
+  // Names the revision whose arrival stopped the job.
+  set_superseded_by(job_id: number, revision_id: number): void {
+    this.run("UPDATE jobs SET superseded_by_revision_id = ? WHERE id = ?", revision_id, job_id);
+  }
+
+  // The revision whose arrival stopped the job, or null when none did.
+  superseded_by(job_id: number): number | null {
+    const row = position_row.one(this.statement("SELECT superseded_by_revision_id AS value FROM jobs WHERE id = ?").get(job_id));
+    return row?.value ?? null;
+  }
+
+  // ── Superseding chains ───────────────────────────────────────────────────
+
+  supersede_chain(flake_id: string, kind: string): SupersedeChain | null {
+    return supersede_chain_row.one(this.statement(`SELECT flake_id, kind, since_epoch, last_stop_epoch, kept_job_id, kept_revision_id FROM supersede_chains
+      WHERE flake_id = ? AND kind = ?`).get(flake_id, kind));
+  }
+
+  // Every chain of the flake, the job kinds in name order.
+  supersede_chains(flake_id: string): SupersedeChain[] {
+    return supersede_chain_row.all(this.statement(`SELECT flake_id, kind, since_epoch, last_stop_epoch, kept_job_id, kept_revision_id FROM supersede_chains
+      WHERE flake_id = ? ORDER BY kind`).all(flake_id));
+  }
+
+  // Writes the chain's times and kept job, the fields not given keeping what they were.
+  save_supersede_chain(chain: SupersedeChain): void {
+    this.run(`INSERT INTO supersede_chains (flake_id, kind, since_epoch, last_stop_epoch, kept_job_id, kept_revision_id) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (flake_id, kind) DO UPDATE SET since_epoch = excluded.since_epoch, last_stop_epoch = excluded.last_stop_epoch,
+      kept_job_id = excluded.kept_job_id, kept_revision_id = excluded.kept_revision_id`,
+    chain.flake_id, chain.kind, chain.since_epoch, chain.last_stop_epoch, chain.kept_job_id, chain.kept_revision_id);
   }
 
   // The jobs this one started, oldest first.
@@ -1236,6 +1301,8 @@ export class Store {
     const pruned = Number(this.run(`DELETE FROM flake_revisions WHERE abandoned = 1 AND seen_epoch < ?
       AND id NOT IN (SELECT revision_id FROM jobs WHERE revision_id IS NOT NULL)`, limits.before_epoch).changes);
     this.statement("UPDATE jobs SET revision_id = NULL WHERE revision_id IS NOT NULL AND revision_id NOT IN (SELECT id FROM flake_revisions)").run();
+    this.statement(`UPDATE jobs SET superseded_by_revision_id = NULL WHERE superseded_by_revision_id IS NOT NULL
+      AND superseded_by_revision_id NOT IN (SELECT id FROM flake_revisions)`).run();
     this.statement("UPDATE host_deployments SET revision_id = NULL WHERE revision_id IS NOT NULL AND revision_id NOT IN (SELECT id FROM flake_revisions)").run();
     // A revision's evaluations go with it.
     this.statement("DELETE FROM evaluations WHERE revision_id NOT IN (SELECT id FROM flake_revisions)").run();

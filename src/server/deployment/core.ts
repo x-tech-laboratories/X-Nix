@@ -11,7 +11,7 @@ import { eval_operation, fixed_at_commit, type EvaluatedSystem } from "../nixos/
 import { local_path, pinned_flake } from "../nixos/flake.ts";
 import { is_derivation, is_store_path } from "../../shared/operations.ts";
 import type { Job, JobKind, Store } from "../store.ts";
-import { Supersessions } from "../supersede.ts";
+import { revision_driven, target_absent } from "./targets.ts";
 import type { Evaluation, Message, Reading, SwitchStep } from "../../shared/api_types.ts";
 
 export interface CoreOptions {
@@ -71,7 +71,8 @@ export abstract class DeploymentCore {
   revision_mismatch_asked: string | null = null;
   // Switch jobs this server has confirmed or told to roll back, which need nothing more from it.
   readonly tended_switches = new Set<number>();
-  readonly supersessions = new Supersessions();
+  // Why each job a newer revision did not stop runs on, as last noted in the history, so each reason is noted once.
+  readonly superseding_noted = new Map<number, string>();
   // When each switch first waited for its HTTP checks.
   readonly http_checks_started = new Map<number, number>();
   // Cycles and actions run one at a time.
@@ -138,9 +139,16 @@ export abstract class DeploymentCore {
     return job !== null && (job.kind === "check" || job.kind === "build-all") ? job : null;
   }
 
-  // The cache whose check evaluates this deployment's system in its place, or null when it evaluates on its own.
+  // The cache whose check evaluates this deployment's system in its place, or null when it evaluates on its own. While
+  // that cache runs a build, a push or a collection, its check cannot run, so a deployment whose target revision lacks
+  // its evaluation evaluates it on its own: the new revision is then evaluated beside the cache's build, which waits on
+  // that evaluation to be superseded or kept (see supersede.ts), rather than the two waiting on each other.
   evaluating_cache(): { cache: Cache; name: string } | null {
-    return this.settings.cache_id === null || this.pin() !== null ? null : this.building_cache();
+    if (this.settings.cache_id === null || this.pin() !== null) return null;
+    const building = this.building_cache();
+    const job = building?.cache.running_job() ?? null;
+    if (job !== null && job.kind !== "check" && revision_driven(this) && (this.store.running_job(this.id, ["eval"]) !== null || target_absent(this))) return null;
+    return building;
   }
 
   // The cache that builds this host's configuration into the cache it switches from, and its name for it there.

@@ -29,7 +29,7 @@ Despite its name, this is the state of **every owner**: deployments (by id), fla
 
 | Owner        | `evaluation` holds                                            | `reading` holds                     |
 | ------------ | ------------------------------------------------------------- | ----------------------------------- |
-| Deployment   | `Evaluation`: the target store path and the derivation that builds it (`target_drv`), eval and metadata errors and whether the evaluating host never answered (`eval_unreachable`), flake revision, the host that read it (`evaluated_on`) and ages, drift start (shown and counted by the metrics, no longer what arms an automatic switch), handled schedule slots, a pin override, the last package diff, a waiting switch (`switch_wait`), a Build held while its host builds another system (`held_build`), a Build a newer revision stopped (`superseded_build`), a Build or automatic switch a newer revision waits to supersede until that revision's evaluation ends (`superseding`), a switch set for the next boot (`deferred_switch`), units that failed in the kept system (`units_failed`), the revision it has run in sync with since when (`in_sync`), the revision its last switch failed at (`switch_failure`), the target an automatic switch was last noted as held for by a fleet stage (`auto_switch_held`), the system the flake was last seen to build (`flake_system`), and the operation it last evaluated with (`evaluated_operation`). | `Reading`: status, messages, running/booted system, generation, version, last switch, in sync, reboot required. |
+| Deployment   | `Evaluation`: the target store path and the derivation that builds it (`target_drv`), eval and metadata errors and whether the evaluating host never answered (`eval_unreachable`), flake revision, the host that read it (`evaluated_on`) and ages, drift start (shown and counted by the metrics, no longer what arms an automatic switch), handled schedule slots, a pin override, the last package diff, a waiting switch (`switch_wait`), a Build held while its host builds another system (`held_build`), a switch set for the next boot (`deferred_switch`), units that failed in the kept system (`units_failed`), the revision it has run in sync with since when (`in_sync`), the revision its last switch failed at (`switch_failure`), the target an automatic switch was last noted as held for by a fleet stage (`auto_switch_held`), the system the flake was last seen to build (`flake_system`), and the operation it last evaluated with (`evaluated_operation`). | `Reading`: status, messages, running/booted system, generation, version, last switch, in sync, reboot required. |
 | Host         | `HostState`: the last collection seen, the last daily collection slot. | `HostReading`: status, the store reading, the boot entries. |
 | Flake        | `FlakeState`: the last update's outcome, the daily slot, the input heads already tried, the last input check error. | `FlakeReading`: status, messages, revision, ages, locked inputs, the host that read it. |
 | Cache        | What the cache remembers between cycles, such as handled slots. | (unused; see `cache_state`)         |
@@ -73,6 +73,10 @@ unless the branch moved since; an update names the revision it made once its end
 the flake changed; a switch the agent reported from pull mode names the revision it pulled when that is kept. A
 rollback, reboot, collection, install or media build names none. `LaunchRequest.revision_id` carries it to
 `create_job`, and `set_job_revision` sets it later. Index `jobs_by_revision` on it.
+
+`superseded_by_revision_id` is the newer revision whose arrival stopped the job (`set_superseded_by`, written by
+`end_superseded` in `supersede.ts`), null for every job no revision stopped; the job's page links it. It is read apart
+from the other columns (`superseded_by`), so `Job` does not carry it.
 
 ### `flake_revisions`
 
@@ -199,6 +203,23 @@ then `confirmed` when the job succeeded, `rolled_back` when its error says the w
 switch an agent ran in pull mode is added `confirmed` or `failed` when it reports. Indexes
 `host_deployments_by_deployment (deployment_id, id)` and `host_deployments_by_job (job_id)`.
 
+### `supersede_chains`
+
+How long newer revisions of each flake have kept stopping each kind of job, one row per `(flake_id, kind)`, written
+through `chain_verdict` and `note_stopped` in `supersede.ts`, so a restart of the server neither resets a chain nor
+forgets the job it let run to its end:
+
+| Column                  | Holds                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------- |
+| `flake_id`, `kind`      | The flake and the job kind (`eval`, `check`, `build`, `build-target`, `build-all`, `push`, `switch`, …). |
+| `since_epoch`           | When the first job the chain stopped started; null once the chain kept a job, until the next stop. |
+| `last_stop_epoch`       | When the chain last stopped a job; a job starting `max_supersede_delay` after it starts a chain afresh. |
+| `kept_job_id`           | The job let run to its end once the chain reached `max_supersede_delay`.                  |
+| `kept_revision_id`      | That job's revision, which a deployment switching automatically targets until its host runs it (`landing_revision`). |
+
+The chain is shared by every owner of the flake: a deployment's Build and another deployment's Build extend the same
+`build` chain, each judged with its own owner's `max_supersede_delay`.
+
 ### `job_output`
 
 A job's output as the pieces `append_output` added, each at the character it `start`s at (primary key `(job_id,
@@ -274,7 +295,7 @@ remaining build names, or a job any number under a key naming a job (`job_id`, `
 `stopped_jobs`) in a state, a reading, a cache reading, a remaining fleet run or a provisioned agent key points at
 (`collect_job_ids`). A pass that deleted jobs then nulls every `parent_job_id` and `flake_revisions.seen_by_job_id`
 naming one that is gone. Flake revisions are kept, except abandoned ones first seen before the retention that no kept
-job names (`prune_revisions`), after which any `jobs.revision_id` naming a revision that is gone is nulled and that
+job names (`prune_revisions`), after which any `jobs.revision_id` or `jobs.superseded_by_revision_id` naming a revision that is gone is nulled and that
 revision's `evaluations` rows are deleted; an `evaluations.job_id` naming a pruned job is nulled. `system_builds`
 and `cache_entries` rows learnt before the retention whose store path no kept evaluation names are deleted
 (`prune_store_paths`), except a build or push still running; a path still some revision's system stays known, as

@@ -80,6 +80,9 @@ export interface JobWithOutputFrom extends JobWithOutput {
   children: JobLink[];
   // The revision its revision_id names, or null.
   revision: FlakeRevision | null;
+  // The newer revision whose arrival stopped it, or null when none did; absent from a server older than superseding by
+  // revision.
+  superseded_by?: FlakeRevision | null;
 }
 
 // How X-Nix learnt of a revision first: a read of the flake's metadata (or an evaluation's or a check's), an update's
@@ -366,11 +369,6 @@ export interface Evaluation {
   switch_wait?: SwitchWait;
   // The Build job held until no other system builds on its host; absent when none is held.
   held_build?: number;
-  // A Build a newer revision stopped, started again once that revision is evaluated; absent when none waits.
-  superseded_build?: { trigger: string; revision: string; since_epoch: number };
-  // A running Build, or an automatic switch still building, that a newer revision waits to supersede until that
-  // revision's evaluation ends: the system the job makes, to compare with the new one; absent when none waits.
-  superseding?: { revision: string; job_id: number; out_path: string | null; since_epoch: number };
   // The evaluation's operation as JSON when it was launched, so a change of what is evaluated is evaluated afresh; absent
   // from evaluations made before it was kept.
   evaluated_operation?: string;

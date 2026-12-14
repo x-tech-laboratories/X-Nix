@@ -45,16 +45,15 @@ The runner never depends on the agent or the server: either can restart, and the
 ### The job state machine
 
 At most one main job (update, build, a switch kind, rollback, collect) runs per deployment, with an evaluation beside it.
-Each cycle first thaws what was frozen for a force-started job that has ended, then does the first of these that applies:
+Each cycle first thaws what was frozen for a force-started job that has ended and stops what a newer revision superseded ([Superseding](#superseding)), then does the first of these that applies:
 
 | Step | When                                  | Does                                                                        | Module                     |
 | ---- | ------------------------------------- | --------------------------------------------------------------------------- | -------------------------- |
-| 1    | A main job is running                 | Polls it; confirms or rolls back a guarded switch; judges how it ended. While a newer revision waits to supersede it (`evaluation.superseding`), also steps the evaluation beside it and settles the wait once that revision is evaluated. | `deployment/switch_run.ts`, `deployment/superseding.ts` |
+| 1    | A main job is running                 | Polls it; confirms or rolls back a guarded switch; judges how it ended. While it is a Build or a waiting switch and the target revision lacks its evaluation, also steps the evaluation beside it. | `deployment/switch_run.ts` |
 | 1a   | `evaluation.switch_wait` is set       | A switch building elsewhere first moves build → push → its own run.         | `deployment/switch_wait.ts` |
 | 1b   | `evaluation.held_build` is set        | A Build waits for another system build on its host to end.                  | `deployment/held_build.ts` |
-| 2    | `evaluation.superseded_build` is set  | Starts the stopped Build again once its newer revision is evaluated.        | `deployment/superseding.ts` |
-| 3    | A daily slot came round               | Starts the daily Build.                                                     | `deployment/daily.ts`      |
-| 4    | Otherwise                             | Probes the host, steps the evaluation, takes the target from the target revision's evaluation and judges drift and the switch absence, then starts the Build its system lacks, or else the automatic switch the absence found due. | `deployment/reading.ts`, `deployment/evaluation.ts`, `deployment/targets.ts`, `deployment/absences.ts`, `deployment/switch_absence.ts` |
+| 2    | A daily slot came round               | Starts the daily Build.                                                     | `deployment/daily.ts`      |
+| 3    | Otherwise                             | Probes the host, steps the evaluation, takes the target from the target revision's evaluation and judges drift and the switch absence, then starts the Build its system lacks, or else the automatic switch the absence found due. | `deployment/reading.ts`, `deployment/evaluation.ts`, `deployment/targets.ts`, `deployment/absences.ts`, `deployment/switch_absence.ts` |
 
 Every cycle ends by settling `host_deployments` (`settle_host_deployments` in `deployment/host_deployments.ts`): each
 switch whose job moved on is marked `activated`, `confirmed`, `rolled_back` or `failed`.
@@ -90,7 +89,7 @@ failure every `retry_interval`; a declared flake skips it while the flake's own 
 ### Automatic switch
 
 `judge_switch()` in `deployment/switch_absence.ts`, called by `assemble()` in `deployment/reading.ts` with the running
-system the probe just read; the cycle's step 4 then starts the switch it found due (`launch_auto_switch()`), in the same
+system the probe just read; the cycle's step 3 then starts the switch it found due (`launch_auto_switch()`), in the same
 cycle, unless the build absence started a Build. It replaces the drift timer (`drift_since_epoch`), the armed
 `auto_switch_due` and the per-target `auto_switch_target` of before; `drift_target` and `drift_since_epoch` stay only
 for the page and the metrics.
@@ -247,40 +246,54 @@ with its pace and due time; both are on the flake's view.
 
 ## Superseding
 
-`supersede.ts`, with `deployment/superseding.ts` for deployments and `Cache.supersede()` for caches. When an update or a
-push moves a flake, `on_updated` in `services.ts` asks every deployment and cache naming it to supersede before it
-evaluates afresh:
+`supersede.ts` holds the one rule set; `deployment/superseding.ts` (`supersede_jobs`) and `Cache.supersede_jobs()`
+apply it to their own running jobs at the start of every cycle, and a deployment once more after polling its main job.
+Nothing is remembered between cycles but the `max_supersede_delay` chains: what the new revision's evaluations say is
+read from the `evaluations` table each time. When an update or a read moves a flake, `on_updated` in `services.ts` has
+every deployment and cache naming it ask for an evaluation or check and cycle at once.
 
-1. Skip it all without `cancel_superseded`, or when the deployment or cache is pinned: a pinned job is never stale.
-2. Find the running jobs made at another revision that may be stopped: a deployment's evaluation, Build, or an
-   automatic switch still building; a cache's check, Build or Build all. A switch's activation, a push, a switch
-   someone asked for and a fleet run's Build are never stopped.
-   A job's revision is its kept revision's commit when it names one (`job_commit`), else the `?rev=` its command is
-   pinned at; a job following the branch head that started this second is left alone, as it may have read the new
-   revision.
-3. Each owner keeps a chain per job kind in memory. Once `max_supersede_delay` has passed since the chain's first stop,
-   the running job is left to end, noted in the history, and the chain starts afresh, so a flake that moves faster than it builds still lands
-   something.
-4. A deployment's running evaluation is stopped at once, and its `running` row in `evaluations` deleted. A Build, or an
-   automatic switch still building, is not stopped yet: `evaluation.superseding` keeps the new revision, the job and
-   the system it makes (its revision's `out_path`, else the target), and the deployment evaluates the new revision
-   beside the job (step 1 of the job state machine). Once that revision's evaluation for the deployment ends
-   (`settle_superseding`: its `evaluations` row, or for a revision not kept there the first evaluation that ended
-   since), the job is stopped only if the new system differs, subject to step 3's chain; when it is the same, or the evaluation failed, the job
-   runs to its end and the history says why. A later revision moves what the job waits for. The job's end, or its
-   having started its switch, clears the wait.
-5. Stop the job's run (`stop_superseded`); the job ends with a "Superseded by revision …" reason, which its owner
-   never reads as a failure. A job whose run is still starting, or ended before the stop reached it, is left alone. A stopped Build is kept as `evaluation.superseded_build` and starts
-   again at once, as its revision is already evaluated (step 3 of the job state machine); a stopped automatic switch is found due
-   again by the new evaluation. A Build whose system another deployment still targets (`evaluation.target` of a
-   sibling) runs on, as the build is shared.
-6. A cache's running check is stopped at once. Its Build or Build all is kept (`superseding` in the cache's memory)
-   and settled on each cycle (`Cache.settle_superseding`): once every deployment it serves has an ended evaluation of
-   the new revision, it is stopped only when none of the store paths it builds (its `system_builds` rows) is still any
-   deployment's target. It runs on when an evaluation failed, when a path it builds is named by no evaluation (one of
-   the cache's own targets), or when the cache's check evaluates the deployments it serves, since that check waits for
-   the build. A stopped build someone asked for starts again from the new revision; one an absence started (`revision`)
-   is left to the new revision's absences.
+1. **R2.** A deployment judges against its target revision (`target_revision`), a cache against the newest revision on
+   its flake's branch (`Store.latest_revision`). Nothing is judged without `cancel_superseded`, for a pinned deployment,
+   or for one that does not evaluate per revision.
+2. **Older.** A job is older than R2 (`stale`) when the revision it works on (`revision_of`: its `revision_id`, else
+   the `?rev=` its command is pinned at) is placed earlier on the branch or abandoned. A job following the branch's
+   head whose revision is not known yet, such as a cache's check before it has read the flake, is older when it started
+   before R2 was seen (`seen_epoch`).
+3. **Evaluations** (`evaluation_verdict`): a deployment's evaluation or a cache's check that is older is stopped at
+   once; a deployment's `running` row in `evaluations` is deleted and the target evaluated in the same cycle.
+4. **Builds and pushes** (`build_verdict`): the store paths a job makes are its `system_builds` rows (for a
+   deployment's Build of a system built before, the system its revision's evaluation names) or a push's `pushing`
+   cache entries. It runs on, the history saying why once (`Job #… runs on: …`), when the paths are not known, when a
+   running switch waits on it (`switch_wait.step_job_id`), when an evaluation of R2 failed, when a path is named by no
+   evaluation (a cache's own target), or while any deployment still targets a path. It waits, saying nothing, while the
+   target evaluation of any deployment needing a path (one whose evaluation names it, the deployment owning the Build,
+   the deployments a cache serves) is missing or running. Otherwise it is stopped.
+5. **Switches** (`switch_verdict`): only a switch an automatic switch or a fleet run started, still in its
+   `switch_wait` (building or waiting on the cache, its own run not started), is judged: it waits for the deployment's
+   target evaluation, runs on when that failed or names the system the switch takes, and is stopped otherwise. Its
+   build is then judged by step 4. A switch whose own run started, and every switch a person asked for, is never
+   stopped. While a switch waits, `align_target` leaves the stored target alone, so the build is checked against the
+   system the switch was started for.
+6. **Chains** (`chain_verdict`, `note_stopped`): a job a verdict stops is stopped only while its kind's chain for the
+   flake (`supersede_chains`) is younger than its owner's `max_supersede_delay`, counted from when the chain's first
+   stopped job started; a job starting that long after the last stop starts a chain afresh. The job judged once the
+   chain reached it runs to its end, noted in the history, and is kept as the chain's `kept_job_id` with its revision.
+   A kept Build, build-target or Build all makes its revision the target of every deployment with `auto_switch` whose
+   evaluation of it names a system the kept job builds, until the host runs that revision or a later one, the build
+   fails or the automatic switch to it fails (`landing_revision` in `deployment/targets.ts`); then the deployment
+   catches up with the newest.
+7. **Stopping** (`stop_superseded`, `end_superseded`): the run is stopped and the job ends `failed` with "Superseded by
+   revision …", naming the revision in `jobs.superseded_by_revision_id`; a job whose run is still starting, or ended
+   before the stop reached it, is left alone. A waiting switch is ended without a run to stop, its `switch_wait`
+   cleared. A stopped Build's `running` rows are deleted, and a stopped push's entries become `unknown`. Nothing starts
+   a stopped job again: the new revision's build and push absences start what it lacks. A fleet run counts a superseded
+   job's host as skipped, and an automatic switch that was superseded does not count as having run to its system.
+
+An evaluation runs beside a deployment's Build or waiting switch whenever an evaluation runs or the target revision's
+evaluation is absent (`Deployment.evaluates_beside`), whatever `cancel_superseded` says. A deployment whose cache's
+check evaluates for it (`cache` set, no pin) evaluates on its own while that cache runs anything but a check and its
+target lacks an evaluation (`DeploymentCore.evaluating_cache`), so a cache's build waiting on the new revision's
+evaluation never waits on the check it holds up.
 
 ## Push webhook
 
