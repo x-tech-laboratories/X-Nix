@@ -245,6 +245,12 @@ describe("the events", () => {
     for (const kind of ["check", "push", "build-target", "build-all"] as const) expect(end(job("fleet", kind), "fleet")).toEqual(["host-deploy"]);
   });
 
+  it("cycle every deployment building on a cache build's host when it ends, as the build held that host's build gate", () => {
+    const { job, end } = wired();
+    expect(end(job("fleet", "build-target", "far"), "fleet")).toEqual(["far-deploy", "host-deploy"]);
+    expect(end(job("fleet", "push", "far"), "fleet")).toEqual(["host-deploy"]);
+  });
+
   it("pass on a job that ended outside its owner's cycle once the owner, cycled for it, has written what it found", () => {
     const { store, job, poller } = wired();
     const eval_job = job("host-deploy", "eval");

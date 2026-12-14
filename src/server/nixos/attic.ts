@@ -5,15 +5,14 @@
 // Attic never stores them. A target named in `drop_pushed` is kept only in the cache: once a check finds it fully pushed,
 // its closure's path list is written beside its build root as `<link>.closure` and the root is removed, so garbage
 // collection frees the store, and later checks judge it by that list. Build and Push run one target and end by checking
-// it again, so its row shows the outcome as soon as they finish. Build all evaluates every target in one parallel pass of
-// nix-eval-jobs, as nix-fast-build does, starts each target's build as soon as its own evaluation ends, pushes it once
-// built, and ends by checking every target.
+// it again, so its row shows the outcome as soon as they finish. Build all runs one Build per target (see cache.ts); the
+// agent's single-run cache_build_all stays for servers from before that.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
 import { worse, type CacheSettings, type Status } from "../config.ts";
 import {
-  accepted_prefix, flake_report_name, nix_string, report_mark, type CacheBuildAllOperation, type CacheBuildOperation, type CacheCheckOperation, type CachePushOperation,
+  accepted_prefix, flake_report_name, nix_string, report_mark, type CacheBuildOperation, type CacheCheckOperation, type CachePushOperation,
   type CacheTarget, type CacheSettings as CacheSpec, type Operation, type TimedOperation,
 } from "../../shared/operations.ts";
 import { is_store_path, progress_args, timed } from "./commands.ts";
@@ -119,21 +118,6 @@ export function build_operation(settings: CacheSettings, name: string): TimedOpe
 export function push_operation(settings: CacheSettings, name: string, path: string): TimedOperation {
   const push: CachePushOperation = { kind: "cache_push", cache: spec(settings), target: target_of(settings, name), path };
   return timed(settings.build_timeout, push);
-}
-
-// One attribute set of every target's derivation, keyed t0, t1 and so on in the order of the targets.
-export function build_all_expression(settings: CacheSettings): string {
-  const entries = targets(settings).map(([name], index) => `t${index} = flake.${target_of(settings, name).attribute};`).join(" ");
-  return `let flake = builtins.getFlake ${nix_string(settings.flake)}; in { ${entries} }`;
-}
-
-// Evaluates and builds every target, then checks each, failing when any target did not build; stopped past `build_timeout`.
-export function build_all_operation(settings: CacheSettings): TimedOperation {
-  const build_all: CacheBuildAllOperation = {
-    kind: "cache_build_all", cache: building_spec(settings), targets: targets(settings).map(([name]) => target_of(settings, name)),
-    eval_jobs: settings.eval_jobs_bin, eval_workers: settings.eval_workers, expression: build_all_expression(settings),
-  };
-  return timed(settings.build_timeout, build_all);
 }
 
 // ── Reports ──────────────────────────────────────────────────────────────────

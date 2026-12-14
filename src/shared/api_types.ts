@@ -680,7 +680,10 @@ export interface CheckedFlake {
 export interface BuildAllOutcome {
   job_id: number;
   finished_epoch: number;
-  results: { name: string; result: string; seconds: number | null }[];
+  // How each target ended (ok, present, failed, push_failed, superseded, stopped or not_started; eval_failed and
+  // not_reported from a Build all an older server ran as one run), how long its Build took, and that Build's job,
+  // absent from a Build all run as one job.
+  results: { name: string; result: string; seconds: number | null; job_id?: number | null }[];
 }
 
 // What the last finished check found.

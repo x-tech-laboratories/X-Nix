@@ -29,13 +29,13 @@ Long jobs keep running if the X-Nix server or the agent restarts, and the page p
 
 A job that another job's end started remembers that job, so one chain shows why something ran. An update that changed
 the flake, or whose pull request merged, starts the evaluations and cache checks of everything naming it; a check that finds targets not built starts
-Build all (with `build_pending`) and a push retry (with `retry_push`); an automatic switch was started after the
-evaluation, check or Build all that first found the system it switches to; and a switch that builds on another host
-first starts that build. So "why did this host switch at 21:14?" reads back from the switch: the check that found its
+a build of each target (with `build_pending`) and a push retry (with `retry_push`); a cache's Build all starts one
+Build per target it lacks, each under it; an automatic switch was started after the evaluation, check or build that
+first found the system it switches to; and a switch that builds on another host first starts that build. So "why did this host switch at 21:14?" reads back from the switch: the check that found its
 new system, and the update before it.
 
 The Jobs page shows each chain as a tree: a job sits under the job that started it when the page shows both, oldest
-first, and can be folded away. A job whose parent the page does not show, such as a Build all whose check is hidden with
+first, and can be folded away. A job whose parent the page does not show, such as a push whose check is hidden with
 the evaluations, stays at the top with a link to it. Jobs a person, a schedule, a push or a fleet run started have no
 parent. When pruning deletes a parent, its children stop naming it.
 
@@ -83,7 +83,7 @@ an event to the history, and sends one notification to every channel under `noti
 ## Builds
 
 The Builds tab of the Jobs page lists every finished build, newest first, filtered by deployment or cache and target:
-a deployment's Build, a cache target's Build, and each target of a Build all. Each shows its result, how long it took,
+a deployment's Build and a cache target's Build, each of a Build all's among them. Each shows its result, how long it took,
 its store path, a link to its job and so its whole log, and the products it made.
 
 ![The build history](/assets/screenshots/builds.png)

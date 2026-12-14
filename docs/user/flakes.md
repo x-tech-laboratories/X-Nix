@@ -80,7 +80,7 @@ its checks fail, or it conflicts with the base branch, X-Nix closes it with a co
 once `interval` has passed, opening a new one. While a pull request is open, X-Nix looks at least once a minute. Once it
 merges, by GitHub's auto-merge or by a person, X-Nix reads the flake at once instead of waiting out `interval`, so every
 deployment evaluates and every cache naming the flake checks the merged lock straight away (a cache with
-`build_pending` then starts Build all). Those jobs are [chained](/user/jobs-and-builds/#chains-of-jobs) to the update
+`build_pending` then builds the targets it lacks). Those jobs are [chained](/user/jobs-and-builds/#chains-of-jobs) to the update
 that opened the pull request. One closed elsewhere without merging is noted and left alone. Each look asks GitHub's API
 a few times, well within an App's or a token's hourly allowance.
 

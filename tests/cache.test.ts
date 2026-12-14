@@ -4,8 +4,8 @@ import { AgentError, AgentPool } from "../src/server/agents/agent.ts";
 import { Cache } from "../src/server/cache.ts";
 import { parse_metrics, parse_storage, probe_cache_server, type Fetcher } from "../src/server/cache_server.ts";
 import { ConfigError, cache_settings, parse_config, type CacheSettings } from "../src/server/config.ts";
-import { build_all_expression, build_all_operation, build_operation, check_operation, parse_report, push_operation, report_mark, target_row } from "../src/server/nixos/attic.ts";
-import { command_marker_token, marker_token_of, type CacheStorageFacts, type ProgramsOperation, type CacheBuildAllOperation, type CacheBuildOperation, type CacheCheckOperation, type CachePushOperation } from "../src/shared/operations.ts";
+import { build_operation, check_operation, parse_report, push_operation, report_mark, target_row } from "../src/server/nixos/attic.ts";
+import { command_marker_token, marker_token_of, type CacheStorageFacts, type ProgramsOperation, type CacheBuildOperation, type CacheCheckOperation, type CachePushOperation } from "../src/shared/operations.ts";
 import { Store } from "../src/server/store.ts";
 import { announcement, clock, FakeAgent } from "./fake_agent.ts";
 import { defined } from "./helpers/defined.ts";
@@ -113,10 +113,10 @@ describe("check operation", () => {
 
 describe("build and push operations", () => {
   it("are stopped once they run past build_timeout", () => {
-    for (const operation of [build_operation(settings(), "Alpha"), push_operation(settings(), "Alpha", "/nix/store/x"), build_all_operation(settings())]) {
+    for (const operation of [build_operation(settings(), "Alpha"), push_operation(settings(), "Alpha", "/nix/store/x")]) {
       expect(operation).toMatchObject({ kind: "timed", seconds: 8 * 3600 });
     }
-    expect(build_all_operation(settings({ build_timeout: "1h" })).seconds).toBe(3600);
+    expect(build_operation(settings({ build_timeout: "1h" }), "Alpha").seconds).toBe(3600);
   });
 
   it("build from the latest flake, rooted under its link", () => {
@@ -141,43 +141,150 @@ describe("build and push operations", () => {
 // ── Build all ────────────────────────────────────────────────────────────────
 
 describe("build all", () => {
-  it("evaluates every target in one expression keyed by position", () => {
-    expect(build_all_expression(settings({ flake: 'github:o/f"x' }))).toBe(
-      'let flake = builtins.getFlake "github:o/f\\"x"; in { t0 = flake.nixosConfigurations."Alpha".config.system.build.toplevel; '
-      + 't1 = flake.nixosConfigurations."Beta".config.system.build.toplevel; t2 = flake.packages.aarch64-linux.kernel; }');
+  // The running Build of a target, as its operation names it.
+  const build_of = (harness: Harness, name: string) => harness.agent.long_runs.filter((run) => run.command.includes('"kind":"cache_build"') && run.command.includes(`"name":"${name}"`)).pop();
+  const messages = (harness: Harness) => harness.store.events("fleet").map((event) => event.message);
+
+  it("builds each target the cache lacks as a Build of its own, one at a time, so a failed target fails only itself", async () => {
+    const harness = make_cache();
+    await check(harness, built("Alpha", alpha, 1) + built("Beta", beta, 3, [beta]) + metadata);
+
+    const started = await harness.cache.build_all();
+    expect(started).toMatchObject({ ok: true, message: "Build all started" });
+    const parent = defined(started.job_id, "Build all");
+    expect(harness.store.job(parent)).toMatchObject({ kind: "build-all", state: "running", run_id: null, trigger: "manual" });
+    expect(harness.cache.running_job()?.id).toBe(parent);
+    expect(harness.cache.build_all_refusal()).toContain("already running");
+    // Alpha is in the cache already; Beta builds first, and kernel waits for the host.
+    expect(build_of(harness, "Alpha")).toBeUndefined();
+    expect(build_of(harness, "kernel")).toBeUndefined();
+    const beta_run = defined(build_of(harness, "Beta"), "Beta's Build");
+    const beta_job = defined(harness.store.child_jobs(parent)[0], "Beta's job");
+    expect(beta_job).toMatchObject({ kind: "build-target", parent_job_id: parent, trigger: "manual" });
+
+    harness.agent.end(beta_run, "error: builder failed\n", 1);
+    await harness.cache.cycle();
+    expect(harness.store.job(beta_job.id)?.state).toBe("failed");
+    expect(harness.store.job(parent)?.state).toBe("running");
+    const kernel_run = defined(build_of(harness, "kernel"), "kernel's Build");
+
+    harness.agent.end(kernel_run, built("kernel", kernel, 1), 0);
+    await harness.cache.cycle();
+
+    const ended = harness.store.job(parent)!;
+    expect(ended).toMatchObject({ state: "failed", error: "1 of 3 targets failed: Beta" });
+    expect(ended.output).toContain("Alpha: " + alpha + " is in the cache already, so it is not built again");
+    const children = harness.store.child_jobs(parent);
+    expect(children.map((child) => child.state)).toEqual(["failed", "succeeded"]);
+    expect(harness.cache.reading()?.build_all?.results).toEqual([
+      { name: "Alpha", result: "present", seconds: null, job_id: null },
+      { name: "Beta", result: "failed", seconds: 0, job_id: children[0]!.id },
+      { name: "kernel", result: "ok", seconds: 0, job_id: children[1]!.id },
+    ]);
+    expect(row(harness, "kernel").pushed).toBe("All 1");
+    expect(messages(harness)).toContain("Build all failed: 2 of 3 targets built (failed: Beta; built: kernel; in the cache already: Alpha)");
+    expect(harness.cache.running_job()).toBeNull();
+
+    // A later check keeps the last Build all.
+    await check(harness, built("Alpha", alpha, 1) + built("Beta", beta, 3) + metadata);
+    expect(harness.cache.reading()?.build_all?.job_id).toBe(parent);
   });
 
-  it("names nix-eval-jobs and every target in the order of the expression", () => {
-    const operation = (build_all_operation(settings({ eval_jobs_bin: "/bin/nix-eval-jobs" })).operation as CacheBuildAllOperation);
-    expect(operation).toMatchObject({ kind: "cache_build_all", eval_jobs: "/bin/nix-eval-jobs", eval_workers: 4 });
-    expect(operation.targets.map((target) => target.name)).toEqual(["Alpha", "Beta", "kernel"]);
-    expect(operation.expression).toBe(build_all_expression(settings()));
+  it("succeeds once every target is built or in the cache, and names a Build that built but could not push", async () => {
+    const harness = make_cache({ configurations: ["Alpha"], installables: {} });
+    const started = await harness.cache.build_all();
+    harness.agent.end(defined(build_of(harness, "Alpha"), "Alpha's Build"), built("Alpha", alpha, 1), 0);
+    await harness.cache.cycle();
+    expect(harness.store.job(started.job_id!)).toMatchObject({ state: "succeeded", error: null, progress: "1 of 1 targets built (built: Alpha)" });
+    expect(messages(harness)).toContain("Build all finished: 1 of 1 targets built (built: Alpha)");
+
+    // Alpha is in the cache now, so a second Build all skips it and succeeds at once.
+    const skipped = await harness.cache.build_all();
+    expect(harness.store.job(skipped.job_id!)?.state).toBe("succeeded");
+    expect(harness.cache.reading()?.build_all?.results[0]).toMatchObject({ name: "Alpha", result: "present" });
+
+    const pushing = make_cache({ configurations: ["Alpha"], installables: {} });
+    const again = await pushing.cache.build_all();
+    pushing.agent.end(defined(build_of(pushing, "Alpha"), "Alpha's Build"), built("Alpha", alpha, 1, [alpha]), 1);
+    await pushing.cache.cycle();
+    expect(pushing.cache.reading()?.build_all?.results[0]).toMatchObject({ name: "Alpha", result: "push_failed" });
+    expect(pushing.store.job(again.job_id!)?.state).toBe("failed");
   });
 
-  it("runs as one job and keeps each target's outcome", async () => {
+  it("builds side by side on each of the cache's hosts that is up, one target at a time on each", async () => {
+    const harness = make_cache({ host: ["orbit", "tide"] });
+    const orbit = new FakeAgent();
+    const tide = new FakeAgent();
+    harness.agents.add("orbit", orbit);
+    harness.agents.add("tide", tide);
+    const started = await harness.cache.build_all();
+    expect(orbit.long_runs.map((run) => run.command.includes('"name":"Alpha"'))).toEqual([true]);
+    expect(tide.long_runs.map((run) => run.command.includes('"name":"Beta"'))).toEqual([true]);
+    expect(harness.store.job(started.job_id!)?.progress).toBe("0 of 3 targets done; building Alpha, Beta; 1 to start");
+
+    orbit.end(orbit.long_runs[0]!, built("Alpha", alpha, 1), 0);
+    await harness.cache.cycle();
+    expect(orbit.long_runs.at(-1)?.command).toContain('"name":"kernel"');
+    expect(tide.long_runs).toHaveLength(1);
+  });
+
+  it("waits while another system builds on the host, and while another job builds the same store path", async () => {
+    const harness = make_cache({ configurations: ["Alpha"], installables: {} });
+    await check(harness, built("Alpha", alpha, 1, [alpha]) + metadata);
+    const other = harness.store.create_job({ deployment_id: "web", kind: "build", command: "{}", agent: "elsewhere", run_id: "web-build", trigger: "manual", started_epoch: clock.now });
+    harness.store.start_system_build(alpha, "elsewhere", null, other, clock.now);
+    const started = await harness.cache.build_all();
+    expect(build_of(harness, "Alpha")).toBeUndefined();
+    expect(harness.store.job(started.job_id!)?.progress).toBe("0 of 1 targets done; 1 to start");
+
+    harness.store.finish_job(other, "succeeded", 0, null, clock.now);
+    harness.store.set_cache_entry("fleet", alpha, "present", other, clock.now);
+    await harness.cache.cycle();
+    expect(harness.store.job(started.job_id!)).toMatchObject({ state: "succeeded" });
+    expect(harness.cache.reading()?.build_all?.results[0]).toMatchObject({ result: "present" });
+  });
+
+  it("records a Build that could not start as a failed child and goes on with the others", async () => {
+    const harness = make_cache({ configurations: ["Alpha"], installables: { kernel: "packages.aarch64-linux.kernel" } });
+    harness.agent.start_error = new AgentError("disk full");
+    const started = await harness.cache.build_all();
+    harness.agent.start_error = null;
+    const [failed] = harness.store.child_jobs(started.job_id!);
+    expect(failed).toMatchObject({ kind: "build-target", state: "failed", parent_job_id: started.job_id });
+    await harness.cache.cycle();
+    harness.agent.end(defined(build_of(harness, "kernel"), "kernel's Build"), built("kernel", kernel, 1), 0);
+    await harness.cache.cycle();
+    expect(harness.cache.reading()?.build_all?.results.map((result) => result.result)).toEqual(["failed", "ok"]);
+  });
+
+  it("stops its running Builds and starts no more when stopped, ending once they have", async () => {
+    const harness = make_cache();
+    const started = await harness.cache.build_all();
+    const parent = started.job_id!;
+    expect(await harness.cache.stop_before_start(999, "ada")).toBeNull();
+    expect(await harness.cache.stop_before_start(parent, "ada")).toMatchObject({ ok: true, job_id: parent });
+    expect(harness.store.job(parent)).toMatchObject({ state: "failed", error: "Stopped by ada: 0 of 3 targets built (stopped or not started: Alpha, Beta, kernel)" });
+    expect(harness.agent.long_runs).toHaveLength(1);
+    expect(harness.cache.reading()?.build_all?.results.map((result) => result.result)).toEqual(["stopped", "not_started", "not_started"]);
+  });
+
+  it("carries on a Build all an older server started as one run", async () => {
     const harness = make_cache();
     await check(harness, built("Alpha", alpha, 1, [alpha]) + built("Beta", beta, 3) + metadata);
-
-    expect(await harness.cache.build_all()).toMatchObject({ ok: true, message: "Build all started" });
-    expect(harness.cache.build_all_refusal()).toContain("already running");
-    harness.agent.end(harness.agent.last_run("nix-eval-jobs")!, `Alpha: ok\n${line("Alpha", "build", "ok")}${line("Alpha", "build_seconds", 42)}${built("Alpha", alpha, 1)}`
+    const job_id = harness.store.create_job({ deployment_id: "fleet", kind: "build-all", command: JSON.stringify({ kind: "cache_build_all" }), agent: null, run_id: "fleet-build-all", trigger: "manual", started_epoch: clock.now });
+    await harness.agent.start("fleet-build-all", { kind: "cache_build_all" } as never);
+    harness.agent.end(harness.agent.last_run("cache_build_all")!, `Alpha: ok\n${line("Alpha", "build", "ok")}${line("Alpha", "build_seconds", 42)}${built("Alpha", alpha, 1)}`
       + line("Beta", "error", "error: boom") + line("Beta", "build", "eval_failed"), 1);
     await harness.cache.cycle();
 
-    const reading = harness.cache.reading()!;
-    expect(reading.build_all?.results).toEqual([
+    expect(harness.store.job(job_id)?.state).toBe("failed");
+    expect(harness.cache.reading()?.build_all?.results).toEqual([
       { name: "Alpha", result: "ok", seconds: 42 },
       { name: "Beta", result: "eval_failed", seconds: null },
       { name: "kernel", result: "not_reported", seconds: null },
     ]);
-    expect(row(harness, "Alpha").pushed).toBe("All 1");
     expect(row(harness, "Beta").status).toBe("failed");
-    expect(harness.store.events("fleet").map((event) => event.message)).toContain("Build all failed: 1 of 3 targets built; Exited with status 1");
-    expect(harness.store.builds({ owner_id: "fleet" }).map((build) => [build.target, build.succeeded, build.store_path])).toEqual([["Beta", false, null], ["Alpha", true, alpha]]);
-
-    // A later check keeps the last Build all.
-    await check(harness, built("Alpha", alpha, 1) + built("Beta", beta, 3) + metadata);
-    expect(harness.cache.reading()?.build_all?.job_id).toBe(reading.build_all?.job_id);
+    expect(messages(harness)).toContain("Build all failed: 1 of 3 targets built; Exited with status 1");
   });
 });
 

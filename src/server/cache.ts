@@ -4,8 +4,14 @@
 // server; later cycles poll it every `job_poll`, and the finished run's whole output becomes the new reading. While it
 // runs the previous reading stands. A target whose evaluation fails is failed; one not yet built, or not fully pushed,
 // is `pending_status`. Each target can also be built or pushed by hand, one job at a time, and the job's own check of
-// that target updates its row once it ends; a push of a target not built here builds it, and the build pushes it. Build all builds every target in one job, keeping how each one's build ended,
-// and with `build_at` runs daily in place of that cycle's check.
+// that target updates its row once it ends; a push of a target not built here builds it, and the build pushes it.
+//
+// Build all, and with `build_at` the daily Build all in place of that cycle's check, is a job with no run of its own
+// whose children are one Build per target, each linked to it by parent_job_id: a target the cache holds already is
+// skipped, and the others are built one at a time on each of the cache's hosts (the build gate allows one system build
+// per host), so a failing target fails only its own Build. It ends once every target is built, skipped or failed,
+// failed when any failed, and keeps how each one ended (see step_build_all). A newer revision supersedes its children
+// one by one as it does any Build; stopping it stops its running children and starts no more.
 //
 // Every check, build and push also writes what it found per store path: the cache's entries (present or absent) and
 // the systems found built in its host's store (see store_paths.ts). From them the cache resolves its absences, one job
@@ -26,7 +32,7 @@ import {
 } from "./cache_server.ts";
 import { level_of_status, type CacheSettings } from "./config.ts";
 import {
-  build_all_operation, build_operation, check_operation, parse_report, push_operation, report_mark, rows_status, target_row, targets, type Report, type TargetRow,
+  build_operation, check_operation, parse_report, push_operation, report_mark, rows_status, target_row, targets, type Report, type TargetRow,
 } from "./nixos/attic.ts";
 import { command_marker_token, innermost, type Operation } from "../shared/operations.ts";
 import { parse_metadata } from "./nixos/flake.ts";
@@ -35,8 +41,8 @@ import { sighting_of } from "./revisions.ts";
 import { fleet_frozen } from "./fleet_freeze.ts";
 import { due_slot } from "./schedule.ts";
 import { build_translation, tend_build } from "./live_builds.ts";
-import { build_verdict, evaluation_verdict, settle_verdict, stop_superseded, type Settling, type Superseding } from "./supersede.ts";
-import { follow_job, launch_job, type Launched } from "./runs.ts";
+import { build_verdict, evaluation_verdict, settle_verdict, stop_superseded, superseded_prefix, type Settling, type Superseding } from "./supersede.ts";
+import { follow_job, launch_job, record_failed_job, stop_job, type Launched } from "./runs.ts";
 import { clip, last_output_line } from "../shared/text.ts";
 import type { Job, JobKind, JobWithOutput, Store } from "./store.ts";
 import { build_host_gate } from "./deployment/build_gate.ts";
@@ -93,10 +99,23 @@ const action_words: Record<CacheActionId, string> = { build: "Build", push: "Pus
 // server's storage failed.
 interface CacheMemory {
   scheduled_build?: number;
+  // The running Build all, kept so a restart of the server carries it on.
+  build_all?: BuildAllMemory;
   storage_error?: string | null;
   // When the last check started, from which `interval` counts to the next one.
   check_epoch?: number;
 }
+
+// What a running Build all keeps between cycles: its job, each target it skipped because the cache held its store path
+// already, and who stopped it, after which it starts no more children.
+interface BuildAllMemory {
+  job_id: number;
+  skipped: Record<string, string>;
+  stopped_by: string | null;
+}
+
+// How each target of a Build all ended, as its page shows it: built, skipped as the cache held it, or why not.
+export type BuildAllResult = "ok" | "present" | "failed" | "push_failed" | "superseded" | "stopped" | "not_started";
 
 // ── Cache ────────────────────────────────────────────────────────────────────
 
@@ -140,8 +159,16 @@ export class Cache {
     return this.store.cache_server_reading<CacheServerReading>(this.id);
   }
 
+  // The cache's running job: a running Build all before any of the Builds it started, else the newest.
   running_job(): Job | null {
-    return this.store.running_job(this.id, cache_job_kinds);
+    return this.store.running_job(this.id, ["build-all"]) ?? this.store.running_job(this.id, cache_job_kinds);
+  }
+
+  // The running Build all that builds through Builds of its own, as one with no run of its own does; one an older
+  // server started as a single run is followed as that run.
+  private running_parent(): Job | null {
+    const job = this.store.running_job(this.id, ["build-all"]);
+    return job !== null && job.run_id === null ? job : null;
   }
 
   // The host that runs the cache's next job: its most preferred host that is up, or that can be woken when waking is allowed.
@@ -227,6 +254,11 @@ export class Cache {
   cycle(options: { force_eval?: boolean } = {}): Promise<void> {
     return this.serial(async () => {
       await this.supersede_jobs();
+      const parent = this.running_parent();
+      if (parent !== null) {
+        await Promise.all([this.step_build_all(parent), this.probe_server()]);
+        return;
+      }
       const running = this.running_job();
       const slot = running === null ? this.build_due() : null;
       const asked = options.force_eval === true;
@@ -264,15 +296,10 @@ export class Cache {
       this.store.add_event(this.id, this.now(), "info", `Scheduled Build all skipped: ${frozen}`);
       return;
     }
-    const launched = await this.launch("build-all", build_all_operation(this.settings), "schedule");
-    // A host that never answered started nothing, so a later cycle may try again.
-    if (launched.unreachable) {
-      this.store.add_event(this.id, this.now(), "warning", `Could not start the scheduled Build all: ${launched.error}`);
-      return;
-    }
     this.remember({ scheduled_build: slot });
-    if (launched.job_id === null) this.store.add_event(this.id, this.now(), "error", `Could not start the scheduled Build all: ${launched.error}`);
-    else this.store.add_event(this.id, this.now(), "info", "Scheduled Build all started");
+    const job_id = this.start_build_all("schedule");
+    this.store.add_event(this.id, this.now(), "info", "Scheduled Build all started");
+    await this.step_build_all(this.store.job(job_id)!);
   }
 
   // Saves what the cache server's endpoints and storage answered, noting a change of their status once one was known.
@@ -381,9 +408,9 @@ export class Cache {
     else this.store.add_event(this.id, this.now(), "error", `${what} failed: ${finished.error}`);
     const previous = this.reading();
     learn_from_report(this.store, this.settings, finished, job_host(finished, this.agents.own_host), report, this.now());
-    if (name !== undefined && previous !== null) {
-      const rows = previous.rows.map((row) => (report.targets.has(row.name) ? target_row(this.settings, row.name, report.targets.get(row.name), job.agent) : row));
-      this.save_rows(rows, previous.revision, [], previous.build_all ?? null, previous.flake ?? null, job.id);
+    if (name !== undefined) {
+      const rows = this.current_rows().map((row) => (report.targets.has(row.name) ? target_row(this.settings, row.name, report.targets.get(row.name), job.agent) : row));
+      this.save_rows(rows, previous?.revision ?? null, [], previous?.build_all ?? null, previous?.flake ?? null, job.id);
     }
     await this.resolve_absences(job.id);
   }
@@ -485,7 +512,14 @@ export class Cache {
     await Promise.all([this.probe_server(), this.launch_check()]);
   }
 
-  // Updates every row Build all reported on, keeps how each target's build ended, and records each in the build history.
+  // The last reading's row of every tracked target, one never checked as not checked.
+  private current_rows(): TargetRow[] {
+    const previous = this.reading()?.rows ?? [];
+    return targets(this.settings).map(([name]) => previous.find((row) => row.name === name) ?? target_row(this.settings, name, undefined));
+  }
+
+  // Updates every row a Build all an older server started as one run reported on, keeps how each target's build ended,
+  // and records each in the build history.
   private async finish_build_all(job: JobWithOutput, report: Report): Promise<void> {
     const results = targets(this.settings).map(([name]) => {
       const facts = report.targets.get(name);
@@ -563,18 +597,33 @@ export class Cache {
     });
   }
 
-  // Evaluates every target in one pass and builds each as soon as it is evaluated, pushing it when there is a push_command.
-  build_all(): Promise<CacheActionOutcome> {
+  // Starts Build all: a Build of each target the cache lacks, one at a time on each of its hosts, under one job.
+  build_all(trigger = "manual"): Promise<CacheActionOutcome> {
     return this.serial(async () => {
       const refusal = this.build_all_refusal();
       if (refusal !== null) return { ok: false, message: refusal, job_id: null };
-      const launched = await this.launch("build-all", build_all_operation(this.settings));
-      if (launched.job_id === null) {
-        this.store.add_event(this.id, this.now(), "error", `Could not start Build all: ${launched.error}`);
-        return { ok: false, message: `Could not start Build all: ${launched.error}`, job_id: null };
-      }
+      const job_id = this.start_build_all(trigger);
       this.store.add_event(this.id, this.now(), "info", "Build all started");
-      return { ok: true, message: "Build all started", job_id: launched.job_id };
+      await this.step_build_all(this.store.job(job_id)!);
+      return { ok: true, message: "Build all started", job_id };
+    });
+  }
+
+  // Stops a running Build all: its running Builds are stopped, no more start, and it ends once they have. Null for any
+  // other job, which is stopped as usual.
+  stop_before_start(job_id: number, by: string): Promise<{ ok: boolean; message: string; job_id: number } | null> {
+    return this.serial(async () => {
+      const parent = this.running_parent();
+      if (parent?.id !== job_id) return null;
+      const memory = this.build_all_memory(parent);
+      this.remember({ build_all: { ...memory, stopped_by: by } });
+      this.store.append_output(parent.id, `${by} stopped Build all; its running Builds are stopped and no more start\n`);
+      this.store.add_event(this.id, this.now(), "warning", `${by} stopped Build all #${parent.id}`);
+      for (const child of this.store.child_jobs(parent.id)) {
+        if (child.state === "running") await stop_job(this.store, this.agents, child.id, by, this.now);
+      }
+      await this.step_build_all(parent);
+      return { ok: true, message: `Stopping Build all #${parent.id}: its running Builds are stopped and no more start`, job_id };
     });
   }
 
@@ -600,16 +649,24 @@ export class Cache {
   // that revision's evaluations of the deployments needing what it makes have ended, and stopped only when none of its
   // store paths is still any deployment's target. A stopped build is not started again: the deployments' build absences
   // and the cache's own build and push absences build and push what the new revision lacks.
+  // Each running job with a run of its own is judged alone, so each Build of a Build all is kept or stopped by its own
+  // store path, while the Build all goes on with the others.
   private async supersede_jobs(): Promise<void> {
     const flake_id = this.settings.flake_id;
-    const job = this.running_job();
-    if (!this.settings.cancel_superseded || flake_id === null || job === null || job.kind === "collect") return;
-    for (const id of this.superseding_noted.keys()) if (id !== job.id) this.superseding_noted.delete(id);
+    if (!this.settings.cancel_superseded || flake_id === null) return;
+    const jobs = this.store.all_running_jobs(this.id).filter((job) => job.run_id !== null && job.kind !== "collect");
+    const running = new Set(jobs.map((job) => job.id));
+    for (const id of this.superseding_noted.keys()) if (!running.has(id)) this.superseding_noted.delete(id);
     const target = this.store.latest_revision(flake_id);
     if (target === null) return;
     const deployments = this.deployments();
     const s: Superseding = { store: this.store, flake_id, target, deployments };
     const settling: Settling = { store: this.store, flake_id, max_delay: this.settings.max_supersede_delay, now: this.now(), noted: this.superseding_noted };
+    for (const job of jobs) await this.supersede_job(s, settling, job);
+  }
+
+  private async supersede_job(s: Superseding, settling: Settling, job: Job): Promise<void> {
+    const deployments = s.deployments;
     if (job.kind === "check") {
       await settle_verdict(settling, job, evaluation_verdict(s, job), (by) => stop_superseded(this.store, this.agents, job, by, this.now));
       return;
@@ -635,16 +692,168 @@ export class Cache {
     // A check names the revision it reads once it has read it; a collection works on no revision.
     const revision_id = kind === "check" || kind === "collect" ? null : this.checked_revision_id();
     const launched = await launch_job(this.store, this.agents, this.now, { owner: this.id, kind, noun, agent, operation, trigger, wake, parent_job_id, revision_id });
-    if (launched.job_id !== null && (kind === "build-target" || kind === "build-all")) this.note_builds(launched.job_id, kind, operation, agent);
+    if (launched.job_id !== null && kind === "build-target") this.note_builds(launched.job_id, operation, agent);
     return launched;
   }
 
-  // Notes in system_builds the store paths a build starts building on its host, as the last check named them.
-  private note_builds(job_id: number, kind: JobKind, operation: Operation, agent: string | null): void {
-    const name = (innermost(operation) as { target?: { name?: string } }).target?.name;
-    const rows = (this.reading()?.rows ?? []).filter((row) => row.target !== null && (kind === "build-all" || row.name === name));
+  // Notes in system_builds the store path a build starts building on its host, as the last check named it.
+  private note_builds(job_id: number, operation: Operation, agent: string | null): void {
+    const name = target_name(operation);
+    const rows = (this.reading()?.rows ?? []).filter((row) => row.target !== null && row.name === name);
     note_builds_started(this.store, job_id, agent ?? this.agents.own_host, rows.map((row) => ({ out_path: row.target! })), this.now());
   }
+
+  // The store path a target builds, as far as the cache knows: the target system of a deployment it serves that names
+  // it, once evaluated, else what its last check named.
+  private known_path(name: string): string | null {
+    for (const d of this.deployments()) {
+      if (d.attribute() !== name || !serving_caches(d).includes(this)) continue;
+      const row = target_system(d);
+      if (row !== null) return row.out_path;
+    }
+    return this.reading()?.rows.find((row) => row.name === name)?.target ?? null;
+  }
+
+  // ── Build all ────────────────────────────────────────────────────────────
+
+  // Keeps a Build all as a job with no run of its own, which its Builds name as their parent, answering its id.
+  private start_build_all(trigger: string): number {
+    const names = targets(this.settings).map(([name]) => name);
+    const job_id = this.store.create_job({
+      deployment_id: this.id, kind: "build-all", command: JSON.stringify({ kind: "build_all", cache: this.id, targets: names }), agent: null, run_id: null, trigger,
+      started_epoch: this.now(), revision_id: this.checked_revision_id(),
+    });
+    this.remember({ build_all: { job_id, skipped: {}, stopped_by: null } });
+    this.store.append_output(job_id, `Build all of ${names.length} ${names.length === 1 ? "target" : "targets"}: each is built by a Build of its own, one at a time on each host\n`);
+    return job_id;
+  }
+
+  // What the running Build all remembers, a fresh memory for one the cache has none of.
+  private build_all_memory(parent: Job): BuildAllMemory {
+    const memory = this.remembered().build_all;
+    return memory?.job_id === parent.id ? { ...memory, stopped_by: memory.stopped_by ?? null } : { job_id: parent.id, skipped: {}, stopped_by: null };
+  }
+
+  // Takes a Build all one step: follows its running Builds, skips each target the cache holds already, starts the next
+  // target's Build on each host that builds nothing else, and ends it once every target is built, skipped or failed.
+  private async step_build_all(parent: Job): Promise<void> {
+    for (const child of this.store.child_jobs(parent.id)) {
+      if (child.state === "running" && child.run_id !== null) await this.poll_job(child);
+    }
+    const memory = this.build_all_memory(parent);
+    const children = this.store.child_jobs(parent.id);
+    const started = new Set(children.flatMap((child) => target_name_of(child) ?? []));
+    if (memory.stopped_by === null) {
+      const pending = targets(this.settings).map(([name]) => name).filter((name) => !started.has(name) && memory.skipped[name] === undefined).filter((name) => {
+        const path = this.known_path(name);
+        if (path === null || this.store.cache_entry(this.id, path)?.state !== "present") return true;
+        memory.skipped[name] = path;
+        this.store.append_output(parent.id, `${name}: ${path} is in the cache already, so it is not built again\n`);
+        return false;
+      });
+      this.remember({ build_all: memory });
+      await this.start_children(parent, pending, children);
+    }
+    const after = this.store.child_jobs(parent.id);
+    const running = after.filter((child) => child.state === "running");
+    const left = targets(this.settings).filter(([name]) => memory.skipped[name] === undefined && !after.some((child) => target_name_of(child) === name)).length;
+    if (running.length === 0 && (left === 0 || memory.stopped_by !== null)) return this.finish_parent(parent, memory);
+    const done = targets(this.settings).length - left - running.length;
+    const building = running.map((child) => target_name_of(child) ?? `#${child.id}`).join(", ");
+    this.store.set_progress(parent.id, `${done} of ${targets(this.settings).length} targets done${building === "" ? "" : `; building ${building}`}${left > 0 ? `; ${left} to start` : ""}`);
+  }
+
+  // Starts the next pending targets' Builds: one on each of the cache's hosts that is up and builds no other system,
+  // or, with none up, on the host the cache would wake. A target another job builds already waits for it to end.
+  private async start_children(parent: Job, pending: string[], children: Job[]): Promise<void> {
+    const ranked: (string | null)[] = this.settings.hosts.length === 0 ? [null] : this.settings.hosts;
+    const up = ranked.filter((host) => this.agents.connected(host));
+    const hosts = up.length > 0 ? up : [this.host()];
+    const queue = pending.filter((name) => {
+      const path = this.known_path(name);
+      return path === null || running_build_of(this.store, path) === null;
+    });
+    for (const agent of hosts) {
+      const host = agent ?? this.agents.own_host;
+      if (queue.length === 0) return;
+      if (children.some((child) => child.state === "running" && (child.agent ?? this.agents.own_host) === host)) continue;
+      if (build_host_gate.blocker(this.store, host, this.agents.own_host) !== null) continue;
+      const name = queue.shift()!;
+      const operation = build_operation(this.settings, name);
+      const launched = await build_host_gate.hold(host, () => this.launch("build-target", operation, parent.trigger, agent, parent.id));
+      // A host that never answered started nothing, so a later step tries again.
+      if (launched.unreachable) continue;
+      if (launched.job_id === null) {
+        record_failed_job(this.store, this.now, {
+          owner: this.id, kind: "build-target", noun: `build of ${name}`, agent, operation, trigger: parent.trigger, parent_job_id: parent.id, revision_id: this.checked_revision_id(),
+        }, launched.error);
+        this.store.append_output(parent.id, `${name}: could not start its Build: ${launched.error}\n`);
+        continue;
+      }
+      this.store.append_output(parent.id, `${name}: Build #${launched.job_id} started on ${host}\n`);
+    }
+  }
+
+  // Ends a Build all once its Builds have: succeeded when every target was built or skipped, else failed naming the
+  // targets that were not; keeps how each ended for the cache's page, then resolves what the cache still lacks.
+  private async finish_parent(parent: Job, memory: BuildAllMemory): Promise<void> {
+    const children = this.store.child_jobs(parent.id);
+    const results = targets(this.settings).map(([name]) => {
+      const child = children.findLast((candidate) => target_name_of(candidate) === name) ?? null;
+      const skipped = memory.skipped[name] !== undefined;
+      const seconds = child?.finished_epoch == null ? null : child.finished_epoch - child.started_epoch;
+      return { name, result: skipped ? "present" : child_result(this.store, child, memory.stopped_by !== null), seconds, job_id: child?.id ?? null };
+    });
+    const named = (words: BuildAllResult[]) => results.filter((result) => words.includes(result.result as BuildAllResult)).map((result) => result.name);
+    const failed = named(["failed", "push_failed"]);
+    const built = named(["ok"]);
+    const parts = [
+      failed.length === 0 ? null : `failed: ${failed.join(", ")}`, built.length === 0 ? null : `built: ${built.join(", ")}`,
+      named(["present"]).length === 0 ? null : `in the cache already: ${named(["present"]).join(", ")}`,
+      named(["superseded"]).length === 0 ? null : `superseded: ${named(["superseded"]).join(", ")}`,
+      named(["stopped", "not_started"]).length === 0 ? null : `stopped or not started: ${named(["stopped", "not_started"]).join(", ")}`,
+    ].filter((part) => part !== null);
+    const summary = `${built.length + named(["present"]).length} of ${results.length} targets built${parts.length === 0 ? "" : ` (${parts.join("; ")})`}`;
+    const ok = memory.stopped_by === null && failed.length === 0 && named(["stopped", "not_started"]).length === 0;
+    const error = ok ? null : memory.stopped_by !== null ? `Stopped by ${memory.stopped_by}: ${summary}` : `${failed.length} of ${results.length} targets failed: ${failed.join(", ")}`;
+    this.store.append_output(parent.id, `${summary}\n`);
+    this.store.set_progress(parent.id, summary);
+    this.store.finish_job(parent.id, ok ? "succeeded" : "failed", null, error, this.now());
+    if (ok) this.store.add_event(this.id, this.now(), "info", `Build all finished: ${summary}`);
+    else this.store.add_event(this.id, this.now(), "error", `Build all failed: ${summary}`);
+    const previous = this.reading();
+    this.save_rows(this.current_rows(), previous?.revision ?? null, [], { job_id: parent.id, finished_epoch: this.now(), results }, previous?.flake ?? null, parent.id);
+    this.remember({ build_all: undefined });
+    await this.resolve_absences(parent.id);
+  }
+}
+
+// ── Build all's children ─────────────────────────────────────────────────────
+
+// The target a cache's Build or Push operation names, or null for any other.
+function target_name(operation: Operation): string | null {
+  return (innermost(operation) as { target?: { name?: unknown } }).target?.name as string | undefined ?? null;
+}
+
+// The target a job of a cache builds or pushes, read from its operation.
+function target_name_of(job: Job): string | null {
+  try {
+    return target_name(JSON.parse(job.command) as Operation);
+  } catch {
+    // A command that is not an operation's JSON names no target.
+    return null;
+  }
+}
+
+// How one target's Build under a Build all ended; a Build all stopped by a person counts every other failure as stopped.
+function child_result(store: Store, child: Job | null, stopped: boolean): BuildAllResult {
+  if (child === null) return "not_started";
+  if (child.state === "succeeded") return "ok";
+  if (child.error?.startsWith(superseded_prefix) === true) return "superseded";
+  if (stopped || child.error?.startsWith("Stopped") === true) return "stopped";
+  const report = parse_report(store.job(child.id)?.output ?? "", command_marker_token(child.command));
+  const facts = report.targets.get(target_name_of(child) ?? "");
+  return facts?.built === "1" ? "push_failed" : "failed";
 }
 
 // ── Collection ───────────────────────────────────────────────────────────────

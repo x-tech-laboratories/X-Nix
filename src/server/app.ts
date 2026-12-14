@@ -664,7 +664,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   serve(app, "build_all_targets", async (request, reply) => {
     const cache = find_cache(request.params.id, reply);
     if (cache === null) return reply;
-    const outcome = await cache.build_all();
+    const outcome = await cache.build_all(started_by(request.viewer));
     if (outcome.ok) poller.soon(cache);
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
   });
@@ -796,7 +796,8 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   // Stops a running job's processes on its host; its owner finishes it as stopped on its next cycle.
   serve(app, "stop_job", async (request, reply) => {
     const { id } = request.params;
-    const owner = poller.deployments.get(store.job(id)?.deployment_id ?? "");
+    const owner_id = store.job(id)?.deployment_id ?? "";
+    const owner = poller.deployments.get(owner_id) ?? poller.caches.get(owner_id);
     const held = await owner?.stop_before_start(id, started_by(request.viewer));
     if (held != null) return held;
     if (options.agents === undefined) return reply.code(503).send({ error: "No agents to stop the job through" });

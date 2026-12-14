@@ -904,6 +904,21 @@ describe("/api/caches", () => {
     expect((await inject("GET", "/api/caches/nope")).statusCode).toBe(404);
   });
 
+  it("starts Build all as a job of Builds, and stops it through the job's stop", async () => {
+    const harness = make_deployment();
+    const cache = new Cache(cache_settings({ id: "fleet", cache_url: "https://cache.example/fleet", configurations: ["Alpha", "Beta"] }), { store: harness.store, agents: harness.agents, now: () => clock.now });
+    const { inject } = await start_app(harness, [cache]);
+
+    const started = await inject("POST", "/api/caches/fleet/build-all");
+    expect(started.statusCode).toBe(200);
+    const parent = defined(started.json<{ job_id: number }>().job_id);
+    expect(harness.store.child_jobs(parent).map((child) => child.kind)).toEqual(["build-target"]);
+
+    const stopped = await inject("POST", `/api/jobs/${parent}/stop`);
+    expect(stopped.json()).toMatchObject({ ok: true, job_id: parent });
+    expect(harness.store.job(parent)?.state).toBe("failed");
+  });
+
   it("starts a cache's gc_unit with Collect now, refusing one without it", async () => {
     const harness = make_deployment();
     const values = { cache_url: "https://cache.example/fleet", configurations: ["Alpha"], info_url: false };

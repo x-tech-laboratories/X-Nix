@@ -158,3 +158,24 @@ a parent listed only for the jobs under it is dimmed. A tree comes where its new
 **Why.** A job's place in its chain is what says why it ran; a build shown at the top with "from job N" hides that it
 came from a check. Since revisions drive the work, evaluations and checks run once per revision rather than every hour,
 so they no longer crowd out the other jobs.
+## Build all is a parent of one Build per target
+
+Decided 2026-12-14 (the user's choice). Replaces Build all as one job that evaluated every target with nix-eval-jobs and
+built them side by side, which failed as a whole when any target failed.
+
+A cache's Build all, a person's or the daily one at `build_at`, is a job with no run of its own whose children are one
+Build per target, each a job of its own linked by `parent_job_id` with its own output, build history, store-path
+builds and push. A target the cache already holds is skipped. The rest are built one at a time on each of the cache's
+hosts, under the same rule that lets one system build run on a host at a time. A failing target fails only its own
+Build; Build all ends failed, naming the targets that failed, only once every other target has been built. A newer
+revision judges each Build by its own store path, never the Build all, and stopping the Build all stops its Builds.
+
+**Why.** One failing configuration hid every other target's result and left the cache without systems that built fine.
+Per-target jobs show each target's log, outcome and duration on its own, reuse the Build a person starts by hand, and
+fit the per-store-path model the cache's absences already follow. One build per host at a time keeps a host from
+running out of memory, which building every system at once did.
+
+**Ruled out.** Keeping nix-eval-jobs and reporting per target from the one run, which still stops every target when
+the run is stopped or superseded and cannot spread targets over several hosts. Running every target at once, which
+runs a host out of memory. A setting for how many Builds run at once per host, which can come later if one at a time
+proves too slow.

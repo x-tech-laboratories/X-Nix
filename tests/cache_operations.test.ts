@@ -10,9 +10,19 @@ import { describe, expect, it } from "vitest";
 import { cache_build, cache_build_all, cache_check, cache_push, nix_store } from "../src/agent/operations/cache.ts";
 import { announce_marker_token, type Context, type ProgramResult, type RunProgram, type StreamUse } from "../src/agent/programs.ts";
 import { cache_settings, type CacheSettings } from "../src/server/config.ts";
-import { build_all_operation, build_operation, check_operation, parse_report, push_operation } from "../src/server/nixos/attic.ts";
-import { pushed_folder_variable } from "../src/shared/operations.ts";
+import { build_operation, check_operation, parse_report, push_operation } from "../src/server/nixos/attic.ts";
+import { nix_string, pushed_folder_variable } from "../src/shared/operations.ts";
 import type { CacheBuildAllOperation, CacheBuildOperation, CacheCheckOperation, CachePushOperation, CacheSettings as CacheSpec } from "../src/shared/operations.ts";
+
+// The single-run Build all a server from before Build all's per-target Builds sends, which the agent still runs: every
+// target evaluated in one expression keyed t0, t1 and so on, with the spec a Build of one target has.
+function build_all_operation(settings: CacheSettings): { operation: CacheBuildAllOperation } {
+  const check = (check_operation(settings) as { operation: CacheCheckOperation }).operation;
+  const cache = (build_operation(settings, check.targets[0]!.name) as { operation: CacheBuildOperation }).operation.cache;
+  const entries = check.targets.map((target, index) => `t${index} = flake.${target.attribute};`).join(" ");
+  const expression = `let flake = builtins.getFlake ${nix_string(settings.flake)}; in { ${entries} }`;
+  return { operation: { kind: "cache_build_all", cache, targets: check.targets, eval_jobs: settings.eval_jobs_bin, eval_workers: settings.eval_workers, expression } };
+}
 
 const alpha = `/nix/store/${"a".repeat(32)}-nixos-system-Alpha`;
 const beta = `/nix/store/${"b".repeat(32)}-nixos-system-Beta`;

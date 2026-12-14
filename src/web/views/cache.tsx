@@ -343,13 +343,14 @@ function Details({ cache }: { cache: Cache }) {
   return <Facts rows={rows} layout="rows" />;
 }
 
-const build_all_words: Record<string, [text: string, tone: "good" | "bad" | "warn"]> = {
-  ok: ["Built", "good"], failed: ["Build failed", "bad"], push_failed: ["Push failed", "bad"], eval_failed: ["Evaluation failed", "bad"], not_reported: ["Not reported", "warn"],
+const build_all_words: Record<string, [text: string, tone: "good" | "bad" | "warn" | "none"]> = {
+  ok: ["Built", "good"], present: ["Already in the cache", "good"], failed: ["Build failed", "bad"], push_failed: ["Push failed", "bad"], eval_failed: ["Evaluation failed", "bad"],
+  not_reported: ["Not reported", "warn"], superseded: ["Superseded", "none"], stopped: ["Stopped", "warn"], not_started: ["Not started", "warn"],
 };
 
 type BuildAllResult = BuildAllOutcome["results"][number];
 
-// How the last Build all ended for each target.
+// How the last Build all ended for each target, each linking to its own Build.
 function BuildAllSection({ outcome }: { outcome: BuildAllOutcome }) {
   return (
     <Section title={<span>Last build all <a className="small" href={link(["jobs", String(outcome.job_id)])}>job #{outcome.job_id}</a></span>}>
@@ -360,6 +361,7 @@ function BuildAllSection({ outcome }: { outcome: BuildAllOutcome }) {
           return <Badge tone={tone}>{text}</Badge>;
         } },
         { label: "Took", cell: (result) => (result.seconds === null ? "—" : duration(result.seconds)) },
+        { label: "Build", cell: (result) => (result.job_id == null ? "—" : <a href={link(["jobs", String(result.job_id)])}>job #{result.job_id}</a>) },
       ]} />
     </Section>
   );

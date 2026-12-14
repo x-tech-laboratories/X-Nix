@@ -241,7 +241,7 @@ export const nix_api = route_table({
   get_cache: { route: "GET /api/caches/:id", description: "Shows one binary cache with each target and whether it is built and pushed.", params: [cache] },
   list_cache_events: { route: "GET /api/caches/:id/events", description: "Lists the history of one cache, newest first.", params: [cache] },
   refresh_cache: { route: "POST /api/caches/:id/refresh", description: "Checks every target of a cache again now, and answers with the cache.", params: [cache] },
-  build_all_targets: { route: "POST /api/caches/:id/build-all", description: "Builds every target of a cache in one job and pushes them.", params: [cache] },
+  build_all_targets: { route: "POST /api/caches/:id/build-all", description: "Builds every target of a cache the cache lacks, each as a Build of its own under one Build all job, and pushes them.", params: [cache] },
   collect_cache: {
     route: "POST /api/caches/:id/collect",
     description: "Starts the garbage collection unit of a cache's server, its gc_unit, on the cache's first host in one job.",

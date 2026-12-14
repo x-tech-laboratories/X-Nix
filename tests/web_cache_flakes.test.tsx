@@ -66,7 +66,10 @@ describe("one cache", () => {
           row("orbit"),
           row("tide", { pushed_ok: false, built: false, missing_count: 2, missing: ["/nix/store/m1", "/nix/store/m2"], status: "warning", summary: "Not built" }),
           row("gone", { built: null, pushed_ok: false, target: null }),
-        ], { build_all: { job_id: 50, finished_epoch: now - 600, results: [{ name: "orbit", result: "ok", seconds: 90 }, { name: "tide", result: "eval_failed", seconds: null }, { name: "x", result: "odd", seconds: 1 }] } }),
+        ], { build_all: { job_id: 50, finished_epoch: now - 600, results: [
+          { name: "orbit", result: "ok", seconds: 90, job_id: 52 }, { name: "tide", result: "eval_failed", seconds: null }, { name: "x", result: "odd", seconds: 1 },
+          { name: "y", result: "present", seconds: null, job_id: null },
+        ] } }),
         server_urls: { info: "https://cache.example/main/nix-cache-info", health: "https://cache.example/_health", metrics: "https://cache.example/metrics" },
         server: {
           status: "online", checked_epoch: now, messages: [], info: { StoreDir: "/nix/store", Priority: "41" }, healthy: false, size_bytes: 5 * 2 ** 30,
@@ -96,8 +99,10 @@ describe("one cache", () => {
     expect(text).toContain("not healthy");
     expect(text).toContain("attic_requests_total 12,345");
     expect(text).toContain("Last build all job #50");
-    expect(text).toContain("orbit Built 90s");
-    expect(text).toContain("tide Evaluation failed —");
+    expect(text).toContain("orbit Built 90s job #52");
+    expect(html).toContain('href="#/jobs/52"');
+    expect(text).toContain("tide Evaluation failed — —");
+    expect(text).toContain("y Already in the cache — —");
     expect(text).toContain("x Odd");
     expect(text).toContain("Paths not in the cache");
     expect(text).toContain("/nix/store/m2");
