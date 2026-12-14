@@ -18,7 +18,7 @@ import { clock, collect, current_closure, FakeAgent, generations_result, make_de
 import type { CoverageEntry, DriftEntry } from "../src/server/summaries.ts";
 import { defined } from "./helpers/defined.ts";
 import { before } from "../src/shared/text.ts";
-import type { CacheEntryView, DeploymentEvaluations, DeploymentTarget, ListedJob } from "../src/shared/api_types.ts";
+import type { CacheEntryView, DeploymentEvaluations, DeploymentTarget, JobWithOutputFrom, ListedJob } from "../src/shared/api_types.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -902,6 +902,25 @@ describe("/api/caches", () => {
     expect((await inject("POST", "/api/caches/fleet/targets/Gamma/build")).statusCode).toBe(409);
     expect((await inject("POST", "/api/caches/fleet/targets/Alpha/delete")).statusCode).toBe(400);
     expect((await inject("GET", "/api/caches/nope")).statusCode).toBe(404);
+  });
+
+  it("starts Build all as a job of Builds, and stops it through the job's stop", async () => {
+    const harness = make_deployment();
+    const cache = new Cache(cache_settings({ id: "fleet", cache_url: "https://cache.example/fleet", configurations: ["Alpha", "Beta"] }), { store: harness.store, agents: harness.agents, now: () => clock.now });
+    const { inject } = await start_app(harness, [cache]);
+
+    const started = await inject("POST", "/api/caches/fleet/build-all");
+    expect(started.statusCode).toBe(200);
+    const parent = defined(started.json<{ job_id: number }>().job_id);
+    expect(harness.store.child_jobs(parent).map((child) => child.kind)).toEqual(["build-target"]);
+    const answered = (await inject("GET", `/api/jobs/${parent}`)).json<JobWithOutputFrom>();
+    expect(answered.for).toEqual({ kind: "cache", name: "fleet", target_deployment: null });
+    expect(answered.children.map((child) => [child.target, child.for?.kind])).toEqual([["Alpha", "cache"]]);
+    expect((await inject("GET", "/api/jobs?limit=5")).json<Job[]>().map((job) => job.for?.kind)).toContain("cache");
+
+    const stopped = await inject("POST", `/api/jobs/${parent}/stop`);
+    expect(stopped.json()).toMatchObject({ ok: true, job_id: parent });
+    expect(harness.store.job(parent)?.state).toBe("failed");
   });
 
   it("starts a cache's gc_unit with Collect now, refusing one without it", async () => {

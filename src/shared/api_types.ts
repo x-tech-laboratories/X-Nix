@@ -63,6 +63,20 @@ export interface Job {
   // switch is fixed at, the one an update produced; null when none is known, as for a reboot or a job kept before
   // revisions were recorded.
   revision_id: number | null;
+  // The one target of its owner the job acts on, such as the configuration or installable a cache's Build or Push (each
+  // Build of a Build all among them) builds or pushes; null for a job that acts on its owner as a whole.
+  target: string | null;
+  // What the job is for, as a page names it, which the server adds where it answers jobs; absent elsewhere, where a page
+  // names the owner by its id.
+  for?: JobFor;
+}
+
+// The owner a job is for, by kind and the name its page shows, and the deployment its target is the configuration of,
+// when one the owner serves names it.
+export interface JobFor {
+  kind: "deployment" | "cache" | "flake" | "host" | "provision";
+  name: string;
+  target_deployment: { id: string; name: string } | null;
 }
 
 // A job as list_jobs gives it: context is set when it is listed only because a job the list holds descends from it
@@ -72,7 +86,7 @@ export interface ListedJob extends Job {
 }
 
 // A job another started, as the job it came from lists it.
-export type JobLink = Pick<Job, "id" | "deployment_id" | "kind" | "state" | "trigger" | "started_epoch" | "finished_epoch">;
+export type JobLink = Pick<Job, "id" | "deployment_id" | "kind" | "state" | "trigger" | "started_epoch" | "finished_epoch" | "target" | "for">;
 
 export interface JobWithOutput extends Job {
   output: string;
@@ -680,7 +694,10 @@ export interface CheckedFlake {
 export interface BuildAllOutcome {
   job_id: number;
   finished_epoch: number;
-  results: { name: string; result: string; seconds: number | null }[];
+  // How each target ended (ok, present, failed, push_failed, superseded, stopped or not_started; eval_failed and
+  // not_reported from a Build all an older server ran as one run), how long its Build took, and that Build's job,
+  // absent from a Build all run as one job.
+  results: { name: string; result: string; seconds: number | null; job_id?: number | null }[];
 }
 
 // What the last finished check found.

@@ -148,7 +148,7 @@ export class Events {
     const deployment = this.deployments().find((candidate) => candidate.id === job.deployment_id);
     if (deployment !== undefined) return this.deployment_job_ended(deployment, job);
     const cache = this.caches().find((candidate) => candidate.id === job.deployment_id);
-    if (cache !== undefined) return this.cache_job_ended(cache);
+    if (cache !== undefined) return this.cache_job_ended(cache, job);
     const host = [...this.options.hosts()].find((candidate) => candidate.id === job.deployment_id);
     if (host !== undefined) {
       for (const each of this.deployments()) if (this.host_of(each.settings.host) === host.name) this.poller.soon(each);
@@ -174,9 +174,11 @@ export class Events {
     }
   }
 
-  private cache_job_ended(cache: Cache): void {
+  private cache_job_ended(cache: Cache, job: Job): void {
+    // A build held the build gate of its host, which a deployment building there, or a Build all's next Build, waits on.
+    const host = job.kind === "build-target" || job.kind === "build-all" ? job.agent ?? this.options.server_name : null;
     for (const deployment of this.deployments()) {
-      if (serving_caches(deployment).includes(cache) || deployment.building_cache()?.cache === cache) this.poller.soon(deployment);
+      if (serving_caches(deployment).includes(cache) || deployment.building_cache()?.cache === cache || (host !== null && build_hosts(deployment).includes(host))) this.poller.soon(deployment);
     }
   }
 

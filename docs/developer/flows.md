@@ -343,7 +343,7 @@ read from the `evaluations` table each time. When an update or a read moves a fl
    flake (`supersede_chains`) is younger than its owner's `max_supersede_delay`, counted from when the chain's first
    stopped job started; a job starting that long after the last stop starts a chain afresh. The job judged once the
    chain reached it runs to its end, noted in the history, and is kept as the chain's `kept_job_id` with its revision.
-   A kept Build, build-target or Build all makes its revision the target of every deployment with `auto_switch` whose
+   A kept Build, or build-target (a Build all's children among them), makes its revision the target of every deployment with `auto_switch` whose
    evaluation of it names a system the kept job builds, until the host runs that revision or a later one, the build
    fails or the automatic switch to it locks (`landing_revision` in `deployment/targets.ts`); then the deployment
    catches up with the newest.
@@ -387,6 +387,32 @@ Every check, build and push writes the cache's entries and the systems found in 
 (`learn_from_report` in `store_paths.ts`), and then resolves the cache's absences (below). A cycle with no job running
 resolves them before it checks; Collect now marks every entry `unknown` and checks at once.
 
+Build all (a person's, or the daily one at `build_at`, skipped while the fleet is frozen) is a parent job with no run:
+`start_build_all` keeps a `build-all` job with `run_id` null and remembers it in the cache's memory (`build_all`: its
+job, the targets skipped, who stopped it), so a restart carries it on. While it runs, `running_job()` answers it before
+its children, so the cache starts no check, push or other build, and every cycle takes it one step
+(`step_build_all`):
+
+1. Follow each running child (`poll_job`, as any Build of one target: its rows, entries, `system_builds` and build
+   history are written as it ends).
+2. Skip each target not yet started whose known store path (`known_path`: the target system of a served deployment
+   naming it, else the last check's row) has a `present` entry, noting it in the parent's output.
+3. Start the next targets (`start_children`): on each of the cache's hosts that is connected (else the one it would
+   wake) with no running child of this Build all and no other system build (`build_host_gate`), one `build-target`
+   job running `build_operation`, with the parent as `parent_job_id` and the parent's trigger. A target whose path
+   another job is building waits; one whose run could not start is kept as a failed child; an unreachable host starts
+   nothing until a later step.
+4. Once no child runs and every target is started or skipped (or a person stopped it), `finish_parent` ends it:
+   succeeded when no target failed, else failed with `N of M targets failed: …`; the per-target results go to
+   `CacheReading.build_all` with each child's `job_id`, and the cache resolves its absences.
+
+Superseding judges each running job with a run (`supersede_jobs`), so each child alone; the parent, having no run, is
+never judged. A superseded child counts as `superseded`, which does not fail the parent. Stopping the parent
+(`Cache.stop_before_start`, through `POST /api/jobs/:id/stop`) stops its running children and starts no more; it ends
+on the step that finds none running. A `build-all` with a run, started by an older server as one `cache_build_all`
+(nix-eval-jobs) run, is followed and finished as before (`finish_build_all`); the agent keeps that operation for such
+servers.
+
 ## Building and pushing per store path
 
 `src/server/store_paths.ts`, `src/server/deployment/absences.ts`, `Cache.resolve_absences()` in `src/server/cache.ts`.
@@ -409,7 +435,7 @@ resolves them before it checks; Collect now marks every entry `unknown` and chec
    pushes from, is not building anywhere, and whose host has no other system build, is built (`build-target`, trigger
    `revision`) with the same back-off, unless the fleet is frozen.
 
-`build_at`, Build all and a person's Build still run as before; their ends write the same rows.
+`build_at`, Build all and a person's Build still run beside these; their ends write the same rows.
 
 ## Fleet runs
 

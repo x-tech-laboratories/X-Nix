@@ -241,7 +241,7 @@ export const nix_api = route_table({
   get_cache: { route: "GET /api/caches/:id", description: "Shows one binary cache with each target and whether it is built and pushed.", params: [cache] },
   list_cache_events: { route: "GET /api/caches/:id/events", description: "Lists the history of one cache, newest first.", params: [cache] },
   refresh_cache: { route: "POST /api/caches/:id/refresh", description: "Checks every target of a cache again now, and answers with the cache.", params: [cache] },
-  build_all_targets: { route: "POST /api/caches/:id/build-all", description: "Builds every target of a cache in one job and pushes them.", params: [cache] },
+  build_all_targets: { route: "POST /api/caches/:id/build-all", description: "Builds every target of a cache the cache lacks, each as a Build of its own under one Build all job, and pushes them.", params: [cache] },
   collect_cache: {
     route: "POST /api/caches/:id/collect",
     description: "Starts the garbage collection unit of a cache's server, its gc_unit, on the cache's first host in one job.",
@@ -274,7 +274,8 @@ export const nix_api = route_table({
   list_jobs: {
     route: "GET /api/jobs",
     description:
-      "Lists jobs, newest first: builds, switches, updates and every other command run, with how each ended, and parent_job_id, the job whose end started it. " +
+      "Lists jobs, newest first: builds, switches, updates and every other command run, with how each ended, parent_job_id, the job whose end started it, " +
+      "target, the one target of its owner it acts on (such as a cache Build's configuration), and for, its owner's kind and name. " +
       "evaluations 1 includes flake evaluations; revision, an id from list_flake_revisions, lists only that revision's jobs, evaluations and checks among them; " +
       "parents 1 adds every job a listed job descends from that the list leaves out, marked context, so each job can be shown under the one that started it.",
     params: [
@@ -293,7 +294,7 @@ export const nix_api = route_table({
       "Shows one job with its command and output; from, a count of characters, gives only the output after them, " +
       "or all of it again when the output was cut more times than cuts says, and output_from says where the output given starts. " +
       "parent_job_id is the job whose end started it, such as the update a check evaluates, and children the jobs it started; " +
-      "revision is the flake revision it works on, as list_flake_revisions gives it, or null.",
+      "revision is the flake revision it works on, as list_flake_revisions gives it, or null; target and for say what it is for, as list_jobs gives them.",
     params: [numbered, { name: "from", schema: count, optional: true }, { name: "cuts", schema: count, optional: true }],
   },
   stop_job: {

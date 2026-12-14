@@ -13,7 +13,7 @@ in
     # Installs new hosts from the Provision page, logging in to them over SSH.
     pkgs.nixos-anywhere
     pkgs.openssh
-    # Build all evaluates every target of a cache with it.
+    # An older server's Build all evaluates every target of a cache with it (cache_build_all).
     pkgs.nix-eval-jobs
     # Compares the derivations of two closures whose packages are the same, for the diff shown before a switch.
     pkgs.nix-diff

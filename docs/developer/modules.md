@@ -91,7 +91,7 @@ server's `main.ts` and the page's `pages.tsx`.
 | `schedule.ts`      | Daily time-of-day slots every owner's schedule shares.                                       |
 | `host.ts`          | The store and boot reads, Collect Garbage, Reboot, Set next boot.                           |
 | `flake.ts`         | Metadata reads, input checks, Update.                                                       |
-| `cache.ts`         | Checks, Build, Push, Build all, retry push, the cache server's status.                      |
+| `cache.ts`         | Checks, Build, Push, Build all (a parent of per-target Builds), retry push, the cache server's status. |
 | `cache_server.ts`  | Fetches and reads `nix-cache-info`, the health URL and Prometheus metrics.                  |
 | `builds.ts`        | Records finished builds with their Hydra products; serves product downloads in pieces.      |
 | `live_builds.ts`   | Turns a running build's structured log into live counts and the build tree.                 |
@@ -109,7 +109,7 @@ server's `main.ts` and the page's `pages.tsx`.
 | `nixos/commands.ts`| Builds the evaluate, build, update, input check, cache-holds and reboot operations.         |
 | `nixos/switch.ts`  | Builds switch, confirm, rollback-signal, generations and rollback operations; reads a switch's verdict. |
 | `nixos/closure.ts` | Diff and closure-graph operations and their parsers.                                        |
-| `nixos/attic.ts`   | Cache check, build, push and Build all operations; parses the cache report into target rows. |
+| `nixos/attic.ts`   | Cache check, build and push operations; parses the cache report into target rows.            |
 | `nixos/garbage.ts` | The store probe and collection operations; judges the store's status.                       |
 | `nixos/boot.ts`    | Parses the boot probe; builds the one-shot next-boot operation.                             |
 | `nixos/probe.ts`   | The cheap probe operation and its parser; works out whether a reboot is needed.             |

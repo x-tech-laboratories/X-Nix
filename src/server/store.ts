@@ -327,21 +327,25 @@ const migrations: MigrationStep[] = [
       PRIMARY KEY (flake_id, kind)
     )`,
   ],
+  // The one target a job acts on when its owner has several, such as the configuration a cache's Build or Push builds or
+  // pushes; null for every other job.
+  ["ALTER TABLE jobs ADD COLUMN target TEXT"],
 ];
 
 // How a guarded switch that rolled itself back, or failed to, starts its job's error, which the metrics count.
 export const rolled_back_error = "Rolled back to the previous system:";
 export const rollback_failed_error = "The rollback failed:";
 
-const job_columns = "id, deployment_id, kind, command, agent, run_id, state, exit_code, error, progress, live, output_offset, output_length, output_cuts, trigger, started_epoch, finished_epoch, frozen_by, parent_job_id, revision_id";
+const job_columns = "id, deployment_id, kind, command, agent, run_id, state, exit_code, error, progress, live, output_offset, output_length, output_cuts, trigger, started_epoch, finished_epoch, frozen_by, parent_job_id, revision_id, target";
 
 // ── Rows ─────────────────────────────────────────────────────────────────────
 
-const job_row = row_decoder<Job>("jobs", {
+// A job as its row keeps it, without what the server adds where it answers jobs.
+const job_row = row_decoder<Omit<Job, "for">>("jobs", {
   id: integer, deployment_id: words, kind: one_of(job_kinds), command: words, agent: nullable(words), run_id: nullable(words), state: one_of(job_states),
   exit_code: nullable(integer), error: nullable(words), progress: nullable(words), live: nullable(words), output_offset: integer, output_length: integer,
   output_cuts: integer, trigger: words, started_epoch: integer, finished_epoch: nullable(integer), frozen_by: nullable(integer),
-  parent_job_id: nullable(integer), revision_id: nullable(integer),
+  parent_job_id: nullable(integer), revision_id: nullable(integer), target: nullable(words),
 });
 
 const revision_columns = 'id, flake_id, "commit", nar_hash, last_modified_epoch, committed_epoch, position, parent_commit, seen_epoch, seen_by, seen_by_job_id, abandoned';
@@ -612,11 +616,13 @@ export class Store {
   // ── Jobs ─────────────────────────────────────────────────────────────────
 
   // Keeps a new running job, answering its id; parent_job_id names the job whose end started it, when one did.
-  // revision_id names the flake revision it works on, when one is known.
-  create_job(job: Pick<Job, "deployment_id" | "kind" | "command" | "agent" | "run_id" | "trigger" | "started_epoch"> & { parent_job_id?: number | null; revision_id?: number | null }): number {
-    const result = this.run(`INSERT INTO jobs (deployment_id, kind, command, agent, run_id, state, trigger, started_epoch, parent_job_id, revision_id)
-      VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)`, job.deployment_id, job.kind, job.command, job.agent, job.run_id, job.trigger, job.started_epoch, job.parent_job_id ?? null,
-    job.revision_id ?? null);
+  // revision_id names the flake revision it works on, when one is known, and target the one target of its owner it acts on.
+  create_job(job: Pick<Job, "deployment_id" | "kind" | "command" | "agent" | "run_id" | "trigger" | "started_epoch"> & {
+    parent_job_id?: number | null; revision_id?: number | null; target?: string | null;
+  }): number {
+    const result = this.run(`INSERT INTO jobs (deployment_id, kind, command, agent, run_id, state, trigger, started_epoch, parent_job_id, revision_id, target)
+      VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?)`, job.deployment_id, job.kind, job.command, job.agent, job.run_id, job.trigger, job.started_epoch, job.parent_job_id ?? null,
+    job.revision_id ?? null, job.target ?? null);
     for (const listener of this.job_listeners) listener(job.deployment_id);
     return Number(result.lastInsertRowid);
   }
@@ -704,8 +710,8 @@ export class Store {
     const row = job_row.one(this.statement(`SELECT ${job_columns} FROM jobs WHERE id = ?`).get(job_id));
     if (row === null) return null;
     const output_from = cuts === row.output_cuts && from >= 0 && from <= row.output_length ? Math.trunc(from) : 0;
-    const children = this.child_jobs(job_id).map(({ id, deployment_id, kind, state, trigger, started_epoch, finished_epoch }) => ({
-      id, deployment_id, kind, state, trigger, started_epoch, finished_epoch,
+    const children = this.child_jobs(job_id).map(({ id, deployment_id, kind, state, trigger, started_epoch, finished_epoch, target }) => ({
+      id, deployment_id, kind, state, trigger, started_epoch, finished_epoch, target,
     }));
     const revision = row.revision_id === null ? null : this.revision(row.revision_id);
     const superseding = this.superseded_by(job_id);

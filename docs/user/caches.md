@@ -53,11 +53,11 @@ With `build_pending`, off by default, the cache also builds its own targets no d
 configuration no deployment names) when they are built nowhere it pushes from, one target at a time, each as its own
 job **Started by** `revision`, with the same back-off; not while the fleet is frozen. It no longer starts Build all.
 
-Build all and the daily `build_at` still run as before, as extras: what they build is kept in the same table, so it is
-not built again.
+Build all and the daily `build_at` still run, as extras: what they build is kept in the same table, so it is not
+built again.
 
 With `cancel_superseded`, on by default, a cache whose declared flake moves to a newer revision stops a check still
-running at an older one at once, and checks again. A Build, Build all or push runs on until the new revision is
+running at an older one at once, and checks again. A Build (each Build of a Build all on its own) or a push runs on until the new revision is
 evaluated for every deployment needing what it makes, and is stopped only when none of its store paths is still a
 deployment's target; one building an installable, or a configuration no deployment evaluates, runs to its end, and so
 does one whose new evaluation failed. A stopped one is not started again: the deployments build the new revision's
@@ -74,12 +74,24 @@ build's system before catching up ([deployments](/user/deployments/#superseded-j
 Each target can be built or pushed by hand; the job checks that target again once it ends. Pushing a target not built
 from the latest flake builds it instead, and the build pushes it.
 
-**Build all** builds every target in one job, the way nix-fast-build does: it fetches the flake and its inputs once,
-so every target is evaluated from that one revision, then `nix-eval-jobs` evaluates all of them in one
-parallel pass, each target's build starts as soon as its own evaluation ends, and with a `push_command` each is pushed
-once built. It ends by checking every target, and the cache's page lists how each one ended and how long its build took.
-With `build_at`, Build all runs daily in place of that cycle's check. The modules put `nix-eval-jobs` on the PATH; a
-host without it fails the job with a message saying so.
+**Build all** builds every target, each as a Build of its own: the Build all job has no run of its own, and every
+target's Build is a job of its own that names it as the job it came from, so the job's page lists them under **Led
+to**. A target the cache already holds, as its last check or a deployment's evaluation names it, is skipped and noted
+in the Build all's output. The others are built one at a time on each of the cache's hosts that is up (on the first it
+can wake when none is), since building many systems at once runs a host out of memory: the same rule that lets one
+system build run on a host at a time holds a target's Build while a deployment's Build runs there, and a target whose
+store path another job is already building waits for that job. Each Build pushes what it built with a `push_command`
+and checks its target again, as a Build started by hand does.
+
+A target that fails fails only its own Build; the others are built all the same. Build all ends once every target is
+built, skipped or failed: succeeded when none failed, else failed, naming in its error the targets that failed, and in
+its output and the cache's history which were built, which were in the cache already and which were superseded. The
+cache's page lists how each target ended, how long its Build took, and links each to its Build. Stopping Build all
+stops its running Builds and starts no more; stopping one of its Builds fails only that target. A newer revision
+judges each Build on its own (see above), never the Build all: a Build whose system did not change builds on, and one
+superseded counts as superseded, not failed. With `build_at`, Build all runs daily in place of that cycle's check; it
+is skipped while the fleet is frozen, though one already running goes on. While it runs, the cache starts no check,
+push or other Build of its own.
 
 ## Pushing every path as it is built
 
@@ -170,7 +182,7 @@ values read meanwhile.
 | `interval`       | `1h`                              | How long after the last check the next one runs when nothing asked for one. |
 | `job_poll`       | `30s`                             | How often a running job is read. New output and the run's end are read at once.                                        |
 | `timeout`        | `30m`                             | How long a check may run.                                               |
-| `build_timeout`  | `8h`                              | How long a build, Build all or push may run.                            |
+| `build_timeout`  | `8h`                              | How long a build or push may run, each Build of a Build all on its own. |
 | `nix_bin`        | `nix`                             | The nix program.                                                        |
 | `nix_args`       | flakes enabled                    | Arguments before every nix command.                                     |
 | `build_args`     | `--keep-going --print-build-logs` | Arguments for Build.                                                    |
@@ -181,11 +193,11 @@ values read meanwhile.
 | `push_command`   | none                              | Run with a store path appended to push it; Build also pushes with it.   |
 | `retry_push`     | `true`                            | Push every system the cache lacks that one of its hosts built.          |
 | `build_pending`  | `false`                           | Build the cache's own targets no deployment builds when they are built nowhere. |
-| `cancel_superseded` | `true`                         | Stop a check a newer revision made stale, and a Build, Build all or push once none of its systems is a target. |
+| `cancel_superseded` | `true`                         | Stop a check a newer revision made stale, and a Build (each of a Build all's) or push once none of its systems is a target. |
 | `max_supersede_delay` | `30m`                        | How long jobs may keep being superseded before one runs to its end.     |
 | `drop_pushed`    | none                              | Targets kept only in the cache once fully pushed.                       |
-| `eval_jobs_bin`  | `nix-eval-jobs`                   | The program Build all evaluates every target with.                      |
-| `eval_workers`   | `4`                               | How many targets Build all, and each check, evaluates at once.          |
+| `eval_jobs_bin`  | `nix-eval-jobs`                   | Unused since Build all builds each target as a Build of its own; still read, so a config naming it stays valid. |
+| `eval_workers`   | `4`                               | How many targets each check evaluates at once.                          |
 | `info_url`       | `<cache_url>/nix-cache-info` for an http cache | The cache server's nix-cache-info, or `false` to not read it. |
 | `health_url`     | none                              | The cache server's health check; any 2xx answer is healthy.             |
 | `metrics_url`    | none                              | The cache server's Prometheus metrics, such as `/metrics`.              |

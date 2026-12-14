@@ -142,7 +142,8 @@ export abstract class DeploymentCore {
     const own = this.store.running_job(this.id, ["eval"]);
     if (own !== null) return own;
     const job = this.evaluating_cache()?.cache.running_job() ?? null;
-    return job !== null && (job.kind === "check" || job.kind === "build-all") ? job : null;
+    // A Build all an older server started as one run evaluated every target; one of Builds of their own evaluates none.
+    return job !== null && (job.kind === "check" || (job.kind === "build-all" && job.run_id !== null)) ? job : null;
   }
 
   // The cache whose check evaluates this deployment's system in its place, or null when it evaluates on its own. While

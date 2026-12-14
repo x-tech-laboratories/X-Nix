@@ -356,8 +356,10 @@ name them (`GET /api/caches/:id/entries`). Where it differs from the design abov
 - **`build_pending`** now builds, one target at a time, those of the cache's own targets no deployment builds (an
   installable, or a configuration no deployment names) that are built nowhere it pushes from, with the same back-off,
   instead of starting Build all once per revision; the remembered `pending_build` is gone.
-- **`build_at` and Build all** stay as they were, as scheduled or manual extras; their results write the same rows, so
-  what they build is no longer absent.
+- **`build_at` and Build all** stay as scheduled or manual extras; their results write the same rows, so what they
+  build is no longer absent. Since then, Build all is a parent job of one Build per target the cache lacks (see
+  [flows](/developer/flows/#cache-check-and-build-all)), so a target that fails fails only its own Build, a target
+  the cache holds is skipped by the same entries the absences read, and step 5's rules judge each Build alone.
 - **A switch building elsewhere** still goes build → push → activate; when a serving cache's entry says it holds the
   system already, the build is skipped and the push step only checks the switching host can fetch it.
 - **Caches still evaluate their own targets.** The check's `TargetRow` reading stays as the cache page's Tracked
@@ -430,6 +432,9 @@ The rule set is `supersede.ts`, applied by `deployment/superseding.ts` and `Cach
   decided; when a later retry of that evaluation succeeds while the build still runs, the build is judged again then. A
   fleet run's Build is no longer exempt; a fleet run tries a superseded host again (see the decisions below).
 - **Pushes** are judged like builds, by their `pushing` cache entries; a stopped push's entries become `unknown`.
+- **Build all** (since it became a parent of per-target Builds) is never judged itself, having no run; a cache judges
+  each of its running jobs with a run, so each Build of a Build all is kept or stopped by its own store path, and the
+  Build all goes on with the rest.
 - **Switches.** Only a switch an automatic switch or a fleet run started that is still in its `switch_wait` (building,
   or waiting for the cache) is stopped, when the new revision names another system. A switch whose own run started is
   never stopped, because whether its activation began is known only from a marker line read after the fact; stopping

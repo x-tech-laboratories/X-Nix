@@ -378,7 +378,8 @@ describe("superseding a cache's jobs", () => {
     const store = new Store(":memory:");
     const agent = new FakeAgent();
     let deployments: DeploymentCore[] = [];
-    const cache = new Cache(cache_settings({ id: "fleet", flake: "config", configurations: ["host"], cache_url: "https://cache.example/fleet/", info_url: false, push_command: "attic push fleet", ...values }, 0, flakes), {
+    const { under_build_all, ...cache_values } = values;
+    const cache = new Cache(cache_settings({ id: "fleet", flake: "config", configurations: ["host"], cache_url: "https://cache.example/fleet/", info_url: false, push_command: "attic push fleet", ...cache_values }, 0, flakes), {
       store, agents: new AgentPool("host", agent), now: () => clock.now, deployments: () => deployments,
     });
     const harness = declared(deployment_values, { store, agent, caches: [cache] });
@@ -390,13 +391,31 @@ describe("superseding a cache's jobs", () => {
       return id;
     };
     const a = revision("a", 1, target_closure);
-    const id = store.create_job({ deployment_id: "fleet", kind, command: JSON.stringify({ kind: "cache_build", target: { name: "host" } }), agent: null, run_id: "cache-run", trigger: "manual", started_epoch: clock.now, revision_id: a });
+    // A Build all with no run of its own, whose child the job is, for a job of a Build all.
+    const parent = under_build_all === true
+      ? store.create_job({ deployment_id: "fleet", kind: "build-all", command: "{}", agent: null, run_id: null, trigger: "manual", started_epoch: clock.now, revision_id: a })
+      : null;
+    const id = store.create_job({
+      deployment_id: "fleet", kind, command: JSON.stringify({ kind: "cache_build", target: { name: "host" } }), agent: null, run_id: "cache-run", trigger: "manual", started_epoch: clock.now,
+      revision_id: a, parent_job_id: parent,
+    });
     await agent.start("cache-run", { kind: "probe" } as never);
     if (kind === "push") store.set_cache_entry("fleet", target_closure, "pushing", id, clock.now);
     else if (kind !== "collect") store.start_system_build(target_closure, "host", null, id, clock.now);
     clock.now += 60;
-    return { cache, store, agent, harness, hash, revision, id };
+    return { cache, store, agent, harness, hash, revision, id, parent };
   }
+
+  it("judges each Build of a Build all on its own, never the Build all, which ends once its superseded Build has", async () => {
+    const setup = await serving("build-target", { under_build_all: true });
+    setup.revision("b", 2, newer_closure);
+    await setup.cache.cycle();
+
+    expect(setup.store.job(setup.id)).toMatchObject({ state: "failed", error: reason("b") });
+    await setup.cache.cycle();
+    expect(setup.store.job(setup.parent!)).toMatchObject({ state: "succeeded", progress: "0 of 1 targets built (superseded: host)" });
+    expect(setup.cache.reading()?.build_all?.results).toEqual([{ name: "host", result: "superseded", seconds: 60, job_id: setup.id }]);
+  });
 
   it("keeps a build until the new revision is evaluated, then stops it once its system is no target, starting nothing again itself", async () => {
     const setup = await serving("build-target");
