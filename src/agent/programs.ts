@@ -36,6 +36,8 @@ export interface Context {
   log: boolean;
   // What the operation was handed on stdin.
   stdin: string | null;
+  // The GitHub token a github_token operation took from stdin, for the operation inside it; absent outside one.
+  github_token?: string;
   program: RunProgram;
   // The token the server issued for the run, which every marker line carries after its mark; absent or null for none.
   marker_token?: string | null;

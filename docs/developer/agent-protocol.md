@@ -59,8 +59,8 @@ shape has a decoder (`decode_probe`, `decode_gc`, `decode_boot`, `decode_generat
 to none, empty or false for one that is missing or of another type, and leaves out list items it cannot read. So an
 agent a version older or newer than the server, or a broken one, answers what it can, and nothing of the wrong type
 reaches an owner. The pull reports an agent pushes are checked the same way (`pull_reports.ts`).
-`stdin` is how secrets travel, such as a new host's private key for an install: the runner reads it from a pipe and it
-is never written to the run's folder.
+`stdin` is how secrets travel, such as a new host's private key for an install or the GitHub App's token for a flake
+job: the runner reads it from a pipe and it is never written to the run's folder, nor into the job's stored command.
 
 Both sides also exchange `ping` and `pong`, and X-App' stream messages (`stream`, `attach`, `credit`, `cancel`,
 `stream_end`), which X-Nix does not use.
@@ -78,6 +78,7 @@ programs with argument vectors through `src/agent/programs.ts`.
 | `kept_awake`  | Hold `systemd-inhibit --what=sleep` for as long as the inner operation runs.          |
 | `timed`       | Stop the inner operation after a time limit, such as `eval_timeout`.                       |
 | `nix_config`  | Run the inner operation with `NIX_CONFIG` including a file, for `access_tokens_file`.       |
+| `github_token` | Read a GitHub token from the run's `stdin` and hand it on: with `nix`, as `access-tokens = github.com=…` in `NIX_CONFIG`; always to a `github_update` with `https_url` and a pull request with `run_token`. The inner operation gets no `stdin`. Fails when `stdin` holds no token. |
 
 `innermost()` unwraps them, which the server and tests use to see what an operation really does.
 
@@ -111,7 +112,7 @@ programs with argument vectors through `src/agent/programs.ts`.
 | `evaluate`        | `nix flake metadata` (with `--refresh` for a remote flake), then, with `also`, one `nix path-info --derivation` of every named system (its error output under `shared`), then the toplevel from the locked `url` it printed, without `--refresh`: `nix path-info --derivation`, which reads nix's evaluation cache (`nix eval` never does), and `nix-store --query --binding out` of that derivation. Printed between `@@x-nix-eval` markers as `metadata`, `eval` (the store path) and `drv`, which older agents leave out. Usually inside `timed`. |
 | `build`           | `nix build` with `--log-format internal-json`, so the server can show live progress.    |
 | `switch`          | Pre-switch checks, fetch, watchdog, activation, `post_switch`, health commands; `@@x-nix-switch` markers. See [Flows](/developer/flows/#a-guarded-switch). |
-| `github_update`   | Clones a `github:` flake over SSH, updates its lock, checks it, commits and pushes.   |
+| `github_update`   | Clones a `github:` flake, updates its lock, checks it, commits and pushes: over SSH with `ssh_key`, or, with `https_url`, over HTTPS with the `github_token` wrapper's token, which git gets as an `http.extraheader` through `GIT_CONFIG_*` variables rather than its arguments. A pull request with `run_token` is opened with that token too. |
 | `local_update`    | Updates a local checkout's lock into a spare file, checks it, and copies it over the checkout's. |
 | `cache_check`     | Reads the flake's metadata once, evaluates every target from its locked `url` (a toplevel as `evaluate` does) and checks it; `@@x-nix-cache` lines. |
 | `cache_build`     | Builds one target, pushes it, checks it.                                              |

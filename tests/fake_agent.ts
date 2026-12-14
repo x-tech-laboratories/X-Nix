@@ -184,10 +184,14 @@ export class FakeAgent implements Agent {
   // Answers for operations whose JSON holds some text, looked at before anything else.
   readonly answers: [needle: string, answer: RunResult][] = [];
 
-  async run(operation: Operation): Promise<RunResult> {
+  // What each operation run was handed on stdin, null for none.
+  readonly stdins: (string | null)[] = [];
+
+  async run(operation: Operation, options: { stdin?: string | null } = {}): Promise<RunResult> {
     const command = shown(operation);
     this.commands.push(command);
     this.operations.push(operation);
+    this.stdins.push(options.stdin ?? null);
     const answer = this.answers.find(([needle]) => command.includes(needle));
     if (answer !== undefined) return answer[1];
     if (operation.kind === "programs" && operation.steps.length === 1 && operation.steps[0]?.argv.at(-2) === "path-info") return this.held_result;

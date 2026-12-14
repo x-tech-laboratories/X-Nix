@@ -228,7 +228,10 @@ export async function nix_services(
   ])];
   // A flake warns when the deployments switching to it by themselves would take an update nothing checked.
   const auto_switched_by = (flake: Flake) => deployments.filter((deployment) => deployment.settings.flake_id === flake.id && deployment.settings.auto_switch).map((deployment) => deployment.settings.name);
-  const flakes = config.flakes.map((flake_settings) => new Flake(flake_settings, { store, agents, on_updated, checked_attributes, auto_switched_by }));
+  // X-Nix's GitHub App: the one the environment names, or one made on the page and kept in the state folder. Each flake
+  // job that reaches GitHub is handed a token of it.
+  const github_app = new GithubApp({ environment: settings.github_app, state_directory: resolve(state_directory), server_name });
+  const flakes = config.flakes.map((flake_settings) => new Flake(flake_settings, { store, agents, on_updated, checked_attributes, auto_switched_by, github: github_app }));
   const poller = new Poller(deployments, cycle_log, caches, [provisioner], flakes, [...hosts.values()]);
   poller.follow_new_jobs(store);
   // New output or a run's end makes its owner poll at once rather than waiting out job_poll.
@@ -298,8 +301,6 @@ export async function nix_services(
   fleet.start_timer();
   overdue_jobs.start();
 
-  // X-Nix's GitHub App: the one the environment names, or one made on the page and kept in the state folder.
-  const github_app = new GithubApp({ environment: settings.github_app, state_directory: resolve(state_directory), server_name });
   const world: NixWorld = { store, poller, hub, agents, fleet, provisioner, ...(webhook ? { webhook } : {}), github_app, server_name, reload_config };
   return {
     own: world,

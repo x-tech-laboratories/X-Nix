@@ -99,10 +99,14 @@ export interface FlakeSettings {
   input_check_interval: number | null;
   // The inputs that check watches; null watches every one.
   watch_inputs: string[] | null;
-  // A nix.conf file on the flake's host holding access-tokens, which nix reads when it reads or updates the flake.
+  // A nix.conf file on the flake's host holding access-tokens, which nix reads when it reads or updates the flake. The
+  // server's GitHub App supersedes it: a job handed the App's token for nix reads no file.
   access_tokens_file: string | null;
-  // A GitHub App that opens a pull_request update's pull request in place of access_tokens_file's token; null uses the token.
+  // A GitHub App that opens a pull_request update's pull request in place of access_tokens_file's token; null uses the
+  // token. The server's GitHub App, installed on the repository, supersedes it.
   github_app: GithubApp | null;
+  // The SSH key a github: flake's update pushes with; the server's GitHub App, installed on the repository, supersedes it
+  // and pushes over HTTPS.
   push_ssh_key: string | null;
   // An SSH private key file a github: flake's update commit is signed with, so a host that only takes signed commits can deploy it.
   commit_signing_key: string | null;
@@ -451,8 +455,10 @@ export function flake_settings(entry: unknown, index = 0): FlakeSettings {
   const land_update = read.text("land_update") ?? "push";
   if (!land_update_values.includes(land_update as LandUpdate)) throw new ConfigError(`\`land_update\` of ${read.owner} must be one of ${land_update_values.join(", ")}`);
   const github_app = github_app_settings(values, read);
-  if (land_update === "pull_request" && (!url.startsWith("github:") || (github_app === null && read.text("access_tokens_file") === null))) {
-    throw new ConfigError(`\`land_update\` pull_request of ${read.owner} needs a github: flake and a \`github_app_id\` with its \`github_app_key_file\`, or an \`access_tokens_file\` with a github.com token that may open pull requests`);
+  // The pull request is opened with the server's GitHub App where it is installed on the repository, so only the flake's
+  // kind is checked here; without the App, its github_app_id or access_tokens_file opens it, and the update says so when neither is set.
+  if (land_update === "pull_request" && !url.startsWith("github:")) {
+    throw new ConfigError(`\`land_update\` pull_request of ${read.owner} needs a github: flake`);
   }
   const merge_pull_request = read.text("merge_pull_request");
   if (merge_pull_request !== null && !merge_methods.includes(merge_pull_request as MergeMethod)) {

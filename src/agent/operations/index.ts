@@ -4,7 +4,7 @@
 
 import { spawn } from "node:child_process";
 
-import { timed_out_exit_code, type KeptAwakeOperation, type NixConfigOperation, type Operation, type TimedOperation } from "../../shared/operations.ts";
+import { timed_out_exit_code, type GithubTokenOperation, type KeptAwakeOperation, type NixConfigOperation, type Operation, type TimedOperation } from "../../shared/operations.ts";
 import { send_magic_packet } from "@x-tech-laboratories/x-app-agent/wake";
 import { declares_unit, start_host_unit } from "../host_commands.ts";
 import { run_steps, step_argv, type Context } from "../programs.ts";
@@ -59,6 +59,7 @@ async function perform_operation(context: Context, operation: Operation): Promis
     case "kept_awake": return kept_awake(context, operation);
     case "timed": return timed(context, operation);
     case "nix_config": return nix_config(context, operation);
+    case "github_token": return github_token(context, operation);
     case "evaluate": return evaluate(context, operation);
     case "build": return build(context, operation);
     case "switch": return switch_system(context, operation);
@@ -141,4 +142,26 @@ function nix_config(context: Context, operation: NixConfigOperation): Promise<nu
     return context.program(inner, argv, { ...options, env: { ...env, NIX_CONFIG: config } });
   };
   return perform({ ...context, program }, operation.operation);
+}
+
+// Takes the GitHub token from the run's stdin and hands it on: to nix through NIX_CONFIG when asked, and to the
+// operation inside, whose pushes and API calls may use it. The token is never printed, and the operation inside gets no
+// stdin of its own.
+function github_token(context: Context, operation: GithubTokenOperation): Promise<number> {
+  const token = (context.stdin ?? "").trim();
+  if (!is_github_token(token)) {
+    context.err.write("The server handed this run no GitHub token on its stdin\n");
+    return Promise.resolve(1);
+  }
+  const program: Context["program"] = !operation.nix ? context.program : (inner, argv, options = {}) => {
+    const env = options.env ?? process.env;
+    const config = [env.NIX_CONFIG, `access-tokens = github.com=${token}`].filter(Boolean).join("\n");
+    return context.program(inner, argv, { ...options, env: { ...env, NIX_CONFIG: config } });
+  };
+  return perform({ ...context, stdin: null, program, github_token: token }, operation.operation);
+}
+
+// Whether the text looks like a GitHub token, so nothing else written to stdin can reach NIX_CONFIG or a header.
+export function is_github_token(text: string): boolean {
+  return /^[A-Za-z0-9_]{20,255}$/.test(text);
 }

@@ -2,8 +2,10 @@
 //
 // Every `interval` the flake's host reads `nix flake metadata`, which gives the revision, when the flake last changed and
 // each locked input. Update runs as a long run on that host that outlives a restart of the server: a local checkout's
-// lock is written in place, and a github: flake with a `push_ssh_key` is cloned, updated and pushed back, each only once
-// every deployment and cache naming the flake evaluates, or builds, against the new lock. With
+// lock is written in place, and a github: flake is cloned, updated and pushed back, each only once every deployment and
+// cache naming the flake evaluates, or builds, against the new lock. A github: flake pushes over HTTPS with a token of
+// the server's GitHub App when the App is installed on its repository, else with its `push_ssh_key`; every job that
+// reaches GitHub is handed such a token on its run's stdin, never in the operation the job keeps. With
 // `update_at` it also runs daily. Every `input_check_interval` the host asks each input's Git remote where its branch
 // points, with `git ls-remote` rather than a forge's API, and updates as soon as one moved. Once an update ends well, or
 // a read finds the flake changed since the last one, every deployment and cache naming the flake evaluates afresh.
@@ -18,8 +20,11 @@ import { fleet_frozen } from "./fleet_freeze.ts";
 import { due_slot } from "./schedule.ts";
 import type { RemoteHeads, TendedPullRequest } from "../shared/operations.ts";
 import { clip, last_output_line } from "../shared/text.ts";
-import { can_update, metadata_operation, remote_heads_operation, tend_pull_request_operation, tends_pull_request, update_operation } from "./nixos/commands.ts";
-import { parse_metadata, resolve_ref, short_revision, type LockedInput } from "./nixos/flake.ts";
+import type { JobToken } from "./github_app.ts";
+import {
+  can_update, metadata_operation, pushes_to_github, remote_heads_operation, tend_pull_request_operation, tends_pull_request, update_operation, wants_run_token, type AppAccess,
+} from "./nixos/commands.ts";
+import { github_repository, parse_metadata, resolve_ref, short_revision, type LockedInput } from "./nixos/flake.ts";
 import { follow_job, launch_job, record_failed_job, type LaunchRequest, type Launched } from "./runs.ts";
 import type { Job, Store } from "./store.ts";
 import type { FlakeReading, UpdateOutcome, Message } from "../shared/api_types.ts";
@@ -44,6 +49,8 @@ export interface FlakeState {
   retry_update_epoch?: number | null;
   // Why the last look after the update's pull request failed, so one failure is logged once.
   tend_error?: string | null;
+  // Why the server's GitHub App last gave no token, so one failure is logged once.
+  github_token_error?: string | null;
   // The update pull request X-Nix last saw open, null until a look finds its number, and the update job that last opened
   // or updated it, which what its merge starts names as its parent; null or absent when none is watched.
   watched_pull_request?: { number: number | null; update_job_id: number } | null;
@@ -65,8 +72,16 @@ export interface FlakeOptions {
   checked_attributes?: (flake: Flake) => string[];
   // The names of the deployments naming the flake that switch to it by themselves.
   auto_switched_by?: (flake: Flake) => string[];
+  // The server's GitHub App, which hands each job reaching GitHub a token of its own; absent leaves every flake to its own settings.
+  github?: FlakeGithub;
   // The time in seconds, which tests set.
   now?: () => number;
+}
+
+// What a flake asks of the server's GitHub App: whether it holds one, and a token for one run.
+export interface FlakeGithub {
+  connected(): boolean;
+  job_token(repository: string | null, lasting?: number): Promise<JobToken | null>;
 }
 
 const flake_job_kinds: Job["kind"][] = ["update"];
@@ -81,7 +96,10 @@ export class Flake {
   private readonly on_updated: (flake: Flake, job_id: number | null) => void;
   private readonly checked_attributes: (flake: Flake) => string[];
   private readonly auto_switched_by: (flake: Flake) => string[];
+  private readonly github: FlakeGithub | null;
   private readonly now: () => number;
+  // How the update last launched reached GitHub, so one that could not start is kept as it was asked for.
+  private launch_access: AppAccess | null = null;
   // Cycles and actions run one at a time.
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -92,6 +110,7 @@ export class Flake {
     this.on_updated = options.on_updated ?? (() => {});
     this.checked_attributes = options.checked_attributes ?? (() => []);
     this.auto_switched_by = options.auto_switched_by ?? (() => []);
+    this.github = options.github ?? null;
     this.now = options.now ?? (() => Math.floor(Date.now() / 1000));
   }
 
@@ -120,12 +139,12 @@ export class Flake {
   // watched, so its merge is seen soon.
   idle_interval(): number {
     const interval = this.checks_inputs() ? Math.min(this.settings.interval, this.settings.input_check_interval!) : this.settings.interval;
-    const watching = tends_pull_request(this.settings) && (this.state().watched_pull_request ?? null) !== null;
+    const watching = tends_pull_request(this.settings, this.app()) && (this.state().watched_pull_request ?? null) !== null;
     return watching ? Math.min(interval, watched_pull_request_interval_in_seconds) : interval;
   }
 
   checks_inputs(): boolean {
-    return this.settings.input_check_interval !== null && can_update(this.settings);
+    return this.settings.input_check_interval !== null && can_update(this.settings, this.app());
   }
 
   // The locked inputs whose remotes are watched, from the last read.
@@ -136,8 +155,8 @@ export class Flake {
 
   // Why Update cannot run now, or null when it can.
   update_refusal(): string | null {
-    if (!can_update(this.settings)) {
-      return `Cannot update ${this.settings.url}: only a local checkout, or a github: flake with a push_ssh_key, has a lock file X-Nix can write`;
+    if (!can_update(this.settings, this.app())) {
+      return `Cannot update ${this.settings.url}: only a local checkout, or a github: flake with a push_ssh_key or the server's GitHub App, has a lock file X-Nix can write`;
     }
     if (this.running_job() !== null) return "An update is already running for this flake";
     return null;
@@ -156,7 +175,7 @@ export class Flake {
       if ((options.force_eval || this.read_due()) && (await this.read())) this.on_updated(this, null);
       // A frozen fleet asks no remote, so an input that moved meanwhile starts its update once the fleet thaws.
       if (this.checks_inputs() && fleet_frozen(this.store) === null) await this.check_inputs();
-      if (tends_pull_request(this.settings) && this.running_job() === null) await this.tend_pull_request();
+      if (tends_pull_request(this.settings, this.app()) && this.running_job() === null) await this.tend_pull_request();
     });
   }
 
@@ -165,6 +184,33 @@ export class Flake {
     const reading = this.reading();
     if (reading === null || reading.inputs.some((input) => input.remote === undefined)) return true;
     return this.now() - reading.checked_epoch >= this.settings.interval;
+  }
+
+  // Whether the server holds a GitHub App, which may push a github: flake's lock in place of its push_ssh_key.
+  private app(): boolean {
+    return this.github?.connected() ?? false;
+  }
+
+  // The server App's token for the next run, lasting at least `lasting` seconds where GitHub allows, or null to use the
+  // flake's own settings; a failure to take one is logged once, and the flake's own settings are used instead.
+  private async run_token(lasting?: number): Promise<JobToken | null> {
+    if (this.github === null) return null;
+    try {
+      const token = await this.github.job_token(github_repository(this.settings.url)?.name ?? null, lasting);
+      this.note_token_error(null);
+      return token;
+    } catch (error) {
+      this.note_token_error(error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  }
+
+  private note_token_error(error: string | null): void {
+    const state = this.state();
+    if ((state.github_token_error ?? null) === error) return;
+    this.store.save_evaluation(this.id, { ...state, github_token_error: error });
+    if (error !== null) this.store.add_event(this.id, this.now(), "warning", `Could not take a token from the server's GitHub App, so the flake's own settings are used: ${error}`);
+    else this.store.add_event(this.id, this.now(), "info", "Taking tokens from the server's GitHub App works again");
   }
 
   private serial<Answer>(work: () => Promise<Answer>): Promise<Answer> {
@@ -176,7 +222,10 @@ export class Flake {
   // Reads the metadata and lock, keeping the last good values when the read fails, and answers whether the flake changed
   // since the last good read.
   private async read(): Promise<boolean> {
-    const result = await this.agents.get(this.settings.host).run(metadata_operation(this.settings), { timeout_in_seconds: this.settings.timeout });
+    const token = await this.run_token();
+    const result = await this.agents.get(this.settings.host).run(metadata_operation(this.settings, token), {
+      timeout_in_seconds: this.settings.timeout, stdin: token?.nix === true ? token.token : null,
+    });
     const metadata = result.exit_code === 0 ? parse_metadata(result.stdout) : null;
     const previous = this.reading();
     const timed_out = result.exit_code === -1 && result.stderr.startsWith("Timed out") ? `Timed out after ${format_duration(this.settings.timeout)}` : null;
@@ -225,7 +274,7 @@ export class Flake {
       raise("warning");
       messages.push({ level: "warning", text: `The last update failed ${format_age(now - last.finished_epoch)}: ${last.summary}` });
     }
-    if (this.settings.update_at !== null && !can_update(this.settings)) {
+    if (this.settings.update_at !== null && !can_update(this.settings, this.app())) {
       raise("warning");
       messages.push({ level: "warning", text: `Scheduled update never runs: ${this.settings.url} has no lock file X-Nix can write` });
     }
@@ -241,7 +290,7 @@ export class Flake {
 
   // What the update settings let reach the deployments without a person, as warnings and notes.
   private exposure(raise: (next: Status) => void): Message[] {
-    const automatic = can_update(this.settings) && (this.settings.input_check_interval !== null || this.settings.update_at !== null);
+    const automatic = can_update(this.settings, this.app()) && (this.settings.input_check_interval !== null || this.settings.update_at !== null);
     const messages: Message[] = [];
     const switching = automatic && this.settings.check_update === "none" ? this.auto_switched_by(this) : [];
     if (switching.length > 0) {
@@ -296,8 +345,11 @@ export class Flake {
   // `interval`, and what the new revision starts names the update job that opened it as its parent.
   private async tend_pull_request(): Promise<void> {
     const watched = this.state().watched_pull_request ?? null;
-    const operation = tend_pull_request_operation(this.settings, watched?.number ?? null);
-    const result = await this.agents.get(this.settings.host).run(operation, { timeout_in_seconds: this.settings.timeout });
+    const token = await this.run_token();
+    // With neither the App's installation on the repository nor a push_ssh_key, no update opened a pull request to tend.
+    if (token?.repository !== true && this.settings.push_ssh_key === null) return;
+    const operation = tend_pull_request_operation(this.settings, watched?.number ?? null, token);
+    const result = await this.agents.get(this.settings.host).run(operation, { timeout_in_seconds: this.settings.timeout, stdin: token?.repository === true ? token.token : null });
     const tended = result.exit_code === 0 ? parse_tended(result.stdout) : null;
     if (tended === null) return this.note_tend_error(clip(result.stderr || result.stdout, 400) || `Looking after the pull request exited ${result.exit_code}`);
     this.note_tend_error(null);
@@ -354,7 +406,7 @@ export class Flake {
 
   // The latest daily slot when it is newer than the one last handled; a schedule seen for the first time starts at its next slot.
   update_due(): number | null {
-    if (this.settings.update_at === null || !can_update(this.settings)) return null;
+    if (this.settings.update_at === null || !can_update(this.settings, this.app())) return null;
     const state = this.state();
     return due_slot(this.settings.update_at, this.now(), state.scheduled_update, (slot) => this.store.save_evaluation(this.id, { ...state, scheduled_update: slot }));
   }
@@ -404,17 +456,29 @@ export class Flake {
 
   // ── Jobs ─────────────────────────────────────────────────────────────────
 
-  private launch(trigger: string): Promise<Launched> {
-    return launch_job(this.store, this.agents, this.now, this.update_request(trigger));
+  // Starts the update, handing its run the server App's token on stdin when it reaches GitHub through the App; the token
+  // is taken to last the update's whole timeout where GitHub allows, as the push comes last.
+  private async launch(trigger: string): Promise<Launched> {
+    const token = await this.run_token(this.settings.update_timeout);
+    const access: AppAccess | null = token === null ? null : { repository: token.repository, nix: token.nix };
+    this.launch_access = access;
+    const repository = github_repository(this.settings.url);
+    if (pushes_to_github(this.settings, this.app()) && !pushes_to_github(this.settings, access?.repository === true)) {
+      return { job_id: null, error: `The server's GitHub App is not installed on ${repository?.name ?? this.settings.url}, and the flake names no push_ssh_key`, unreachable: false };
+    }
+    const stdin = token !== null && wants_run_token(this.settings, access) ? token.token : null;
+    return launch_job(this.store, this.agents, this.now, { ...this.update_request(trigger, access), stdin });
   }
 
   // Keeps an update that could not start in the history, with why.
   private record_failed_launch(trigger: string, error: string): number {
-    return record_failed_job(this.store, this.now, this.update_request(trigger), error);
+    return record_failed_job(this.store, this.now, this.update_request(trigger, this.launch_access), error);
   }
 
-  private update_request(trigger: string): LaunchRequest {
-    return { owner: this.id, kind: "update", noun: "update", agent: this.settings.host, operation: update_operation(this.settings, this.checked_attributes(this)), trigger };
+  // The update's job; its operation says how it reaches GitHub, while the token itself only ever travels on the run's stdin.
+  private update_request(trigger: string, access: AppAccess | null): LaunchRequest {
+    const operation = update_operation(this.settings, this.checked_attributes(this), access);
+    return { owner: this.id, kind: "update", noun: "update", agent: this.settings.host, operation, trigger };
   }
 
   private async poll_job(job: Job): Promise<void> {

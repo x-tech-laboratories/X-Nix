@@ -48,14 +48,6 @@ at its switch step, and tell pulling agents about the freeze and their windows.
 
 ## GitHub
 
-### Every GitHub call through the App
-
-X-Nix holds a [GitHub App](/user/integrations/#github-app) and shows what its tokens reach, but its jobs still use
-the older credentials: a flake's `access_tokens_file` for Nix's fetches and pull requests, its own `github_app_id` and
-`github_app_key_file`, and `push_ssh_key` for pushing the lock. Hand each job an installation token instead (Nix's
-`access-tokens` for its fetches, the pull request's calls, and an HTTPS push in place of the deploy key), and retire
-those keys.
-
 ### Watch branch heads through the App
 
 Find new revisions within seconds without webhooks: one batched GraphQL query every 10 seconds, with the App's token,
