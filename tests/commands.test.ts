@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { build, cache_holds, evaluate, github_update, local_update } from "../src/agent/operations/deploy.ts";
+import { build, cache_holds, evaluate, github_update, local_update, tend_pull_request } from "../src/agent/operations/deploy.ts";
 import { perform } from "../src/agent/operations/index.ts";
 import { announce_marker_token, type ProgramResult } from "../src/agent/programs.ts";
 import { ConfigError, deployment_settings, flake_settings, parse_config } from "../src/server/config.ts";
@@ -654,6 +654,83 @@ describe("the update", () => {
 
       expect(await github_update(context, operation, fake_github({ errors: [{ message: "Resource not accessible by integration" }] }).fetcher)).toBe(1);
       expect(output()).toContain("GitHub refused to set pull request #8 to merge: Resource not accessible by integration");
+    });
+  });
+
+  describe("tending the update's pull request", () => {
+    const folder = mkdtempSync(join(tmpdir(), "x-nix-tend-"));
+    const token_file = join(folder, "nix-access-tokens.conf");
+    writeFileSync(token_file, "access-tokens = github.com=test-token\n");
+    const operation = { kind: "tend_pull_request" as const, pull_request: { repository: "owner/config", head: "x-nix/flake-update", token_file, app: null, merge: "squash" as const } };
+
+    // An open pull request as GitHub's GraphQL lists it.
+    const open_pull = (state: { merge_state?: string; checks?: string | null; auto_merge?: boolean } = {}) => ({
+      id: "PR_node9", number: 9, url: "https://github.com/owner/config/pull/9", mergeStateStatus: state.merge_state ?? "BLOCKED", headRefOid: "c".repeat(40),
+      autoMergeRequest: state.auto_merge === false ? null : { mergeMethod: "SQUASH" },
+      commits: { nodes: [{ commit: { statusCheckRollup: state.checks === null ? null : { state: state.checks ?? "PENDING" } } }] },
+    });
+
+    // A fetch answering the open pull request list with the test's, and the rest as GitHub would, keeping every request.
+    function fake_github(pulls: unknown[], update_branch: { status: number; body: unknown } = { status: 202, body: {} }) {
+      const requests: { url: string; method: string; body: unknown }[] = [];
+      const fetcher = (async (url: string, init: RequestInit) => {
+        const body = init.body === undefined ? undefined : JSON.parse(String(init.body));
+        requests.push({ url, method: init.method!, body });
+        const answer = url.endsWith("/graphql") && String(body.query).includes("pullRequests") ? { status: 200, body: { data: { repository: { pullRequests: { nodes: pulls } } } } }
+          : url.endsWith("/graphql") ? { status: 200, body: { data: {} } }
+          : url.endsWith("/update-branch") ? update_branch
+          : { status: 200, body: {} };
+        return new Response(JSON.stringify(answer.body), { status: answer.status });
+      }) as typeof fetch;
+      return { fetcher, requests };
+    }
+
+    async function tend(pulls: unknown[], update_branch?: { status: number; body: unknown }) {
+      const { context, output } = fake_context(() => ({}));
+      const github_api = fake_github(pulls, update_branch);
+      const exit_code = await tend_pull_request(context, operation, github_api.fetcher);
+      const lines = output().trim().split("\n");
+      return { exit_code, tended: JSON.parse(lines.at(-1)!), requests: github_api.requests.map((request) => `${request.method} ${request.url.replace("https://api.github.com", "")}`), bodies: github_api.requests.map((request) => request.body) };
+    }
+
+    it("does nothing when no pull request is open", async () => {
+      const { exit_code, tended, requests } = await tend([]);
+      expect(exit_code).toBe(0);
+      expect(tended).toEqual({ action: "none", number: null, url: null, reason: null });
+      expect(requests).toEqual(["POST /graphql"]);
+    });
+
+    it("closes it with a comment once its checks fail", async () => {
+      const { tended, requests, bodies } = await tend([open_pull({ checks: "FAILURE" })]);
+      expect(tended).toMatchObject({ action: "closed", number: 9, reason: "its checks failed" });
+      expect(requests).toEqual(["POST /graphql", "POST /repos/owner/config/issues/9/comments", "PATCH /repos/owner/config/pulls/9"]);
+      expect(bodies[2]).toEqual({ state: "closed" });
+    });
+
+    it("closes it once it conflicts with the base branch", async () => {
+      const { tended } = await tend([open_pull({ merge_state: "DIRTY" })]);
+      expect(tended).toMatchObject({ action: "closed", reason: "it conflicts with the base branch" });
+    });
+
+    it("brings its branch up to date when the base moved past it, and closes it when GitHub cannot", async () => {
+      const behind = await tend([open_pull({ merge_state: "BEHIND" })]);
+      expect(behind.tended).toMatchObject({ action: "updated", number: 9 });
+      expect(behind.requests.at(-1)).toBe("PUT /repos/owner/config/pulls/9/update-branch");
+      expect(behind.bodies.at(-1)).toEqual({ expected_head_sha: "c".repeat(40) });
+
+      const conflicting = await tend([open_pull({ merge_state: "BEHIND" })], { status: 422, body: { message: "merge conflict" } });
+      expect(conflicting.tended).toMatchObject({ action: "closed" });
+      expect(conflicting.requests.at(-1)).toBe("PATCH /repos/owner/config/pulls/9");
+    });
+
+    it("sets it to merge when it is not yet, and otherwise waits", async () => {
+      const unset = await tend([open_pull({ auto_merge: false })]);
+      expect(unset.tended).toMatchObject({ action: "waiting", number: 9 });
+      expect(unset.bodies.at(-1)).toMatchObject({ variables: { id: "PR_node9", method: "SQUASH" } });
+
+      const set = await tend([open_pull()]);
+      expect(set.tended).toMatchObject({ action: "waiting" });
+      expect(set.requests).toEqual(["POST /graphql"]);
     });
   });
 

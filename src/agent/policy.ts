@@ -317,6 +317,8 @@ export function operation_flakes(operation: Operation): string[] {
     }
     case "local_update":
       return [operation.path.startsWith("/") ? `git+file://${operation.path}` : operation.path];
+    case "tend_pull_request":
+      return [`github:${operation.pull_request.repository}`];
     default:
       return [];
   }

@@ -45,6 +45,12 @@ turns on the pull request's auto-merge with that method, so GitHub merges it onc
 or merges it at once when none are left to wait for. Auto-merge must be allowed in the repository's settings, and the
 App or token needs **Contents: Read and write** to merge.
 
+X-Nix then looks after that pull request every cycle until it merges. When the base branch moves past it, as a branch
+that must be up to date before merging requires, X-Nix brings its branch up to date, which runs its checks again. Once
+its checks fail, or it conflicts with the base branch, X-Nix closes it with a comment saying why, and updates afresh
+once `interval` has passed, opening a new one. Each look asks GitHub's API a few times, well within an App's or a
+token's hourly allowance.
+
 Before either writes or pushes the new lock, it is checked: the system of every deployment naming the flake, and every
 target of a cache naming the flake, is built against it, one after another on the flake's host, which takes as long as
 the builds do and has no time limit of its own. A target that fails to build keeps the lock from landing; the others are

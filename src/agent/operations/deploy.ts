@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 
 import {
   diff_mark, eval_mark, fresh_lookup, is_derivation, is_store_path, show_argv, toplevel, unfetchable_exit_code, type BuildOperation, type CacheHoldsOperation,
-  type ClosureDiffOperation, type EvaluateOperation, type GithubUpdateOperation, type GithubApp, type LocalUpdateOperation, type UpdateCheck, type UpdatePullRequest,
+  type ClosureDiffOperation, type EvaluateOperation, type GithubUpdateOperation, type GithubApp, type LocalUpdateOperation, type MergeMethod, type TendedPullRequest, type TendPullRequestOperation, type UpdateCheck, type UpdatePullRequest,
 } from "../../shared/operations.ts";
 import { marker, on_path, type Context } from "../programs.ts";
 import { checked_derivation, flake_refusal, is_active, no_policy, policy_refused_exit_code, record_system, signature_refusal } from "../policy.ts";
@@ -292,21 +292,8 @@ async function land_as_pull_request(
   message: string, fetcher: typeof fetch,
 ): Promise<number> {
   const say = (line: string) => context.out.write(`${line}\n`);
-  let token: string | null;
-  if (request.app != null) {
-    const minted = await installation_token(request.app, request.repository, fetcher);
-    if ("refusal" in minted) {
-      say(`The GitHub App ${request.app.app_id} could not take a token for ${request.repository}, so the update cannot open a pull request: ${minted.refusal}`);
-      return 1;
-    }
-    token = minted.token;
-  } else {
-    token = request.token_file === null ? null : github_token(request.token_file);
-    if (token === null) {
-      say(`${request.token_file ?? "No access_tokens_file"} holds no github.com access token, so the update cannot open a pull request`);
-      return 1;
-    }
-  }
+  const token = await pull_request_token(request, fetcher, say);
+  if (token === null) return 1;
   const base = (await git(["-C", repository, "rev-parse", "--abbrev-ref", "HEAD"], { stdout: "keep" })).stdout.trim();
   const pushed = await git(["-C", repository, "push", "--force", "origin", `HEAD:refs/heads/${request.head}`]);
   if (pushed.exit_code !== 0) return pushed.exit_code;
@@ -339,31 +326,142 @@ async function land_as_pull_request(
     say(`Opened pull request ${pull.html_url}`);
   }
   if (request.merge == null) return 0;
+  const set = await set_to_merge(github_api(token, request.repository, fetcher), pull.node_id, pull.number, request.merge, say);
+  return set === "refused" ? 1 : 0;
+}
 
-  // Auto-merge waits for the checks the branch requires; GitHub refuses it for a pull request with none left to wait
-  // for, which is merged at once instead.
-  const graphql = await fetcher("https://api.github.com/graphql", {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      query: "mutation($id: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { clientMutationId } }",
-      variables: { id: pull.node_id, method: request.merge.toUpperCase() },
+// The token that opens and tends the pull request: a GitHub App installation's when one is given, else the github.com
+// token of the nix.conf; null, said why, when there is none.
+async function pull_request_token(request: UpdatePullRequest, fetcher: typeof fetch, say: (line: string) => void): Promise<string | null> {
+  if (request.app != null) {
+    const minted = await installation_token(request.app, request.repository, fetcher);
+    if ("refusal" in minted) {
+      say(`The GitHub App ${request.app.app_id} could not take a token for ${request.repository}, so the update cannot open a pull request: ${minted.refusal}`);
+      return null;
+    }
+    return minted.token;
+  }
+  const token = request.token_file === null ? null : github_token(request.token_file);
+  if (token === null) say(`${request.token_file ?? "No access_tokens_file"} holds no github.com access token, so the update cannot open a pull request`);
+  return token;
+}
+
+interface GithubApi {
+  rest: (path: string, init?: { method?: string; body?: unknown }) => Promise<Response>;
+  graphql: (query: string, variables: Record<string, unknown>) => Promise<Response>;
+}
+
+function github_api(token: string, repository: string, fetcher: typeof fetch): GithubApi {
+  const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "content-type": "application/json" };
+  return {
+    rest: (path, init = {}) => fetcher(`https://api.github.com/repos/${repository}${path}`, {
+      method: init.method ?? "GET", headers, ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
     }),
-  });
-  if (!graphql.ok) return refused(graphql, `set pull request #${pull.number} to merge`);
+    graphql: (query, variables) => fetcher("https://api.github.com/graphql", { method: "POST", headers, body: JSON.stringify({ query, variables }) }),
+  };
+}
+
+// Turns on the pull request's auto-merge. GitHub refuses it for a pull request with no required check left to wait
+// for, which is merged at once instead.
+async function set_to_merge(api: GithubApi, node_id: string, number: number, merge: MergeMethod, say: (line: string) => void): Promise<"waiting" | "merged" | "refused"> {
+  const graphql = await api.graphql(
+    "mutation($id: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { clientMutationId } }",
+    { id: node_id, method: merge.toUpperCase() },
+  );
+  if (!graphql.ok) {
+    say(`GitHub refused to set pull request #${number} to merge: ${graphql.status} ${(await graphql.text()).slice(0, 300)}`);
+    return "refused";
+  }
   const errors = ((await graphql.json()) as { errors?: { message: string }[] }).errors ?? [];
   if (errors.length === 0) {
-    say(`Pull request #${pull.number} will ${request.merge} once its required checks pass`);
-    return 0;
+    say(`Pull request #${number} will ${merge} once its required checks pass`);
+    return "waiting";
   }
   if (!errors.some((error) => /clean status/i.test(error.message))) {
-    say(`GitHub refused to set pull request #${pull.number} to merge: ${errors.map((error) => error.message).join("; ").slice(0, 300)}`);
+    say(`GitHub refused to set pull request #${number} to merge: ${errors.map((error) => error.message).join("; ").slice(0, 300)}`);
+    return "refused";
+  }
+  const merged = await api.rest(`/pulls/${number}/merge`, { method: "PUT", body: { merge_method: merge } });
+  if (!merged.ok) {
+    say(`GitHub refused to merge pull request #${number}: ${merged.status} ${(await merged.text()).slice(0, 300)}`);
+    return "refused";
+  }
+  say(`Merged pull request #${number} (${merge})`);
+  return "merged";
+}
+
+// ── Pull request upkeep ──────────────────────────────────────────────────────
+
+const open_pull_request_query = `query($owner: String!, $name: String!, $head: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(headRefName: $head, states: OPEN, first: 1) {
+      nodes { id number url mergeStateStatus headRefOid autoMergeRequest { mergeMethod } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
+    }
+  }
+}`;
+
+interface OpenPullRequest {
+  id: string;
+  number: number;
+  url: string;
+  mergeStateStatus: string;
+  headRefOid: string;
+  autoMergeRequest: { mergeMethod: string } | null;
+  commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] };
+}
+
+// Looks after the update's open pull request, printing what it did as one JSON line: closes it, with a comment saying
+// why, once its checks fail or it conflicts with the base; brings its branch up to date when the base moved past it;
+// and sets it to merge when it is not yet.
+export async function tend_pull_request(context: Context, operation: TendPullRequestOperation, fetcher: typeof fetch = fetch): Promise<number> {
+  const request = operation.pull_request;
+  const say = (line: string) => context.err.write(`${line}\n`);
+  const report = (tended: TendedPullRequest) => {
+    context.out.write(`${JSON.stringify(tended)}\n`);
+    return 0;
+  };
+  const token = await pull_request_token(request, fetcher, say);
+  if (token === null) return 1;
+  const api = github_api(token, request.repository, fetcher);
+  const [owner, name] = request.repository.split("/");
+  const found = await api.graphql(open_pull_request_query, { owner, name, head: request.head });
+  const answer = found.ok ? ((await found.json()) as { data?: { repository?: { pullRequests: { nodes: OpenPullRequest[] } } }; errors?: { message: string }[] }) : null;
+  const nodes = answer?.data?.repository?.pullRequests.nodes;
+  if (nodes === undefined) {
+    say(`GitHub did not list the open pull requests: ${found.status} ${answer?.errors?.map((error) => error.message).join("; ") ?? ""}`.trim());
     return 1;
   }
-  const merged = await api(`/pulls/${pull.number}/merge`, { method: "PUT", body: { merge_method: request.merge } });
-  if (!merged.ok) return refused(merged, `merge pull request #${pull.number}`);
-  say(`Merged pull request #${pull.number} (${request.merge})`);
-  return 0;
+  const [pull] = nodes;
+  if (pull === undefined) return report({ action: "none", number: null, url: null, reason: null });
+  const at = { number: pull.number, url: pull.url };
+  const checks = pull.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null;
+  const problem = checks === "FAILURE" || checks === "ERROR" ? "its checks failed"
+    : pull.mergeStateStatus === "DIRTY" ? `it conflicts with the base branch` : null;
+  if (problem !== null) return close(api, pull.number, problem, say).then((closed) => (closed ? report({ action: "closed", ...at, reason: problem }) : 1));
+  if (pull.mergeStateStatus === "BEHIND") {
+    const updated = await api.rest(`/pulls/${pull.number}/update-branch`, { method: "PUT", body: { expected_head_sha: pull.headRefOid } });
+    if (updated.ok) return report({ action: "updated", ...at, reason: "the base branch moved past it" });
+    const why = `GitHub could not bring its branch up to date: ${updated.status} ${(await updated.text()).slice(0, 200)}`;
+    if (updated.status !== 422) {
+      say(why);
+      return 1;
+    }
+    return close(api, pull.number, why, say).then((closed) => (closed ? report({ action: "closed", ...at, reason: why }) : 1));
+  }
+  if (request.merge != null && pull.autoMergeRequest === null) {
+    const set = await set_to_merge(api, pull.id, pull.number, request.merge, say);
+    if (set === "refused") return 1;
+    return report({ action: set, ...at, reason: null });
+  }
+  return report({ action: "waiting", ...at, reason: null });
+}
+
+// Closes the pull request with a comment saying why; its branch stays, for the next update to replace.
+async function close(api: GithubApi, number: number, reason: string, say: (line: string) => void): Promise<boolean> {
+  await api.rest(`/issues/${number}/comments`, { method: "POST", body: { body: `X-Nix closed this pull request because ${reason}. The next update opens a new one.` } });
+  const closed = await api.rest(`/pulls/${number}`, { method: "PATCH", body: { state: "closed" } });
+  if (!closed.ok) say(`GitHub refused to close pull request #${number}: ${closed.status} ${(await closed.text()).slice(0, 300)}`);
+  return closed.ok;
 }
 
 interface PullRequest {

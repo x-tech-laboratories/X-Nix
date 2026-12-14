@@ -315,6 +315,22 @@ export interface UpdatePullRequest {
 
 export type MergeMethod = "merge" | "squash" | "rebase";
 
+// Looks after the open pull request an update opened: brings its branch up to date with the base, sets it to merge,
+// or closes it when its checks fail or it conflicts, so the flake can update afresh. Prints one TendedPullRequest as JSON.
+export interface TendPullRequestOperation {
+  kind: "tend_pull_request";
+  pull_request: UpdatePullRequest;
+}
+
+export interface TendedPullRequest {
+  // none: no pull request is open; waiting: its checks or auto-merge are still running; updated: its branch was brought
+  // up to date with the base; merged: it merged now; closed: it was closed, for `reason`.
+  action: "none" | "waiting" | "updated" | "merged" | "closed";
+  number: number | null;
+  url: string | null;
+  reason: string | null;
+}
+
 // A GitHub App installed on the repository, which opens the pull request with a token of its installation.
 export interface GithubApp {
   app_id: string;
@@ -450,7 +466,7 @@ export type Operation = (
   | ProbeOperation | StoreProbeOperation | BootProbeOperation | GenerationsOperation | ProductsOperation | LocateOperation | PieceOperation
   | DerivationsOperation | CacheHoldsOperation | FreezeRunsOperation | ClosureDiffOperation | RemoteHeadsOperation | ProgramsOperation | WakeOperation | KeptAwakeOperation | TimedOperation
   | NixConfigOperation | EvaluateOperation | BuildOperation | SwitchOperation | GithubUpdateOperation | LocalUpdateOperation | ConfirmSwitchOperation | SignalRollbackOperation
-  | CacheCheckOperation | CacheBuildOperation | CachePushOperation | CacheBuildAllOperation | InstallOperation | MediaOperation
+  | CacheCheckOperation | CacheBuildOperation | CachePushOperation | CacheBuildAllOperation | InstallOperation | MediaOperation | TendPullRequestOperation
 ) & Marked;
 
 export type OperationKind = Operation["kind"];
@@ -458,7 +474,7 @@ export type OperationKind = Operation["kind"];
 const operation_kinds: OperationKind[] = [
   "probe", "store_probe", "boot_probe", "generations", "products", "locate", "piece", "derivations", "cache_holds", "freeze_runs", "closure_diff", "remote_heads", "programs", "wake",
   "kept_awake", "timed", "nix_config", "evaluate", "build", "switch", "github_update", "local_update", "confirm_switch", "signal_rollback", "cache_check", "cache_build",
-  "cache_push", "cache_build_all", "install", "media",
+  "cache_push", "cache_build_all", "install", "media", "tend_pull_request",
 ];
 
 // Whether a value names an operation this protocol knows; the agent checks each field as it reads it.
