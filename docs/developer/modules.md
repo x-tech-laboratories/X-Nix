@@ -65,7 +65,7 @@ server's `main.ts` and the page's `pages.tsx`.
 | `rows.ts`          | One decoder per table for the store's rows, and safe parsing of JSON columns.               |
 | `retention.ts`     | Prunes old history (`keep_pruning`, `prune_history`).                                       |
 | `summaries.ts`     | Each deployment's drift and each cache's coverage, for `/api/drift` and `/api/coverage`.    |
-| `supersede.ts`     | Stops an evaluation or build a newer revision made stale; `max_supersede_delay`.            |
+| `supersede.ts`     | The one rule set for superseding by revision, its persisted `max_supersede_delay` chains. |
 | `force.ts`         | Freezing a host's other runs while a forced job runs, and thawing them after.               |
 | `webhook.ts`       | The push webhook: checks the signature, debounces, evaluates, reads and updates.            |
 | `config.ts`        | Parses and checks the config file into typed settings with defaults; `Status` and `worse()`. |
@@ -85,7 +85,7 @@ server's `main.ts` and the page's `pages.tsx`.
 | `deployment/held_build.ts` | A Build held as a job without a run while its host builds another system.             |
 | `deployment/build_gate.ts` | One system build at a time per host, across every deployment.                         |
 | `deployment/switch_run.ts` | Polling a running job; confirming or rolling back a guarded switch; judging how it ended. |
-| `deployment/superseding.ts` | Stopping what a newer revision made stale, and starting a stopped Build again.      |
+| `deployment/superseding.ts` | Applying supersede.ts to the deployment's own evaluation, waiting switch and Builds. |
 | `deployment/daily.ts` | The deployment's daily Build.                                                              |
 | `deployment/reads.ts` | Package diff, generations and their sizes, rollback, the closure browser.                  |
 | `schedule.ts`      | Daily time-of-day slots every owner's schedule shares.                                       |

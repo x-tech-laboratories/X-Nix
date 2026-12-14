@@ -13,8 +13,8 @@
 //
 // The wait ends early, its job failed and switch_wait cleared, when the build fails or makes another system than the
 // evaluation named (end_wait, refuse_built), when a person stops it (Deployment.stop_before_start), when a new action
-// takes its place (preempt_wait, whose build carries on for that action), or when a newer revision supersedes an
-// automatic one (superseding.ts).
+// takes its place (preempt_wait, whose build carries on for that action), or when a newer revision naming another system
+// supersedes one an automatic switch or a fleet run started (superseding.ts).
 
 import { randomBytes } from "node:crypto";
 

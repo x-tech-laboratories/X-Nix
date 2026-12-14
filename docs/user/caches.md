@@ -53,14 +53,18 @@ job **Started by** `revision`, with the same back-off; not while the fleet is fr
 Build all and the daily `build_at` still run as before, as extras: what they build is kept in the same table, so it is
 not built again.
 
-With `cancel_superseded`, on by default, a cache whose declared flake moves to a newer revision stops the check still
-running at the older one at once. A Build or Build all runs on until the new revision is evaluated for the deployments
-the cache serves, and is stopped only when none of the systems it builds is still a deployment's target; one building
-an installable, or one of a cache whose check evaluates its deployments (`cache` set on them), runs to its end. A
-stopped Build or Build all someone started starts again from the new revision. A push always runs to its end.
+With `cancel_superseded`, on by default, a cache whose declared flake moves to a newer revision stops a check still
+running at an older one at once, and checks again. A Build, Build all or push runs on until the new revision is
+evaluated for every deployment needing what it makes, and is stopped only when none of its store paths is still a
+deployment's target; one building an installable, or a configuration no deployment evaluates, runs to its end, and so
+does one whose new evaluation failed. A stopped one is not started again: the deployments build the new revision's
+systems and the cache pushes them, as its absences say. A deployment whose system the cache's own check evaluates
+(`cache` set on it) evaluates the new revision itself while the cache builds, so the two never wait on each other. A
+collection always runs to its end.
 
 After Collect now, every store path the cache held is unknown until the check it starts at once. When jobs keep being superseded for `max_supersede_delay`, the next one runs to its end so
-a flake that changes faster than it builds still gets built.
+a flake that changes faster than it builds still gets built, and a deployment switching automatically takes that
+build's system before catching up ([deployments](/user/deployments/#superseded-jobs)).
 
 ## Build, Push and Build all
 
@@ -174,7 +178,7 @@ values read meanwhile.
 | `push_command`   | none                              | Run with a store path appended to push it; Build also pushes with it.   |
 | `retry_push`     | `true`                            | Push every system the cache lacks that one of its hosts built.          |
 | `build_pending`  | `false`                           | Build the cache's own targets no deployment builds when they are built nowhere. |
-| `cancel_superseded` | `true`                         | Stop a check a newer revision made stale, and a Build or Build all once none of its systems is a target. |
+| `cancel_superseded` | `true`                         | Stop a check a newer revision made stale, and a Build, Build all or push once none of its systems is a target. |
 | `max_supersede_delay` | `30m`                        | How long jobs may keep being superseded before one runs to its end.     |
 | `drop_pushed`    | none                              | Targets kept only in the cache once fully pushed.                       |
 | `eval_jobs_bin`  | `nix-eval-jobs`                   | The program Build all evaluates every target with.                      |

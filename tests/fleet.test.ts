@@ -280,6 +280,17 @@ describe("a fleet run", () => {
     expect(agent.operations.some((operation) => operation.kind === "signal_rollback")).toBe(true);
   });
 
+  it("reads a host whose job a newer revision superseded as skipped, not failed", async () => {
+    const { fleet, store } = make_fleet([{ id: "web-1" }]);
+    const { run } = await fleet.start({ action: "switch", selector: "*" });
+    store.finish_job(run!.hosts[0]!.job_id!, "failed", null, "Superseded by revision fedcba987654 before its build finished", clock.now);
+    await fleet.advance();
+
+    const ended = fleet.run(run!.id)!;
+    expect(ended.hosts[0]).toMatchObject({ state: "skipped", message: "Superseded by revision fedcba987654 before its build finished" });
+    expect(ended.state).toBe("succeeded");
+  });
+
   it("fails a host whose switch checks failed with nothing to roll back, even when its run ended well", async () => {
     const unchanged = "@@x-nix-switch activated\n@@x-nix-switch outcome unchanged Health check 1 (curl) failed with status 7\n";
     for (const exit_code of [0, 1]) {

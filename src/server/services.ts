@@ -242,19 +242,16 @@ export async function nix_services(
     unknown_system: settings.unknown_system,
   }));
   // An update or a push that changed a flake has every deployment and cache naming the flake evaluate afresh, the
-  // evaluations naming the update job as their parent. A newer revision first stops the jobs it made stale, as each
-  // deployment's and cache's cancel_superseded allows.
+  // evaluations naming the update job as their parent, and cycle at once: each cycle first stops the jobs the newer
+  // revision made stale, as supersede.ts says and each one's cancel_superseded allows.
   const on_updated = (flake: Flake, job_id: number | null) => {
-    const revision = flake.reading()?.revision ?? null;
     for (const deployment of deployments.filter((candidate) => candidate.settings.flake_id === flake.id)) {
       deployment.request_evaluation(job_id);
-      const superseding = revision === null ? Promise.resolve() : deployment.supersede(revision);
-      void superseding.then(() => poller.refresh(deployment));
+      void poller.refresh(deployment);
     }
     for (const cache of caches.filter((candidate) => candidate.settings.flake_id === flake.id)) {
       cache.request_check(job_id);
-      const superseding = revision === null ? Promise.resolve() : cache.supersede(revision);
-      void superseding.then(() => poller.refresh(cache));
+      void poller.refresh(cache);
     }
   };
   // An update checks the system of every deployment naming the flake whose attribute is known, and every target of its caches.

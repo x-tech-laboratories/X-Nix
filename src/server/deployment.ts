@@ -29,8 +29,8 @@
 // ── The job state machine ──
 //
 // At most one main job (update, build, a switch kind, rollback, collect) runs per deployment, with an evaluation beside
-// it. Each cycle first thaws what was frozen for a force started job that has ended, then does the first of these that
-// applies:
+// it. Each cycle first thaws what was frozen for a force started job that has ended and stops the jobs a newer revision
+// superseded (deployment/superseding.ts, by the rules of supersede.ts), then does the first of these that applies:
 //
 //   1. A main job is running: poll it (deployment/switch_run.ts). Two kinds of job have no run of their own yet, and
 //      the stored evaluation names them instead:
@@ -39,11 +39,10 @@
 //      Each is cleared once its run starts, or when it fails or is stopped (stop_before_start); force_start starts
 //      either at once, freezing the host's other runs (deployment/force_start.ts). Once any job ends,
 //      the next cycle evaluates afresh.
-//   2. superseded_build: a Build a newer revision stopped starts again once that revision is evaluated
-//      (deployment/superseding.ts). A Build or automatic switch a newer revision would supersede first waits for that
-//      revision's evaluation, stepped beside it in step 1, and is stopped only when the system changed.
-//   3. A daily job's slot came round (deployment/daily.ts).
-//   4. Otherwise probe the host, step the evaluation and judge drift and the switch absence (deployment/reading.ts,
+//      While a Build or a waiting switch runs and the target revision lacks its evaluation, the evaluation is stepped
+//      beside it, so a new revision is evaluated at once whatever cancel_superseded says.
+//   2. A daily job's slot came round (deployment/daily.ts).
+//   3. Otherwise probe the host, step the evaluation and judge drift and the switch absence (deployment/reading.ts,
 //      deployment/evaluation.ts, deployment/switch_absence.ts), then start the Build the target revision's system lacks,
 //      unless it is built where the deployment builds or a cache serving it holds it (deployment/absences.ts), and else
 //      the automatic switch the absence found due.
@@ -79,8 +78,8 @@ import { capitalise, is_switch_kind, job_noun, launch_guarded, note_switch_end, 
 import * as reads from "./deployment/reads.ts";
 import { probe_cycle } from "./deployment/reading.ts";
 import { action_refusal, ask_about_revision, pin_refusal, revision_refusal } from "./deployment/refusals.ts";
-import { rebuild_due, rebuild_superseded, settle_superseding, supersede, superseding_waits } from "./deployment/superseding.ts";
-import { evaluations_view } from "./deployment/targets.ts";
+import { supersede_jobs } from "./deployment/superseding.ts";
+import { evaluations_view, revision_driven, target_absent } from "./deployment/targets.ts";
 import type { DeploymentEvaluations, DeploymentTarget, HostDeploymentView } from "../shared/api_types.ts";
 import { poll_job } from "./deployment/switch_run.ts";
 import {
@@ -211,17 +210,17 @@ export class Deployment extends DeploymentCore {
   private async step(options: { force_eval?: boolean }): Promise<void> {
     await thaw_once(this.store, this.agents);
     if (options.force_eval && this.running_evaluation() === null) this.request_evaluation();
-    await settle_superseding(this);
+    await supersede_jobs(this);
     const job = this.running_job();
     if (job !== null) {
       await this.poll_job(job);
-      // A check the cache finished while the job runs reaches the page now, not once the job ends; and a job a newer
-      // revision waits to supersede has that revision evaluated beside it.
-      if (this.running_job() !== null && (cache_check_unread(this) || superseding_waits(this))) await probe_cycle(this);
-      await settle_superseding(this);
+      // A check the cache finished while the job runs reaches the page now, not once the job ends; and a new revision is
+      // evaluated beside a Build or a waiting switch, which superseding then judges against it.
+      const running = this.running_job();
+      if (running !== null && (cache_check_unread(this) || this.evaluates_beside(running))) await probe_cycle(this);
+      await supersede_jobs(this);
       return;
     }
-    if (rebuild_due(this)) return rebuild_superseded(this);
     const due = scheduled_due(this);
     if (due !== null) return launch_scheduled(this, due.kind, due.slot);
     const switching = await probe_cycle(this);
@@ -231,10 +230,13 @@ export class Deployment extends DeploymentCore {
     if (switching?.state === "due") await launch_auto_switch(this, switching);
   }
 
-  // Stops the evaluation, Build, or automatic switch still building, that a newer revision of the flake made stale (see
-  // deployment/superseding.ts).
-  supersede(revision: string): Promise<void> {
-    return this.serial(() => supersede(this, revision));
+  // Whether the evaluation steps beside the running job: a Build, or a switch still waiting on its build or push, while
+  // an evaluation of the target revision runs or is absent. A switch's own run, an update, a rollback or a collection
+  // waits until it ends, as before.
+  private evaluates_beside(job: Job): boolean {
+    if (job.kind !== "build" && this.evaluation().switch_wait?.job_id !== job.id) return false;
+    if (this.store.running_job(this.id, ["eval"]) !== null) return true;
+    return revision_driven(this) && this.evaluating_cache() === null && target_absent(this);
   }
 
   // ── Actions ──────────────────────────────────────────────────────────────

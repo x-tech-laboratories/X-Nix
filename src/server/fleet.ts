@@ -19,6 +19,7 @@ import type { Deployment, Message } from "./deployment.ts";
 import { local_path, short_revision } from "./nixos/flake.ts";
 import { switch_verdict } from "./nixos/switch.ts";
 import type { Store } from "./store.ts";
+import { superseded_prefix } from "./supersede.ts";
 import { command_marker_token } from "../shared/operations.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -426,6 +427,8 @@ export class Fleet {
       return;
     }
     if (job.state === "failed" && run.stopped_jobs?.includes(job.id)) return this.finish_host(host, "skipped", job.error ?? "Stopped", now);
+    // A Build or a switch still building that a newer revision superseded did not fail; the host takes the newer one.
+    if (job.state === "failed" && job.error?.startsWith(superseded_prefix) === true) return this.finish_host(host, "skipped", job.error, now);
     if (job.state === "failed") return this.finish_host(host, "failed", job.error ?? "The job failed", now);
     const outcome = run.action === "switch" ? switch_verdict(job.output, command_marker_token(job.command)).outcome : null;
     // A switch whose checks failed with nothing to roll back failed, even from an agent that still ended it well.

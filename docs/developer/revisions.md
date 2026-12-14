@@ -4,7 +4,7 @@ sidebar:
   order: 10
 ---
 
-**Status: design; steps 1 to 4 are built.** This page describes where X-Nix is going; [Flows](/developer/flows/) describes
+**Status: design; steps 1 to 5 are built.** This page describes where X-Nix is going; [Flows](/developer/flows/) describes
 what it does today. [Moving there](#moving-there) says which steps are built and how they differ from this design. The choice behind it is in [decisions](/decisions/#drive-everything-from-flake-revisions).
 
 ## The idea
@@ -52,7 +52,7 @@ rather than per revision:
 - A new job, or a run that ends, makes its owner cycle at once (`follow_new_jobs`, `RunNudges`).
 - A deployment of a declared flake is evaluated once per revision, as soon as the revision is recorded (step 2, below).
 - Builds are fixed at the evaluated commit and refused when they make a different store path (`built_refusal`).
-- Superseding exists, with `max_supersede_delay` (`supersede.ts`).
+- Superseding exists, with `max_supersede_delay` (`supersede.ts`); step 5 makes it one rule set by revision.
 - A cache's `build_pending` builds each revision once.
 - `parent_job_id` records the job whose end started each job.
 
@@ -82,9 +82,10 @@ rather than per revision:
    reference rather than a declared flake, or a `path:` flake, evaluates every `eval_interval` whatever changed, as the
    slow resync that finds its revisions.
 8. **Superseding is a rule set per owner**, with chains kept in memory and exceptions: a switch someone asked for, a
-   fleet run's Build and a push are never stopped. It also stops builds whose system did not change.
-9. **Absences are stored as special states.** `switch_wait`, `held_build`, `superseded_build`, `auto_switch_due`
-   (gone in step 4), `pending_build` (gone in step 3) and the schedule slots each encode something missing, in each owner's own JSON, and a cycle takes
+   fleet run's Build and a push are never stopped. It also stops builds whose system did not change. *Step 5 makes it
+   one rule set by revision, with its chains in the store; only a switch someone asked for keeps its exception.*
+9. **Absences are stored as special states.** `switch_wait`, `held_build`, `superseded_build` (gone in step 5),
+   `auto_switch_due` (gone in step 4), `pending_build` (gone in step 3) and the schedule slots each encode something missing, in each owner's own JSON, and a cycle takes
    only the first step that applies, so evaluation → build → push → switch takes several cycles.
 10. **The job tree has no revision.** There is no way to list every job of a revision.
 11. **Some changes are not announced.** A host's running system changing is seen only by its 5-minute probe, an
@@ -268,7 +269,7 @@ The reconciler can grow beside today's owners, one step at a time, each step shi
    its own target rows, and Build all becomes the reconciler's build absences. **Built** (see below).
 4. Deploy per revision: `host_deployments` and the switch absence replace drift and the automatic-switch steps of the
    deployment's state machine. **Built** (see below).
-5. Supersede by revision, as above, replacing `supersede.ts`'s per-owner rules.
+5. Supersede by revision, as above, replacing `supersede.ts`'s per-owner rules. **Built** (see below).
 6. Drop the owners' cycles down to the slow reads that remain.
 
 ### Step 1 as built
@@ -409,3 +410,36 @@ above:
   still means the host runs the target's system (which with revisions is the target revision's), and
   `switch_failure`, `deferred_switch`, `units_failed`, the guarded switch with its watchdog, rollback and fleet runs
   are unchanged.
+
+### Step 5 as built
+
+The rule set is `supersede.ts`, applied by `deployment/superseding.ts` and `Cache.supersede_jobs()`, described in the
+[flows](/developer/flows/#superseding); `supersede_chains` and `jobs.superseded_by_revision_id` are in the
+[data model](/developer/data-model/#supersede_chains), and a superseded job's page links the revision that stopped it.
+`Evaluation.superseding`, `Evaluation.superseded_build`, the cache's remembered `superseding`, the in-memory
+`Supersessions` and the per-owner `supersede()` calls are gone. Where it differs from the design above:
+
+- **Applied by each owner's cycle, without remembered state.** Every cycle of a deployment or cache judges its own
+  running jobs against its target revision; `on_updated` only asks for an evaluation or check and a cycle at once. What
+  a job waits for is read from the `evaluations` table each time, so a restart loses nothing.
+- **Builds.** A build waits for the target evaluation of every deployment needing one of its store paths: those whose
+  evaluations name it, the deployment owning it and the deployments a cache serves. A failed one keeps the build, as
+  decided; when a later retry of that evaluation succeeds while the build still runs, the build is judged again then. A
+  fleet run's Build is no longer exempt; a fleet run counts a superseded host as skipped.
+- **Pushes** are judged like builds, by their `pushing` cache entries; a stopped push's entries become `unknown`.
+- **Switches.** Only a switch an automatic switch or a fleet run started that is still in its `switch_wait` (building,
+  or waiting for the cache) is stopped, when the new revision names another system. A switch whose own run started is
+  never stopped, because whether its activation began is known only from a marker line read after the fact; stopping
+  it could leave the host rolling back. A switch someone asked for keeps its exception. While a switch waits, the
+  stored target stays the one it was started for.
+- **No restart state.** A stopped Build or cache build is not started again; the new revision's build and push absences
+  build and push what it lacks. A Build of a deployment that does not evaluate per revision names no revision and is
+  never superseded.
+- **`max_supersede_delay`** keeps one chain per flake and job kind in `supersede_chains`, shared by every owner of the
+  flake. The kept job's revision is the target of each automatic deployment needing its system until its host runs it
+  (`landing_revision`); then the deployment catches up. A deployment that does not switch automatically just moves on.
+- **Evaluating beside.** A Build or a waiting switch has the target revision evaluated beside it whenever that
+  evaluation is absent, whatever `cancel_superseded` says (it then only never stops anything). A deployment whose
+  cache's check evaluates for it evaluates the new revision on its own while that cache runs a build, push or
+  collection, so a cache's build no longer waits on a check it holds up; once the target is evaluated and the cache is
+  free, its check evaluates for the deployment again.

@@ -137,17 +137,27 @@ switches are not held. A switch that began building inside a window runs on if t
 ## Superseded jobs
 
 With `cancel_superseded`, on by default, a deployment whose declared flake moves to a newer revision stops what is
-still running at the older one, so the new revision lands without waiting for it:
+still running at an older one, so the new revision lands without waiting for it:
 
-- a running evaluation, which starts again at once at the new revision;
-- a Build, and an automatic switch still building first, are kept until the new revision is evaluated for the
-  deployment, which happens beside them. They are stopped only if the new revision builds a different system: a Build
-  then starts again from the new revision at once, and the new evaluation finds the automatic switch due again. When
-  the new revision builds the same system, or its evaluation fails, they run on to their end, and the history says why.
+- a running evaluation is stopped at once, and the new revision evaluated in its place;
+- a Build is kept until the new revision has been evaluated for every deployment that builds the same system, which
+  happens beside it. It is stopped only once none of the systems it builds is still any deployment's target: a build
+  of a system that did not change, or one another deployment still targets, runs on to its end, and so does one whose
+  new evaluation failed. Nothing starts the stopped Build again; the deployment builds the new revision's system as
+  soon as that revision is evaluated, as it always does.
+- a switch an automatic switch or a fleet run started, while it is still building or waiting for its system to reach
+  the cache, is stopped once the new revision's evaluation names another system. A fleet run counts its host as
+  skipped, not failed.
 
-A switch that has started activating, a push, a switch someone asked for and a fleet run's jobs always run to their end, and a pinned
-deployment is never superseded. A stopped job ends as superseded, not as a failure. When jobs keep being superseded for
-`max_supersede_delay`, the next one runs to its end so a flake that changes faster than it builds still lands.
+A switch whose own run has started (it may already be activating) always runs to its end, and so does any switch
+someone asked for; the host is then simply behind the new revision. A pinned deployment is never superseded. A stopped
+job ends as "Superseded by revision …", not as a failure, and its page links the revision that stopped it. With
+`cancel_superseded` off nothing is stopped, but a new revision is still evaluated beside a running Build.
+
+When newer revisions keep stopping one kind of job for `max_supersede_delay`, counted from when the first stopped job
+started, the job judged then runs to its end, so a flake that changes faster than it builds still lands: a deployment
+that switches automatically and needs that build's system switches to its revision first, then catches up with the
+newest. How far each chain has got is kept in the database, so a restart of the server does not reset it.
 
 ## Build
 
@@ -397,8 +407,8 @@ named `configuration`; a switch to a `target_host` always switches.
 | `auto_switch_after` | `30m`                             | How long the target's system must have been available before an automatic switch. |
 | `auto_switch_max_input_age` | none                      | Do not switch by itself while the oldest locked input is older than this. |
 | `auto_switch_windows` | the fleet's                     | When an automatic switch may start; see [maintenance windows](#maintenance-windows). |
-| `cancel_superseded` | `true`                            | Stop an evaluation, Build or automatic switch still building that a newer revision made stale. |
-| `max_supersede_delay` | `30m`                           | How long jobs may keep being superseded before one runs to its end.  |
+| `cancel_superseded` | `true`                            | Stop an evaluation, Build, or automatic or fleet switch still building, that a newer revision made stale ([Superseded jobs](#superseded-jobs)). |
+| `max_supersede_delay` | `30m`                           | How long jobs of one kind may keep being superseded before one runs to its end and its system is deployed first. |
 | `build_at`          | none                              | Build daily at this local time.                                      |
 | `switch_wrapper`    | none                              | A command each program of the switch runs inside, outside sudo.      |
 | `host_post_switch`  | none                              | The host's own `switchCommands.postSwitch` run after the switch, by name. |
