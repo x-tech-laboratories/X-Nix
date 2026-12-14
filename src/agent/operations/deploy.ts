@@ -432,6 +432,8 @@ export async function tend_pull_request(context: Context, operation: TendPullReq
     return 1;
   }
   const [pull] = nodes;
+  const watched = operation.watched;
+  if (pull === undefined && typeof watched === "number" && Number.isSafeInteger(watched) && watched > 0) return ended(api, watched, report, say);
   if (pull === undefined) return report({ action: "none", number: null, url: null, reason: null });
   const at = { number: pull.number, url: pull.url };
   const checks = pull.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null;
@@ -454,6 +456,21 @@ export async function tend_pull_request(context: Context, operation: TendPullReq
     return report({ action: set, ...at, reason: null });
   }
   return report({ action: "waiting", ...at, reason: null });
+}
+
+// Reports how the pull request X-Nix last saw open ended, once none is open: merged, or closed without merging.
+async function ended(api: GithubApi, number: number, report: (tended: TendedPullRequest) => number, say: (line: string) => void): Promise<number> {
+  const found = await api.rest(`/pulls/${number}`);
+  if (!found.ok) {
+    say(`GitHub did not show pull request #${number}: ${found.status} ${(await found.text()).slice(0, 300)}`);
+    return 1;
+  }
+  const pull = (await found.json()) as { html_url: string; state: string; merged?: boolean; merged_at?: string | null };
+  const at = { number, url: pull.html_url };
+  if (pull.merged === true || (pull.merged_at ?? null) !== null) return report({ action: "merged", ...at, reason: null });
+  // One reopened since the list was read is looked after on the next look.
+  if (pull.state === "open") return report({ action: "waiting", ...at, reason: null });
+  return report({ action: "unmerged", ...at, reason: "it was closed without merging" });
 }
 
 // Closes the pull request with a comment saying why; its branch stays, for the next update to replace.

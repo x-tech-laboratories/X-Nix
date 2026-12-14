@@ -149,9 +149,10 @@ export function tends_pull_request(settings: FlakeSettings): boolean {
   return pushes_to_github(settings) && settings.land_update === "pull_request" && settings.merge_pull_request !== null;
 }
 
-// Looks after the flake's open update pull request: up to date with its base, set to merge, or closed once it fails.
-export function tend_pull_request_operation(settings: FlakeSettings): TendPullRequestOperation {
-  return { kind: "tend_pull_request", pull_request: update_pull_request(settings) };
+// Looks after the flake's open update pull request: up to date with its base, set to merge, or closed once it fails;
+// with none open, asks how the one last seen open, `watched`, ended.
+export function tend_pull_request_operation(settings: FlakeSettings, watched: number | null = null): TendPullRequestOperation {
+  return { kind: "tend_pull_request", pull_request: update_pull_request(settings), watched };
 }
 
 // ── Build ────────────────────────────────────────────────────────────────────

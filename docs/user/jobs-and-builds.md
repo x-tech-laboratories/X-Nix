@@ -28,7 +28,7 @@ Long jobs keep running if the X-Nix server or the agent restarts, and the page p
 ### Chains of jobs
 
 A job that another job's end started remembers that job, so one chain shows why something ran. An update that changed
-the flake starts the evaluations and cache checks of everything naming it; a check that finds targets not built starts
+the flake, or whose pull request merged, starts the evaluations and cache checks of everything naming it; a check that finds targets not built starts
 Build all (with `build_pending`) and a push retry (with `retry_push`); an automatic switch was started after the
 evaluation, check or Build all that first found the system it switches to; and a switch that builds on another host
 first starts that build. So "why did this host switch at 21:14?" reads back from the switch: the check that found its

@@ -228,6 +228,22 @@ describe("superseding a cache's jobs", () => {
     expect(again.command).toContain('"name":"host"');
   });
 
+  it("checks the new revision at once after a merged update stops the old check, the check naming the update as its parent", async () => {
+    const harness = make_cache();
+    await harness.cache.cycle();
+    const old = harness.cache.running_job()!;
+    expect(old.kind).toBe("check");
+    clock.now += 60;
+
+    // What an update's merge does to every cache naming the flake: ask for a check, stop what is stale, cycle at once.
+    harness.cache.request_check(7);
+    await harness.cache.supersede(newer);
+    await harness.cache.cycle();
+
+    expect(harness.store.job(old.id)).toMatchObject({ state: "failed", error: reason });
+    expect(harness.cache.running_job()).toMatchObject({ kind: "check", parent_job_id: 7 });
+  });
+
   it("never stops a push", async () => {
     const harness = make_cache();
     const id = harness.store.create_job({ deployment_id: "fleet", kind: "push", command: "{}", agent: null, run_id: "push-run", trigger: "manual", started_epoch: clock.now });

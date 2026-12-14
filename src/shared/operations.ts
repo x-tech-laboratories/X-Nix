@@ -342,16 +342,20 @@ export interface UpdatePullRequest {
 export type MergeMethod = "merge" | "squash" | "rebase";
 
 // Looks after the open pull request an update opened: brings its branch up to date with the base, sets it to merge,
-// or closes it when its checks fail or it conflicts, so the flake can update afresh. Prints one TendedPullRequest as JSON.
+// or closes it when its checks fail or it conflicts, so the flake can update afresh. With none open, it asks how the
+// pull request it last saw open ended. Prints one TendedPullRequest as JSON.
 export interface TendPullRequestOperation {
   kind: "tend_pull_request";
   pull_request: UpdatePullRequest;
+  // The number of the pull request X-Nix last saw open; absent or null when none.
+  watched?: number | null;
 }
 
 export interface TendedPullRequest {
   // none: no pull request is open; waiting: its checks or auto-merge are still running; updated: its branch was brought
-  // up to date with the base; merged: it merged now; closed: it was closed, for `reason`.
-  action: "none" | "waiting" | "updated" | "merged" | "closed";
+  // up to date with the base; merged: it merged, now or since the last look, as GitHub's auto-merge or a person merges
+  // it; closed: X-Nix closed it, for `reason`; unmerged: it was closed elsewhere without merging.
+  action: "none" | "waiting" | "updated" | "merged" | "closed" | "unmerged";
   number: number | null;
   url: string | null;
   reason: string | null;

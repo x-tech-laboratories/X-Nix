@@ -48,8 +48,12 @@ App or token needs **Contents: Read and write** to merge.
 X-Nix then looks after that pull request every cycle until it merges. When the base branch moves past it, as a branch
 that must be up to date before merging requires, X-Nix brings its branch up to date, which runs its checks again. Once
 its checks fail, or it conflicts with the base branch, X-Nix closes it with a comment saying why, and updates afresh
-once `interval` has passed, opening a new one. Each look asks GitHub's API a few times, well within an App's or a
-token's hourly allowance.
+once `interval` has passed, opening a new one. While a pull request is open, X-Nix looks at least once a minute. Once it
+merges, by GitHub's auto-merge or by a person, X-Nix reads the flake at once instead of waiting out `interval`, so every
+deployment evaluates and every cache naming the flake checks the merged lock straight away (a cache with
+`build_pending` then starts Build all). Those jobs are [chained](/user/jobs-and-builds/#chains-of-jobs) to the update
+that opened the pull request. One closed elsewhere without merging is noted and left alone. Each look asks GitHub's API
+a few times, well within an App's or a token's hourly allowance.
 
 Before either writes or pushes the new lock, it is checked: the system of every deployment naming the flake, and every
 target of a cache naming the flake, is built against it, one after another on the flake's host, which takes as long as

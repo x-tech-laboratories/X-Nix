@@ -700,6 +700,32 @@ describe("the update", () => {
       expect(requests).toEqual(["POST /graphql"]);
     });
 
+    it("says how the pull request it watched ended once none is open: merged, closed without merging, or open again", async () => {
+      const ended = async (answer: { status: number; body: unknown }) => {
+        const requests: string[] = [];
+        const fetcher = (async (url: string, init: RequestInit) => {
+          requests.push(`${init.method} ${url.replace("https://api.github.com", "")}`);
+          const chosen = url.endsWith("/graphql") ? { status: 200, body: { data: { repository: { pullRequests: { nodes: [] } } } } } : answer;
+          return new Response(JSON.stringify(chosen.body), { status: chosen.status });
+        }) as typeof fetch;
+        const { context, output } = fake_context(() => ({}));
+        const exit_code = await tend_pull_request(context, { ...operation, watched: 9 }, fetcher);
+        const lines = output().trim().split("\n");
+        return { exit_code, requests, output: output(), tended: exit_code === 0 ? JSON.parse(lines.at(-1)!) : null };
+      };
+      const url = "https://github.com/owner/config/pull/9";
+
+      const merged = await ended({ status: 200, body: { html_url: url, state: "closed", merged: true, merged_at: "2026-12-14T01:00:00Z" } });
+      expect(merged.tended).toEqual({ action: "merged", number: 9, url, reason: null });
+      expect(merged.requests).toEqual(["POST /graphql", "GET /repos/owner/config/pulls/9"]);
+      expect((await ended({ status: 200, body: { html_url: url, state: "closed", merged: false, merged_at: null } })).tended)
+        .toEqual({ action: "unmerged", number: 9, url, reason: "it was closed without merging" });
+      expect((await ended({ status: 200, body: { html_url: url, state: "open", merged: false } })).tended).toMatchObject({ action: "waiting", number: 9 });
+      const missing = await ended({ status: 404, body: { message: "Not Found" } });
+      expect(missing.exit_code).toBe(1);
+      expect(missing.output).toContain("GitHub did not show pull request #9: 404");
+    });
+
     it("closes it with a comment once its checks fail", async () => {
       const { tended, requests, bodies } = await tend([open_pull({ checks: "FAILURE" })]);
       expect(tended).toMatchObject({ action: "closed", number: 9, reason: "its checks failed" });
