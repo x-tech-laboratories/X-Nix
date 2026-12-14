@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-14
 
+- refactor(github): the GitHub App client and its Settings section come from X-App 0.170's server/github_app and web/react/github_app_settings, X-Nix keeping its routes, environment names, job tokens and commit comparison
 - test(agent): give each test file its own temporary folder and switches' folder, so a switch's gate no longer sweeps the shared /tmp, which took up to seconds per sweep under the full suite and ran the switch tests past their time, leave nothing in /tmp, and have Nix parse the media expressions side by side
 - feat(flakes): land an update once it evaluates by default, and with check_update build leave its commit as a candidate built by one Build per deployment as children of the update, on each deployment's build host and in parallel across hosts, landing it through its pull request or a Land job only once every Build passed
 - fix(agent): accept GitHub App installation tokens in the stateless format GitHub issues since 2026, ghs_ with an app id and a JWT of about 520 characters, which the agent refused as no token at all, failing every update that reached GitHub through the App
