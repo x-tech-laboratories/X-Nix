@@ -16,6 +16,7 @@ import { consider_auto_switch } from "./auto_switch.ts";
 import type { DeploymentCore } from "./core.ts";
 import { schedule } from "./daily.ts";
 import { due_for_evaluation, fold_cache_check, launch_evaluation, poll_evaluation, shared_pass_for } from "./evaluation.ts";
+import { align_target } from "./targets.ts";
 
 export const probe_timeout_in_seconds = 60;
 
@@ -30,6 +31,8 @@ export async function probe_cycle(d: DeploymentCore): Promise<void> {
   else if (due_for_evaluation(d) && !(d.settings.eval_agent !== null && d.attribute() === null) && shared_pass_for(d) === null) evaluating = launch_evaluation(d);
   const [probe, folded] = await Promise.all([d.agents.get(d.settings.host).run(probe_operation(), { timeout_in_seconds: probe_timeout_in_seconds }), evaluating]);
   const evaluation = folded ?? d.evaluation();
+  // The target system is the target revision's evaluation, which the stored evaluation follows.
+  align_target(d, evaluation);
 
   const fields = parse_probe(probe.stdout);
   if (fields === null) {

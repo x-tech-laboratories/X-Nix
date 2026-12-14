@@ -18,6 +18,7 @@ import { clock, collect, current_closure, FakeAgent, generations_result, make_de
 import type { CoverageEntry, DriftEntry } from "../src/server/summaries.ts";
 import { defined } from "./helpers/defined.ts";
 import { before } from "../src/shared/text.ts";
+import type { DeploymentEvaluations } from "../src/shared/api_types.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -148,6 +149,27 @@ describe("/api/flakes", () => {
 // ── Deployments ──────────────────────────────────────────────────────────────
 
 describe("/api/deployments", () => {
+  it("lists a deployment's evaluations per revision with the revision it targets", async () => {
+    const store = new Store(":memory:");
+    const flakes = new Map([["config", flake_settings({ id: "config", url: "github:owner/config" })]]);
+    const harness = make_deployment({ flake: "config", configuration: "host" }, { store, flakes });
+    const revision = store.upsert_revision({
+      flake_id: "config", commit: "a".repeat(40), nar_hash: null, last_modified_epoch: null, committed_epoch: null, parent_commit: null, seen_by: "read", seen_by_job_id: null,
+    }, clock.now);
+    store.place_revision(revision.id, 1);
+    const hash = harness.deployment.evaluations().operation_hash!;
+    store.finish_revision_evaluation({ revision_id: revision.id, deployment_id: "host-deploy", operation_hash: hash }, {
+      state: "succeeded", out_path: target_closure, job_id: null, counted: false, started_epoch: clock.now, finished_epoch: clock.now,
+    });
+    const { inject } = await start_app(harness);
+
+    const answer = (await inject("GET", "/api/deployments/host-deploy/evaluations")).json<DeploymentEvaluations>();
+
+    expect(answer).toMatchObject({ mode: "revision", target: { commit: "a".repeat(40) }, operation_hash: hash, evaluations: [{ commit: "a".repeat(40), state: "succeeded", out_path: target_closure }] });
+    expect((await inject("GET", "/api/deployments/host-deploy/evaluations?limit=1")).json<DeploymentEvaluations>().evaluations).toHaveLength(1);
+    expect((await inject("GET", "/api/deployments/missing/evaluations")).statusCode).toBe(404);
+  });
+
   it("lists each deployment with its actions", async () => {
     const { inject } = await start_app(make_deployment({ flake: "github:owner/config" }));
 

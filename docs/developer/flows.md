@@ -49,13 +49,13 @@ Each cycle first thaws what was frozen for a force-started job that has ended, t
 
 | Step | When                                  | Does                                                                        | Module                     |
 | ---- | ------------------------------------- | --------------------------------------------------------------------------- | -------------------------- |
-| 1    | A main job is running                 | Polls it; confirms or rolls back a guarded switch; judges how it ended.     | `deployment/switch_run.ts` |
+| 1    | A main job is running                 | Polls it; confirms or rolls back a guarded switch; judges how it ended. While a newer revision waits to supersede it (`evaluation.superseding`), also steps the evaluation beside it and settles the wait once that revision is evaluated. | `deployment/switch_run.ts`, `deployment/superseding.ts` |
 | 1a   | `evaluation.switch_wait` is set       | A switch building elsewhere first moves build → push → its own run.         | `deployment/switch_wait.ts` |
 | 1b   | `evaluation.held_build` is set        | A Build waits for another system build on its host to end.                  | `deployment/held_build.ts` |
 | 2    | The last cycle armed an automatic switch | Starts it.                                                               | `deployment/auto_switch.ts` |
 | 3    | `evaluation.superseded_build` is set  | Starts the stopped Build again once its newer revision is evaluated.        | `deployment/superseding.ts` |
 | 4    | A daily slot came round               | Starts the daily Build.                                                     | `deployment/daily.ts`      |
-| 5    | Otherwise                             | Probes the host, steps the evaluation and judges drift.                     | `deployment/reading.ts`, `deployment/evaluation.ts` |
+| 5    | Otherwise                             | Probes the host, steps the evaluation, takes the target from the target revision's evaluation and judges drift. | `deployment/reading.ts`, `deployment/evaluation.ts`, `deployment/targets.ts` |
 
 A waiting switch or held Build is a job with no run of its own yet, named by the stored evaluation; it is cleared once
 its run starts, or when it fails or is stopped (`stop_before_start`). Force start starts either at once, freezing the
@@ -63,6 +63,27 @@ host's other evaluations and builds until it ends (`deployment/force_start.ts`, 
 cycle evaluates afresh. A switch its watchdog set for the next boot leaves `deferred_switch`, and units that failed in
 the kept system leave `units_failed`, each until the running system changes; a failed switch or test leaves
 `switch_failure` at its revision until one succeeds.
+
+### Evaluating per revision
+
+`due_for_evaluation()` in `deployment/evaluation.ts`, with `deployment/targets.ts`. A deployment following a declared
+flake that is not a local path, pinned or with a revision placed at a commit, evaluates by **absence**
+(`revision_driven`): its target revision is the newest revision not abandoned (`Store.latest_revision`), or its pin's
+commit (for a tag, the revision the last evaluation at it read), and it is due when the `evaluations` row of that
+revision, deployment and `operation_hash` is missing, `running` with a job that is no longer running, or `failed` and
+due again (`retry_due`: `retry_interval`, doubled after each counted failure, none after `evaluation_attempts`, 3).
+`launch_evaluation` fixes the run at the target's commit (`evaluating_settings`), names the revision on the job and
+writes a `running` row; `poll_evaluation` writes how it ended under the revision the metadata read. `fold_cache_check`
+writes the row a cache's check found. `align_target` then makes `Evaluation.target`, `target_drv` and `flake_revision`
+the target row's, so the table is their source, including when a force push moves the target back to a revision
+evaluated before. A new revision needs no timer: the next cycle finds it absent, and `on_updated` in `services.ts` has
+every deployment of the flake evaluate at once. `force_eval` (a person, a job's end, a changed running system, a pin)
+still evaluates whatever the table says.
+
+Any other deployment (a plain flake reference, a `path:` flake, or a declared flake none of whose revisions is placed
+at a commit yet) learns of revisions only by evaluating, so it evaluates every `eval_interval` as a slow resync, after a
+failure every `retry_interval`; a declared flake skips it while the flake's own later read finds the revision evaluated
+(`flake_unchanged_since`). There is no daily re-evaluation of an unchanged flake any more.
 
 ### Automatic switch
 
@@ -203,10 +224,19 @@ evaluates afresh:
 3. Each owner keeps a chain per job kind in memory. Once `max_supersede_delay` has passed since the chain's first stop,
    the running job is left to end, noted in the history, and the chain starts afresh, so a flake that moves faster than it builds still lands
    something.
-4. Stop the job's run (`stop_superseded`); the job ends with a "Superseded by revision …" reason, which its owner
+4. A deployment's running evaluation is stopped at once, and its `running` row in `evaluations` deleted. A Build, or an
+   automatic switch still building, is not stopped yet: `evaluation.superseding` keeps the new revision, the job and
+   the system it makes (its revision's `out_path`, else the target), and the deployment evaluates the new revision
+   beside the job (step 1 of the job state machine). Once that revision's evaluation for the deployment ends
+   (`settle_superseding`: its `evaluations` row, or for a revision not kept there the first evaluation that ended
+   since), the job is stopped only if the new system differs, subject to step 3's chain; when it is the same, or the evaluation failed, the job
+   runs to its end and the history says why. A later revision moves what the job waits for. The job's end, or its
+   having started its switch, clears the wait.
+5. Stop the job's run (`stop_superseded`); the job ends with a "Superseded by revision …" reason, which its owner
    never reads as a failure. A job whose run is still starting, or ended before the stop reached it, is left alone. A stopped Build is kept as `evaluation.superseded_build` and starts
-   again once the new revision is evaluated (step 3 of the job state machine); a stopped automatic switch is found due
-   again by the new evaluation.
+   again at once, as its revision is already evaluated (step 3 of the job state machine); a stopped automatic switch is found due
+   again by the new evaluation. A cache's jobs are still stopped at once, as before (step 3 of the revisions design
+   moves caches to store paths).
 
 ## Push webhook
 

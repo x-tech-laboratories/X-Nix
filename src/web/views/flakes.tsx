@@ -228,10 +228,22 @@ export function RevisionsTable({ revisions }: { revisions: FlakeRevisionView[] }
       { label: "Seen", cell: (revision) => <Age epoch={revision.seen_epoch} />, sort: (revision) => revision.seen_epoch },
       { label: "Seen by", cell: (revision) => (revision.seen_by_job_id === null ? seen_by_words[revision.seen_by]
         : <a href={link(["jobs", String(revision.seen_by_job_id)])}>{seen_by_words[revision.seen_by]}</a>), text: (revision) => seen_by_words[revision.seen_by] },
+      { label: "Evaluations", cell: (revision) => <EvaluationCounts revision={revision} />,
+        sort: (revision) => revision.evaluations_succeeded + revision.evaluations_failed + revision.evaluations_running },
       { label: "Jobs", cell: (revision) => (revision.job_count === 0 ? <span className="muted">none</span>
         : <a href={link(["jobs"], { revision: String(revision.id) })}>{revision.job_count === 1 ? "1 job" : `${revision.job_count} jobs`}</a>), sort: (revision) => revision.job_count },
     ]} />
   );
+}
+
+// How the deployments' evaluations of a revision stand, as counts of each state.
+function EvaluationCounts({ revision }: { revision: FlakeRevisionView }) {
+  const parts = [
+    revision.evaluations_succeeded > 0 && <Badge key="succeeded" tone="good" title="Deployments whose evaluation of this revision succeeded">{revision.evaluations_succeeded} succeeded</Badge>,
+    revision.evaluations_failed > 0 && <Badge key="failed" tone="bad" title="Deployments whose evaluation of this revision failed">{revision.evaluations_failed} failed</Badge>,
+    revision.evaluations_running > 0 && <Badge key="running" tone="info" title="Deployments evaluating this revision now">{revision.evaluations_running} running</Badge>,
+  ].filter(Boolean);
+  return parts.length === 0 ? <span className="muted">none</span> : <>{parts.flatMap((part, index) => (index === 0 ? [part] : [" ", part]))}</>;
 }
 
 interface UsedEntry {

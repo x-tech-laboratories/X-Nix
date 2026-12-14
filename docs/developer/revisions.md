@@ -4,7 +4,7 @@ sidebar:
   order: 10
 ---
 
-**Status: design; step 1 is built.** This page describes where X-Nix is going; [Flows](/developer/flows/) describes
+**Status: design; steps 1 and 2 are built.** This page describes where X-Nix is going; [Flows](/developer/flows/) describes
 what it does today. [Moving there](#moving-there) says which steps are built and how they differ from this design. The choice behind it is in [decisions](/decisions/#drive-everything-from-flake-revisions).
 
 ## The idea
@@ -50,7 +50,7 @@ rather than per revision:
   evaluate again and supersede its stale jobs (`on_updated` in `services.ts`).
 - A push webhook reads or updates the flake, or makes the deployments it matches evaluate again (`webhook.ts`).
 - A new job, or a run that ends, makes its owner cycle at once (`follow_new_jobs`, `RunNudges`).
-- A deployment skips evaluating while its flake's revision is unchanged (`flake_unchanged_since`).
+- A deployment of a declared flake is evaluated once per revision, as soon as the revision is recorded (step 2, below).
 - Builds are fixed at the evaluated commit and refused when they make a different store path (`built_refusal`).
 - Superseding exists, with `max_supersede_delay` (`supersede.ts`).
 - A cache's `build_pending` builds each revision once.
@@ -75,8 +75,8 @@ rather than per revision:
    judged on the deployment's 5-minute probe cycle.
 7. **New revisions are found by polling.** With the GitHub App connected, the head watcher finds a `github:` flake's
    new commit within seconds ([below](#watching-branch-heads)); without it or a webhook the flake is read every hour. A deployment naming a flake
-   reference rather than a declared flake, or a `path:` flake, evaluates every `eval_interval` whatever changed, and
-   unchanged flakes are still evaluated again once a day.
+   reference rather than a declared flake, or a `path:` flake, evaluates every `eval_interval` whatever changed, as the
+   slow resync that finds its revisions.
 8. **Superseding is a rule set per owner**, with chains kept in memory and exceptions: a switch someone asked for, a
    fleet run's Build and a push are never stopped. It also stops builds whose system did not change.
 9. **Absences are stored as special states.** `switch_wait`, `held_build`, `superseded_build`, `auto_switch_due`,
@@ -259,7 +259,7 @@ The reconciler can grow beside today's owners, one step at a time, each step shi
 1. Record revisions: write `flake_revisions` from every flake read, update and webhook, and `revision_id` on every
    job. Nothing else changes. **Built** (see below).
 2. Evaluate per revision: `evaluations` replace the deployment's single `Evaluation` as the source of the target, and
-   a new revision starts evaluations at once. `eval_interval` goes.
+   a new revision starts evaluations at once. `eval_interval` goes. **Built** (see below).
 3. Build and cache per store path: `system_builds` and `cache_entries`; the cache's check writes entries rather than
    its own target rows, and Build all becomes the reconciler's build absences.
 4. Deploy per revision: `host_deployments` and the switch absence replace drift and the automatic-switch steps of the
@@ -291,3 +291,37 @@ page lists its revisions and each job's page names its revision. Where it differ
   check is no longer stopped when the flake's read of that same revision follows.
 - `parent_commit` is filled only when GitHub's compare says the head is exactly one commit ahead.
 - Abandoned revisions older than the history's retention go once no kept job names them; the rest are kept.
+
+### Step 2 as built
+
+`evaluations` is in the [data model](/developer/data-model/#evaluations), the due rule in the
+[flows](/developer/flows/#evaluating-per-revision); the host's system tab lists a deployment's evaluations per
+revision, and the flake's revisions count them. Where it differs from the design above:
+
+- **The `Evaluation` document stays.** Drift timing, the switch wait, held and superseded builds, `in_sync` and the
+  rest are not per revision and stay in it. Its `target`, `target_drv` and `flake_revision` are written from the same
+  result as the row, and `align_target` sets them from the target revision's successful row whenever they disagree, so
+  the row is their source; builds and switches still read them from the document.
+- **Evaluated at the target's commit.** An evaluation of a deployment following its branch is fixed at its target
+  revision's commit (`?rev=`), so it evaluates exactly the revision it lacks, even when the branch moved since. A new
+  commit is therefore evaluated once the flake's read, update, head watch or push records it, not when an evaluation
+  happens to read the branch's head; without the App or a webhook that is the flake's hourly read.
+- **`eval_interval` narrowed, not gone.** It is the slow resync for a deployment naming a plain flake reference or a
+  `path:` flake, whose revisions only an evaluation finds, and for a declared flake none of whose revisions is placed at
+  a commit yet. The daily re-evaluation of an unchanged flake is gone. The key is still read.
+- **Retries.** A failed revision is retried after `retry_interval`, then twice that, and is shown failed after three
+  counted attempts until a newer revision arrives or someone asks; a failure whose host never answered is not counted.
+  A forced evaluation (a person, a job's end, a changed running system) still runs whatever the table says, and a
+  success is never overwritten by a later failure.
+- **`operation_hash`** hashes `evaluated_operation` (attribute, nix, the pin's flake reference and `eval_timeout`), not
+  the evaluating host, so moving `eval_agent` does not ask for a new evaluation.
+- **Shared passes.** A pass's `also` attributes report no result of their own, so each deployment's row comes from its
+  own evaluation, which reads what the pass left in nix's cache.
+- **Caches.** A cache's check writes the row of each deployment it evaluates for, under the revision the check read and
+  the deployment's own operation hash. The cache still evaluates its own target list, and its jobs are still
+  superseded at once; both move in step 3.
+- **Superseding** (as [decided](/decisions/#drive-everything-from-flake-revisions)). A deployment's running evaluation of an older revision is stopped at once. A Build,
+  or an automatic switch still building, waits for the new revision's evaluation, which runs beside it, and is stopped
+  then only if the system differs; with the same system, or a failed evaluation, it runs on. `cancel_superseded`, pins,
+  a fleet run's Build, a switch someone asked for and `max_supersede_delay` keep their meaning. The rest of step 5 is
+  still to come.

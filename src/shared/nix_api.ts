@@ -75,7 +75,7 @@ export const nix_api = route_table({
     route: "GET /api/flakes/:id/revisions",
     description:
       "Lists the revisions of one flake X-Nix has seen, newest first by their position on the branch the flake follows, with who saw each first, " +
-      "whether a force push or reset abandoned it, and how many kept jobs work on it; list_jobs with revision lists those jobs.",
+      "whether a force push or reset abandoned it, how many kept jobs work on it, and how many deployments evaluated it successfully, failed or are evaluating it; list_jobs with revision lists those jobs.",
     params: [flake, { name: "limit", schema: whole, optional: true }],
   },
   refresh_flake: { route: "POST /api/flakes/:id/refresh", description: "Reads a flake's metadata again now, and answers with the flake.", params: [flake] },
@@ -88,6 +88,14 @@ export const nix_api = route_table({
   },
   get_deployment: { route: "GET /api/deployments/:id", description: "Shows one deployment: what it runs, what the flake would build and its pin.", params: [deployment] },
   list_deployment_events: { route: "GET /api/deployments/:id/events", description: "Lists the history of one deployment, newest first.", params: [deployment] },
+  list_deployment_evaluations: {
+    route: "GET /api/deployments/:id/evaluations",
+    description:
+      "Lists one deployment's evaluations per flake revision, the latest started first: each revision's commit, whether its evaluation is running, " +
+      "succeeded or failed, the system it names and the job that ran it; with the revision it targets and whether it is due by that revision's " +
+      "absence (revision) or every eval_interval (interval).",
+    params: [deployment, { name: "limit", schema: whole, optional: true }],
+  },
   refresh_deployment: { route: "POST /api/deployments/:id/refresh", description: "Reads the host and evaluates the flake again now, and answers with the deployment.", params: [deployment] },
   run_deployment_action: {
     route: "POST /api/deployments/:id/actions/:action",

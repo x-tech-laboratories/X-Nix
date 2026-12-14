@@ -218,7 +218,7 @@ describe("one flake", () => {
       "/api/jobs": [job(9, { kind: "update", deployment_id: "infra" })],
       "/api/flakes/infra/events": [],
       "/api/flakes/infra/revisions": [
-        revision(3, "c".repeat(40), { position: 12, committed_epoch: now - 2 * 3600, seen_by: "head_watch", job_count: 4 }),
+        revision(3, "c".repeat(40), { position: 12, committed_epoch: now - 2 * 3600, seen_by: "head_watch", job_count: 4, evaluations_succeeded: 2, evaluations_failed: 1, evaluations_running: 1 }),
         revision(2, "b".repeat(40), { position: 11, abandoned: true, seen_by: "update", seen_by_job_id: 9, job_count: 1 }),
         revision(1, "sha256-0123456789abcdefghij", { position: null, job_count: 0 }),
       ],
@@ -245,9 +245,9 @@ describe("one flake", () => {
     expect(html).toContain("title=\"Older than the flake&#x27;s max_input_age\"");
     expect(text).toContain("No events yet.");
     expect(buttons_of(html)).toMatchObject({ "Read now": false, Update: false });
-    expect(text).toContain("cccccccc 12 2h ago 10m ago the head watch 4 jobs");
+    expect(text).toContain("cccccccc 12 2h ago 10m ago the head watch 2 succeeded 1 failed 1 running 4 jobs");
     expect(text).toContain("bbbbbbbb Abandoned 11");
-    expect(text).toContain("an update 1 job");
+    expect(text).toContain("an update none 1 job");
     expect(text).toContain("sha256-01234567");
     expect(text).toContain("a read none");
     expect(html).toContain("href=\"#/jobs?revision=3\"");

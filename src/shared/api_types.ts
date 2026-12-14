@@ -110,9 +110,51 @@ export interface FlakeRevision {
   abandoned: boolean;
 }
 
-// A revision as the flake's page lists it, with how many kept jobs work on it.
+// A revision as the flake's page lists it, with how many kept jobs work on it and how its deployments' evaluations of
+// it stand.
 export interface FlakeRevisionView extends FlakeRevision {
   job_count: number;
+  evaluations_succeeded: number;
+  evaluations_failed: number;
+  evaluations_running: number;
+}
+
+export const evaluation_states = ["running", "succeeded", "failed"] as const;
+export type EvaluationState = (typeof evaluation_states)[number];
+
+// One deployment's evaluation of one revision, for one evaluation operation: the system it names once it succeeded.
+export interface RevisionEvaluation {
+  id: number;
+  revision_id: number;
+  deployment_id: string;
+  // A hash of what else shapes the evaluation (the attribute, the nix it runs, the pin, eval_timeout), so a change of
+  // any of them asks for a new evaluation of the same revision.
+  operation_hash: string;
+  state: EvaluationState;
+  drv_path: string | null;
+  out_path: string | null;
+  // The job that evaluated it: the deployment's own evaluation, or the check of the cache that evaluates for it.
+  job_id: number | null;
+  error: string | null;
+  // The failed attempts counted towards the retry cap; an evaluation whose host never answered is not counted.
+  attempts: number;
+  started_epoch: number;
+  finished_epoch: number | null;
+}
+
+// An evaluation as the deployment's page lists it, with its revision's commit.
+export interface RevisionEvaluationView extends RevisionEvaluation {
+  commit: string;
+}
+
+// A deployment's evaluations per revision: the revision it targets, the operation hash it evaluates with now, and how
+// "due" is decided: by the absence of the target revision's evaluation, or every eval_interval for a deployment whose
+// revisions are found only by evaluating (a plain flake reference or a path: flake).
+export interface DeploymentEvaluations {
+  mode: "revision" | "interval";
+  target: FlakeRevision | null;
+  operation_hash: string | null;
+  evaluations: RevisionEvaluationView[];
 }
 
 // One target a build job built, or tried to.
@@ -214,6 +256,9 @@ export interface Evaluation {
   held_build?: number;
   // A Build a newer revision stopped, started again once that revision is evaluated; absent when none waits.
   superseded_build?: { trigger: string; revision: string; since_epoch: number };
+  // A running Build, or an automatic switch still building, that a newer revision waits to supersede until that
+  // revision's evaluation ends: the system the job makes, to compare with the new one; absent when none waits.
+  superseding?: { revision: string; job_id: number; out_path: string | null; since_epoch: number };
   // The evaluation's operation as JSON when it was launched, so a change of what is evaluated is evaluated afresh; absent
   // from evaluations made before it was kept.
   evaluated_operation?: string;

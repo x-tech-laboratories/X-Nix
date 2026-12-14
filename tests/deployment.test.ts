@@ -4,7 +4,7 @@ import { deployment_view } from "../src/server/app.ts";
 import { AgentError, AgentPool } from "../src/server/agents/agent.ts";
 import { Cache } from "../src/server/cache.ts";
 import { cache_settings, deployment_settings, flake_settings } from "../src/server/config.ts";
-import { Deployment, latest_slot, unchanged_eval_interval_in_seconds } from "../src/server/deployment.ts";
+import { Deployment, latest_slot } from "../src/server/deployment.ts";
 import { wall_clock } from "../src/server/windows.ts";
 import { Store } from "../src/server/store.ts";
 import {
@@ -291,7 +291,7 @@ describe("evaluation timing", () => {
     expect(healthy.deployment.due_for_evaluation()).toBe(false);
   });
 
-  it("skips a timed evaluation while the flake's own later reading finds the revision it evaluated, until a day has passed", async () => {
+  it("skips a timed evaluation while the flake's own later reading finds the revision it evaluated", async () => {
     const flakes = new Map([["config", flake_settings({ id: "config", url: "github:owner/config" })]]);
     const harness = make_deployment({ flake: "config", configuration: "host" }, { flakes });
     await collect(harness);
@@ -313,8 +313,9 @@ describe("evaluation timing", () => {
     expect(harness.deployment.due_for_evaluation()).toBe(true);
     harness.store.save_evaluation(harness.deployment.id, { ...harness.deployment.evaluation(), evaluated_operation: evaluated.evaluated_operation });
     expect(harness.deployment.due_for_evaluation()).toBe(false);
-    rewind_evaluation(harness, unchanged_eval_interval_in_seconds);
-    expect(harness.deployment.due_for_evaluation()).toBe(true);
+    // No longer evaluated again once a day: a new revision is what asks for an evaluation.
+    rewind_evaluation(harness, 86_400);
+    expect(harness.deployment.due_for_evaluation()).toBe(false);
   });
 
   it("never waits longer to retry than to evaluate", () => {

@@ -30,7 +30,7 @@ import { metric_names, sample_retention_in_seconds, type EventRow, type FlakeRev
 import { agent_runs, forget_agent_run, stop_agent_run, stop_job, type AgentRunView } from "./runs.ts";
 import type { NixWorld } from "./services.ts";
 import { coverage_entry, drift_entry, type CoverageEntry, type DriftEntry } from "./summaries.ts";
-import type { ProvisioningView, BuildsAnswer, HealthAnswer, FlakeView, HeadWatchView, HostView, DeploymentView, FleetView, CacheView } from "../shared/api_types.ts";
+import type { ProvisioningView, BuildsAnswer, HealthAnswer, FlakeView, HeadWatchView, HostView, DeploymentView, FleetView, CacheView, DeploymentEvaluations } from "../shared/api_types.ts";
 export type { ProvisioningView, BuildsAnswer, HealthAnswer, ActionView, FlakeUser, FlakeView, GcView, HostView, DeploymentView, FleetView, CacheView } from "../shared/api_types.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
@@ -498,6 +498,12 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
   serve(app, "list_deployment_events", async (request, reply): Promise<EventRow[] | FastifyReply> => {
     const deployment = find(request.params.id, reply);
     return deployment === null ? reply : store.events(deployment.id);
+  });
+
+  // The deployment's target revision and its evaluations per revision.
+  serve(app, "list_deployment_evaluations", async (request, reply): Promise<DeploymentEvaluations | FastifyReply> => {
+    const deployment = find(request.params.id, reply);
+    return deployment === null ? reply : deployment.evaluations(Math.min(200, request.query.limit ?? 20));
   });
 
   // ── Fleet ────────────────────────────────────────────────────────────────

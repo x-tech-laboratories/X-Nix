@@ -1,9 +1,10 @@
 // One NixOS deployment: whether the running system is the one its flake evaluates to, and the jobs that bring it there.
 //
-// Every cycle reads the host's running system, booted system, generation and version with one cheap read. Every
-// `eval_interval` it also evaluates the host's toplevel from the flake and reads `nix flake metadata`, as one long run
-// that outlives a restart of the server; later cycles poll it and judge drift against the stored evaluation until it
-// ends. A failed evaluation is retried after `retry_interval`. Build and switch run as long runs on the agent the
+// Every cycle reads the host's running system, booted system, generation and version with one cheap read. When the
+// target revision of its flake has no evaluation (see deployment/targets.ts), or every `eval_interval` for a flake whose
+// revisions only an evaluation finds, it also evaluates the host's toplevel from the flake and reads `nix flake
+// metadata`, as one long run that outlives a restart of the server; later cycles poll it and judge drift against the
+// stored evaluation until it ends. A failed evaluation is retried after `retry_interval`, backing off, a few times. Build and switch run as long runs on the agent the
 // settings name, one at a time, and every action lands in the job history with its output. With `auto_switch`, drift
 // lasting `auto_switch_after` starts a switch once per target closure, once no earlier fleet stage holds it, and
 // `build_at` starts a daily build. Updating the flake's lock is the flake's own job (see flake.ts). The store, boot
@@ -39,7 +40,8 @@
 //      the next cycle evaluates afresh.
 //   2. auto_switch_due: start the automatic switch the last cycle armed (deployment/auto_switch.ts).
 //   3. superseded_build: a Build a newer revision stopped starts again once that revision is evaluated
-//      (deployment/superseding.ts).
+//      (deployment/superseding.ts). A Build or automatic switch a newer revision would supersede first waits for that
+//      revision's evaluation, stepped beside it in step 1, and is stopped only when the system changed.
 //   4. A daily job's slot came round (deployment/daily.ts).
 //   5. Otherwise probe the host, step the evaluation and judge drift (deployment/reading.ts, deployment/evaluation.ts).
 //
@@ -69,7 +71,9 @@ import { capitalise, is_switch_kind, job_noun, launch_guarded, note_switch_end, 
 import * as reads from "./deployment/reads.ts";
 import { probe_cycle } from "./deployment/reading.ts";
 import { action_refusal, ask_about_revision, pin_refusal, revision_refusal } from "./deployment/refusals.ts";
-import { rebuild_due, rebuild_superseded, supersede } from "./deployment/superseding.ts";
+import { rebuild_due, rebuild_superseded, settle_superseding, supersede, superseding_waits } from "./deployment/superseding.ts";
+import { evaluations_view } from "./deployment/targets.ts";
+import type { DeploymentEvaluations } from "../shared/api_types.ts";
 import { poll_job } from "./deployment/switch_run.ts";
 import {
   known_target, known_target_note, known_target_operation, preempt_wait, save_wait, wait_for_dependencies, waiting_build, type KnownTarget,
@@ -80,7 +84,6 @@ import {
 export { action_ids, type ActionId } from "../shared/action_ids.ts";
 export type { Message, Reading, ScheduledKind, Evaluation, SwitchStep, SwitchWait, DiffOutcome, ActionOutcome } from "../shared/api_types.ts";
 export { latest_slot } from "./schedule.ts";
-export { unchanged_eval_interval_in_seconds } from "./deployment/evaluation.ts";
 export { command_text_settings } from "./deployment/reading.ts";
 
 export interface DeploymentOptions extends CoreOptions {
@@ -130,6 +133,11 @@ export class Deployment extends DeploymentCore {
     return revision_refusal(this, evaluation);
   }
 
+  // The deployment's target revision and its evaluations per revision.
+  evaluations(limit = 20): DeploymentEvaluations {
+    return evaluations_view(this, limit);
+  }
+
   due_for_evaluation(): boolean {
     return due_for_evaluation(this);
   }
@@ -176,11 +184,14 @@ export class Deployment extends DeploymentCore {
     return this.serial(async () => {
       await thaw_once(this.store, this.agents);
       if (options.force_eval && this.running_evaluation() === null) this.request_evaluation();
+      await settle_superseding(this);
       const job = this.running_job();
       if (job !== null) {
         await this.poll_job(job);
-        // A check the cache finished while the job runs reaches the page now, not once the job ends.
-        if (this.running_job() !== null && cache_check_unread(this)) await probe_cycle(this);
+        // A check the cache finished while the job runs reaches the page now, not once the job ends; and a job a newer
+        // revision waits to supersede has that revision evaluated beside it.
+        if (this.running_job() !== null && (cache_check_unread(this) || superseding_waits(this))) await probe_cycle(this);
+        await settle_superseding(this);
         return;
       }
       if (this.auto_switch_due !== null) return launch_auto_switch(this, this.auto_switch_due);

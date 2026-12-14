@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-14
 
+- feat(revisions): evaluate each deployment once per flake revision, keeping each evaluation in an evaluations table that names the deployment's target, evaluating a new revision as soon as it is recorded instead of every eval_interval, and keeping a build a newer revision would supersede until that revision is evaluated, stopping it only when its system changed
 - feat(revisions): keep every flake revision a read, update, head watch, push, evaluation or check finds, ordered on its branch through the GitHub App's compare with force-pushed commits abandoned, name on each job the revision it works on, and list them on the flake's page
 - test: raise the coverage floor to 86% of branches
 - feat(github): hand every flake job that reaches GitHub a token of the server's GitHub App on its run's stdin, so nix fetches with it, the update pushes over HTTPS and opens its pull request with it, and the per-flake token file, App and deploy key are needed only where the App is not installed
