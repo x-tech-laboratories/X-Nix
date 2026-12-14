@@ -26,6 +26,7 @@ export default define_site({
     { label: "User guide", autogenerate: { directory: "user" } },
     { label: "Developer guide", autogenerate: { directory: "developer" } },
     { slug: "roadmap" },
+    { slug: "decisions" },
     { slug: "changelog" },
   ],
 });
