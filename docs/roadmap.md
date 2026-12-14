@@ -28,6 +28,13 @@ section on Settings, through X-App's `plugins`, `plugin_folder` and `server/plug
 
 ## Deployments
 
+### Drive everything from flake revisions
+
+Replace the owners' timers with a reconciler keyed on flake revisions: keep every revision, evaluate each deployment
+once per revision, build and cache per store path, deploy hosts that are behind the newest revision, and supersede by
+revision, all started by events rather than polling. The design and its steps are in
+[Revision-driven reconciliation](/developer/revisions/); it also settles the next item.
+
 ### Keep a build when a new revision leaves the system unchanged
 
 Superseding stops an evaluation or build as soon as the flake has a newer revision, even when that revision builds the
