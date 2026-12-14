@@ -475,6 +475,32 @@ export interface CacheServerReading {
   size_bytes: number | null;
   // The samples of byte-sized metrics and of `size_metric`.
   metrics: MetricSample[];
+  // Its storage and garbage collection, read on the cache's first host; null or absent when none is set.
+  storage?: CacheStorage | null;
+}
+
+// The last run of the cache server's garbage collection unit.
+export interface CacheCollection {
+  unit: string;
+  // Whether the unit is running now.
+  running: boolean;
+  // systemd's Result of the last run, such as success or exit-code.
+  result: string;
+  started_epoch: number | null;
+  // When the last run ended; null while the first one runs, or when it never ran.
+  finished_epoch: number | null;
+  exit_status: number | null;
+}
+
+// The cache server's storage: how full its filesystem is, how long it keeps paths and its last garbage collection.
+export interface CacheStorage {
+  retention: string | null;
+  used_bytes: number | null;
+  size_bytes: number | null;
+  // Null when no gc_unit is set or it could not be read.
+  gc: CacheCollection | null;
+  // Why part of it could not be read, or null.
+  error: string | null;
 }
 
 // ── Flakes ─────────────────────────────────────────────────────────────────────
@@ -803,6 +829,9 @@ export interface CacheView {
   can_push: boolean;
   // Why Build all cannot run now, or null when it can.
   build_all_refusal: string | null;
+  // The cache server's garbage collection unit, and why Collect now cannot start it now, or null when it can.
+  gc_unit: string | null;
+  collect_refusal: string | null;
   reading: CacheReading | null;
   // The cache server's endpoints, and what they last answered.
   server_urls: { info: string | null; health: string | null; metrics: string | null };

@@ -107,6 +107,34 @@ shows what they answered with a status of their own: the store directory and pri
 healthy, its size from `size_metric`, and every metric ending in `_bytes`. A cache that needs a token to read is not
 read with one, so it shows the status it answered with.
 
+## Storage and garbage collection
+
+A cache server without metrics, such as atticd, which answers `/metrics` with 400, still shows its size and its
+garbage collection when the cache names them. All three settings are optional, and the page's **Storage** section shows
+only what is set:
+
+- `storage_path`: a path on the cache's first host (the first of `host`, or the server's own host) whose filesystem
+  holds the server's data. Every cycle that host's agent reads how much of that filesystem is used, out of its size;
+  the used bytes are the cache's size, charted over time, unless `size_metric` gives one. Give the data its own
+  filesystem, such as a ZFS dataset, so the size is the cache's alone.
+- `gc_unit`: the server's garbage collection unit on that host, such as `attic-gc.service`. Every cycle the agent reads
+  with `systemctl show` whether it is running, and when its last run started and ended and how it ended. A last run
+  whose `Result` is not `success` raises the cache server's status to warning with **Garbage collection last failed**.
+  **Collect now** starts the unit as a job of the cache, waiting for it to end and showing what it logged; the storage
+  is read again once it ends. The unit must be listed in the host's agent module, which gives it a sudo rule:
+
+  ```nix
+  services.x-nix-agent.hostUnits = [ "attic-gc.service" ];
+  ```
+
+  Without it the job runs `sudo -n systemctl start <unit>`, which sudo refuses. Set `require_sudo = false` for an agent
+  that runs as root.
+- `retention`: how long the server keeps paths, such as `30 days`, shown as written. X-Nix does not read it from the
+  server's config, so keep it in step, for example by setting both from one Nix value.
+
+A read that fails is noted once in the cache's events and once more when it works again; the page keeps the last
+values read meanwhile.
+
 ## Settings
 
 | Setting          | Default                           | Meaning                                                                 |
@@ -145,3 +173,7 @@ read with one, so it shows the status it answered with.
 | `metrics_url`    | none                              | The cache server's Prometheus metrics, such as `/metrics`.              |
 | `size_metric`    | none                              | The metric whose samples add up to the cache's size in bytes.           |
 | `server_status`  | `warning`                         | The status an unreachable or unhealthy cache server raises.             |
+| `storage_path`   | none                              | An absolute path on the cache's first host whose filesystem holds the cache server's data; its usage is the cache's size. |
+| `gc_unit`        | none                              | The cache server's garbage collection unit on the cache's first host, such as `attic-gc.service`, which Collect now starts. |
+| `retention`      | none                              | How long the cache server keeps paths, such as `30 days`, shown as written. |
+| `require_sudo`   | `true`                            | Start `gc_unit` with `sudo -n`.                                         |

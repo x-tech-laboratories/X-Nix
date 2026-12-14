@@ -132,6 +132,41 @@ describe("one cache", () => {
     serve({ "/api/caches/main": cache("main", { server: { ...server, healthy: false } }), "/api/jobs": [], "/api/caches/main/events": [], "/api/samples": [] });
     expect(text_of(await render_loaded(<CacheView id="main" />))).toContain("Server Unhealthy");
   });
+
+  it("shows the server's storage and last collection, with Collect now", async () => {
+    const gc = { unit: "attic-gc.service", running: false, result: "exit-code", started_epoch: now - 3600, finished_epoch: now - 3000, exit_status: 1 };
+    const storage = { retention: "30 days", used_bytes: 28e9, size_bytes: 44e9, gc, error: "The filesystem of /srv cannot be read" };
+    const server = {
+      status: "warning" as const, checked_epoch: now, messages: [{ level: "warning" as const, text: "Garbage collection last failed: exit-code" }], info: null, healthy: null,
+      size_bytes: 28e9, metrics: [], storage,
+    };
+    serve({ "/api/caches/main": cache("main", { server, gc_unit: "attic-gc.service" }), "/api/jobs": [], "/api/caches/main/events": [], "/api/samples": [] });
+    let html = await render_loaded(<CacheView id="main" />);
+    let text = text_of(html);
+    expect(text).toContain("Server Collection failed");
+    expect(text).toContain("Size 26 GiB of 40.9 GiB (64%)");
+    expect(text).toContain("Retention 30 days");
+    expect(text).toContain("failed: exit-code, status 1");
+    expect(text).toContain("took 10m");
+    expect(text).toContain("The filesystem of /srv cannot be read");
+    expect(buttons_of(html)).toMatchObject({ "Collect now": false });
+
+    const running = { ...storage, error: null, size_bytes: null, gc: { ...gc, running: true, finished_epoch: null } };
+    serve({ "/api/caches/main": cache("main", { server: { ...server, storage: running }, gc_unit: "attic-gc.service", collect_refusal: "A job is already running for this cache" }), "/api/jobs": [], "/api/caches/main/events": [], "/api/samples": [] });
+    html = await render_loaded(<CacheView id="main" />);
+    text = text_of(html);
+    expect(text).toContain("running, started");
+    expect(buttons_of(html)).toMatchObject({ "Collect now": true });
+
+    const never = { ...storage, error: null, used_bytes: null, gc: { ...gc, result: "success", started_epoch: null, finished_epoch: null } };
+    serve({ "/api/caches/main": cache("main", { server: { ...server, status: "online", messages: [], storage: never } }), "/api/jobs": [], "/api/caches/main/events": [], "/api/samples": [] });
+    html = await render_loaded(<CacheView id="main" />);
+    expect(text_of(html)).toContain("never run");
+    expect(buttons_of(html)["Collect now"]).toBeUndefined();
+    const ok = { ...storage, error: null, gc: { ...gc, result: "success", exit_status: 0 } };
+    serve({ "/api/caches/main": cache("main", { server: { ...server, status: "online", messages: [], storage: ok } }), "/api/jobs": [], "/api/caches/main/events": [], "/api/samples": [] });
+    expect(text_of(await render_loaded(<CacheView id="main" />))).toContain("succeeded");
+  });
 });
 
 // ── Flakes ───────────────────────────────────────────────────────────────────

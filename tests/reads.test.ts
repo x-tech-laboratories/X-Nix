@@ -3,9 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { store_probe } from "../src/agent/operations/reads.ts";
+import { cache_storage, store_probe } from "../src/agent/operations/reads.ts";
+import { perform } from "../src/agent/operations/index.ts";
 import type { ProgramResult } from "../src/agent/programs.ts";
 import type { GcFields } from "../src/shared/facts.ts";
+import type { CacheStorageFacts } from "../src/shared/operations.ts";
 import { fake_context } from "./helpers/agent_context.ts";
 
 // A context whose programs answer from `answer` and print nothing, as a read runs them.
@@ -89,5 +91,45 @@ describe("the store read", () => {
     const { context, output } = quiet_context(() => ({ exit_code: 1, stdout: "", stderr: "no such unit" }));
     await store_probe(context, { kind: "store_probe", unit: "nix-gc.service", timer: "nix-gc.timer", store: "/nonexistent-store" });
     expect(JSON.parse(output())).toMatchObject({ svc_state: "", timer_load: "", summary: "", size_bytes: null, paths: null });
+  });
+});
+
+// ── Cache storage ────────────────────────────────────────────────────────────
+
+describe("the cache storage read", () => {
+  const shown = "LoadState=loaded\nActiveState=inactive\nResult=exit-code\nExecMainStartTimestamp=@1788757200\nExecMainExitTimestamp=@1788757500\nExecMainStatus=1\n";
+
+  it("reads the unit's last run with systemctl show, and the filesystem's sizes", async () => {
+    const calls: string[][] = [];
+    const { context, output } = quiet_context((argv) => {
+      calls.push(argv);
+      return ok(shown);
+    });
+    expect(await perform(context, { kind: "cache_storage", unit: "attic-gc.service", path: "/" })).toBe(0);
+    const facts = JSON.parse(output()) as CacheStorageFacts;
+    expect(facts.unit).toEqual({ active_state: "inactive", result: "exit-code", started_epoch: 1788757200, finished_epoch: 1788757500, exit_status: 1 });
+    expect(facts.size_bytes).toBeGreaterThan(0);
+    expect(facts.used_bytes).toBeGreaterThan(0);
+    expect(facts.error).toBeNull();
+    expect(calls[0]?.slice(0, 4)).toEqual(["systemctl", "show", "attic-gc.service", "--timestamp=unix"]);
+    expect(calls[0]).toContain("ExecMainStartTimestamp");
+  });
+
+  it("reads a unit that never ran as having no times or status", async () => {
+    const { context, output } = quiet_context(() => ok("LoadState=loaded\nActiveState=inactive\nResult=success\nExecMainStartTimestamp=\nExecMainExitTimestamp=\nExecMainStatus=0\n"));
+    await cache_storage(context, { kind: "cache_storage", unit: "attic-gc.service", path: null });
+    const facts = JSON.parse(output()) as CacheStorageFacts;
+    expect(facts).toEqual({ unit: { active_state: "inactive", result: "success", started_epoch: null, finished_epoch: null, exit_status: null }, used_bytes: null, size_bytes: null, error: null });
+  });
+
+  it("says why a unit not loaded or a path that cannot be read gives nothing", async () => {
+    const { context, output } = quiet_context(() => ok("LoadState=not-found\nActiveState=inactive\n"));
+    await cache_storage(context, { kind: "cache_storage", unit: "attic-gc.service", path: "/nonexistent-cache-path" });
+    const facts = JSON.parse(output()) as CacheStorageFacts;
+    expect(facts.unit).toBeNull();
+    expect(facts.error).toBe("attic-gc.service is not found on this host; The filesystem of /nonexistent-cache-path cannot be read");
+    const { context: silent, output: silent_output } = quiet_context(() => ({ exit_code: 1, stdout: "", stderr: "" }));
+    await cache_storage(silent, { kind: "cache_storage", unit: "attic-gc.service", path: null });
+    expect((JSON.parse(silent_output()) as CacheStorageFacts).error).toBe("attic-gc.service is unreadable on this host");
   });
 });

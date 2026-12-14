@@ -178,6 +178,11 @@ export const nix_api = route_table({
   list_cache_events: { route: "GET /api/caches/:id/events", description: "Lists the history of one cache, newest first.", params: [cache] },
   refresh_cache: { route: "POST /api/caches/:id/refresh", description: "Checks every target of a cache again now, and answers with the cache.", params: [cache] },
   build_all_targets: { route: "POST /api/caches/:id/build-all", description: "Builds every target of a cache in one job and pushes them.", params: [cache] },
+  collect_cache: {
+    route: "POST /api/caches/:id/collect",
+    description: "Starts the garbage collection unit of a cache's server, its gc_unit, on the cache's first host in one job.",
+    params: [cache],
+  },
   run_cache_action: {
     route: "POST /api/caches/:id/targets/:name/:action",
     description: "Runs an action on one target of a cache: build builds and pushes it, push only pushes what is built.",

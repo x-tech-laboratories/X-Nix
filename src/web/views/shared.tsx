@@ -202,7 +202,8 @@ export function short_revision(revision: string | null): string {
 // ── Jobs ─────────────────────────────────────────────────────────────────────
 
 // The jobs a cache runs, whose owner is a cache rather than a deployment.
-const cache_job_kinds = new Set<Job["kind"]>(["check", "build-target", "build-all", "push"]);
+// A host's own collection is owned by "host:<name>", which is read first, so a "collect" job here is a cache's Collect now.
+const cache_job_kinds = new Set<Job["kind"]>(["check", "build-target", "build-all", "push", "collect"]);
 
 // The jobs the Provision page starts, whose owner is a host being installed or a configuration's media.
 const provision_job_kinds = new Set<Job["kind"]>(["install", "media"]);

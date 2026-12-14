@@ -222,6 +222,7 @@ command line and no other; with an older sudo the module falls back to wider she
 | `bootctl set-oneshot <entry>`, `grub-reboot <entry>` or `efibootmgr --bootnext XXXX`, whichever the host boots with | `sudoAllow.bootEntries` | one entry, no options |
 | `/nix/store/<hash>-x-nix-post-switch-<name>`                            | the host's own `switchCommands.postSwitch`   | none |
 | `systemctl start x-nix-gc.service`                                      | Collect Garbage, `collectGarbage.enable`     | exact |
+| `systemctl start <unit>`                                                | a cache's Collect now, each unit in `hostUnits` | exact |
 | `/bin/sh -c …`                                                          | `sudoAllow.postSwitch`, off on a host that declares `switchCommands` | any command |
 | `ssh …`                                                                 | `sudoAllow.targetHost`                       | any |
 

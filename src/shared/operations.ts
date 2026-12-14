@@ -105,6 +105,32 @@ export interface RemoteHeadsOperation {
   remotes: { url: string; refs: string[] }[];
 }
 
+// A cache server's garbage collection unit and the filesystem its data is kept on; prints one CacheStorageFacts as JSON.
+export interface CacheStorageOperation {
+  kind: "cache_storage";
+  // The collection unit, or null when none is read.
+  unit: string | null;
+  // A path on the filesystem whose usage is the cache's size, or null when none is read.
+  path: string | null;
+}
+
+// The last run of a unit as systemd shows it, each time in seconds; null when it never ran.
+export interface UnitRun {
+  active_state: string;
+  result: string;
+  started_epoch: number | null;
+  finished_epoch: number | null;
+  exit_status: number | null;
+}
+
+export interface CacheStorageFacts {
+  unit: UnitRun | null;
+  used_bytes: number | null;
+  size_bytes: number | null;
+  // Why part of it could not be read, or null.
+  error: string | null;
+}
+
 export interface RemoteHeads {
   exit_code: number;
   // Each ref listed, by name, to its commit.
@@ -464,7 +490,7 @@ export interface Marked {
 
 export type Operation = (
   | ProbeOperation | StoreProbeOperation | BootProbeOperation | GenerationsOperation | ProductsOperation | LocateOperation | PieceOperation
-  | DerivationsOperation | CacheHoldsOperation | FreezeRunsOperation | ClosureDiffOperation | RemoteHeadsOperation | ProgramsOperation | WakeOperation | KeptAwakeOperation | TimedOperation
+  | DerivationsOperation | CacheHoldsOperation | FreezeRunsOperation | ClosureDiffOperation | RemoteHeadsOperation | CacheStorageOperation | ProgramsOperation | WakeOperation | KeptAwakeOperation | TimedOperation
   | NixConfigOperation | EvaluateOperation | BuildOperation | SwitchOperation | GithubUpdateOperation | LocalUpdateOperation | ConfirmSwitchOperation | SignalRollbackOperation
   | CacheCheckOperation | CacheBuildOperation | CachePushOperation | CacheBuildAllOperation | InstallOperation | MediaOperation | TendPullRequestOperation
 ) & Marked;
@@ -472,7 +498,7 @@ export type Operation = (
 export type OperationKind = Operation["kind"];
 
 const operation_kinds: OperationKind[] = [
-  "probe", "store_probe", "boot_probe", "generations", "products", "locate", "piece", "derivations", "cache_holds", "freeze_runs", "closure_diff", "remote_heads", "programs", "wake",
+  "probe", "store_probe", "boot_probe", "generations", "products", "locate", "piece", "derivations", "cache_holds", "freeze_runs", "closure_diff", "remote_heads", "cache_storage", "programs", "wake",
   "kept_awake", "timed", "nix_config", "evaluate", "build", "switch", "github_update", "local_update", "confirm_switch", "signal_rollback", "cache_check", "cache_build",
   "cache_push", "cache_build_all", "install", "media", "tend_pull_request",
 ];

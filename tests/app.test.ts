@@ -784,6 +784,24 @@ describe("/api/caches", () => {
     expect((await inject("POST", "/api/caches/fleet/targets/Alpha/delete")).statusCode).toBe(400);
     expect((await inject("GET", "/api/caches/nope")).statusCode).toBe(404);
   });
+
+  it("starts a cache's gc_unit with Collect now, refusing one without it", async () => {
+    const harness = make_deployment();
+    const values = { cache_url: "https://cache.example/fleet", configurations: ["Alpha"], info_url: false };
+    const collecting = new Cache(cache_settings({ ...values, id: "fleet", gc_unit: "attic-gc.service" }), { store: harness.store, agents: harness.agents, now: () => clock.now });
+    const plain = new Cache(cache_settings({ ...values, id: "plain" }), { store: harness.store, agents: harness.agents, now: () => clock.now });
+    const { inject } = await start_app(harness, [collecting, plain]);
+
+    const view = (await inject("GET", "/api/caches/fleet")).json<CacheView>();
+    expect([view.gc_unit, view.collect_refusal]).toEqual(["attic-gc.service", null]);
+    const started = await inject("POST", "/api/caches/fleet/collect");
+    expect(started.statusCode).toBe(200);
+    expect(collecting.running_job()?.kind).toBe("collect");
+    expect((await inject("POST", "/api/caches/fleet/collect")).statusCode).toBe(409);
+    const refused = await inject("POST", "/api/caches/plain/collect");
+    expect([refused.statusCode, refused.json<{ message: string }>().message]).toEqual([409, "No gc_unit is set, so X-Nix cannot collect this cache's garbage"]);
+    expect((await inject("POST", "/api/caches/nope/collect")).statusCode).toBe(404);
+  });
 });
 
 describe("tokens the config declares", () => {

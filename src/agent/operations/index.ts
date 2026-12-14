@@ -16,7 +16,7 @@ import { build, cache_holds, closure_diff, evaluate, github_update, local_update
 import { derivations } from "./derivations.ts";
 import { freeze_runs } from "./freeze.ts";
 import { install, media } from "./provision.ts";
-import { generations, locate, piece, probe, products, remote_heads, store_probe } from "./reads.ts";
+import { cache_storage, generations, locate, piece, probe, products, remote_heads, store_probe } from "./reads.ts";
 import { confirm_switch, signal_rollback, switch_system } from "./switch.ts";
 
 // ── Performing ───────────────────────────────────────────────────────────────
@@ -48,6 +48,7 @@ async function perform_operation(context: Context, operation: Operation): Promis
     case "freeze_runs": return freeze_runs(context, operation);
     case "closure_diff": return closure_diff(context, operation);
     case "remote_heads": return remote_heads(context, operation);
+    case "cache_storage": return cache_storage(context, operation);
     case "programs":
       if (operation.note !== undefined) context.out.write(`${operation.note}\n`);
       if (operation.host_unit !== undefined && declares_unit(operation.host_unit)) return start_host_unit(context, operation.host_unit);
