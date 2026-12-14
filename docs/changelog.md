@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-14
 
+- test: raise the coverage floor to 86% of branches
 - feat(github): hand every flake job that reaches GitHub a token of the server's GitHub App on its run's stdin, so nix fetches with it, the update pushes over HTTPS and opens its pull request with it, and the per-flake token file, App and deploy key are needed only where the App is not installed
 - docs: design revision-driven reconciliation, where every flake revision drives its evaluations, builds, cache entries and host deployments as absences resolved on events, and record the decisions behind it
 - feat(github): hold one GitHub App for the server, named by githubApp in the environment or made on Settings → GitHub through GitHub's manifest flow, mint its installation tokens, and show where it is installed and whether its token reads public repositories such as nixpkgs
