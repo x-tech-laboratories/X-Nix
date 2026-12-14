@@ -56,7 +56,13 @@ export interface Job {
   finished_epoch: number | null;
   // The force started job it is frozen for, or null while it runs freely.
   frozen_by: number | null;
+  // The job whose end started it, such as the update a check evaluates or the check a Build all builds after; null when
+  // a person, a schedule or a push started it, or its parent was pruned.
+  parent_job_id: number | null;
 }
+
+// A job another started, as the job it came from lists it.
+export type JobLink = Pick<Job, "id" | "deployment_id" | "kind" | "state" | "trigger" | "started_epoch" | "finished_epoch">;
 
 export interface JobWithOutput extends Job {
   output: string;
@@ -66,6 +72,8 @@ export interface JobWithOutput extends Job {
 export interface JobWithOutputFrom extends JobWithOutput {
   // Where the output given starts in the job's whole output.
   output_from: number;
+  // The jobs it started, oldest first.
+  children: JobLink[];
 }
 
 // One target a build job built, or tried to.
@@ -151,6 +159,9 @@ export interface Evaluation {
   inputs_last_modified_epoch: number | null;
   drift_target: string | null;
   drift_since_epoch: number | null;
+  // The job that first evaluated to target, its own evaluation or the cache's check or Build all, which an automatic
+  // switch to it names as its parent; absent or null when unknown.
+  target_found_by?: number | null;
   auto_switch_target: string | null;
   // The last slot of each daily job that has been handled.
   scheduled: Partial<Record<ScheduledKind, number>>;
@@ -455,6 +466,8 @@ export interface CacheReading {
   evaluated_epoch?: number | null;
   // When the flake last changed and its oldest locked input, from the last check's metadata.
   flake?: CheckedFlake | null;
+  // The check, Build all or build job whose end saved these rows; absent from older readings.
+  checked_by?: number | null;
 }
 
 export interface MetricSample {

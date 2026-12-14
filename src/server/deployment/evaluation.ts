@@ -69,7 +69,10 @@ export function fold_cache_check(d: DeploymentCore, cache: Cache, name: string):
     evaluation.eval_error = `${cache.settings.name} cache: ${eval_error}`;
     evaluation.eval_unreachable = false;
   } else if (row.target !== null) {
-    if (row.target !== evaluation.target) evaluation.target_drv = null;
+    if (row.target !== evaluation.target) {
+      evaluation.target_drv = null;
+      evaluation.target_found_by = reading.checked_by ?? null;
+    }
     evaluation.target = row.target;
     evaluation.eval_error = null;
     evaluation.eval_unreachable = false;
@@ -126,6 +129,8 @@ function pass_members(d: DeploymentCore, key: string): DeploymentCore[] {
 // Starts the evaluation, answering with a failed evaluation if it could not start.
 export async function launch_evaluation(d: DeploymentCore): Promise<Evaluation | null> {
   d.force_eval = false;
+  const cause = d.eval_cause;
+  d.eval_cause = null;
   const key = pass_key(d);
   const members = d.attribute() === null ? [] : pass_members(d, key);
   const also = [...new Set(members.map((other) => other.attribute()!))];
@@ -134,7 +139,7 @@ export async function launch_evaluation(d: DeploymentCore): Promise<Evaluation |
   // What is evaluated for this deployment, which the pass's extra systems leave the same.
   const evaluated_operation = JSON.stringify(eval_operation(d.effective_settings(), d.attribute()));
   const operation = eval_operation(d.effective_settings(), d.attribute(), also);
-  const launched = await launch(d, "eval", operation, "schedule", false);
+  const launched = await launch(d, "eval", operation, "schedule", false, cause);
   if (launched.job_id !== null) {
     if (pass !== null) {
       pass.job_id = launched.job_id;
@@ -158,16 +163,21 @@ export async function poll_evaluation(d: DeploymentCore, job: Job): Promise<Eval
   if (followed.outcome === "running") return null;
   const finished = d.store.job(job.id)!;
   const parts = split_eval_output(finished.output, `The evaluation ended before reporting: ${finished.error ?? "no output"}`, command_marker_token(finished.command));
-  return fold_evaluation(d, parts.eval, parts.metadata, job.agent, parts.drv);
+  return fold_evaluation(d, parts.eval, parts.metadata, job.agent, parts.drv, job.id);
 }
 
 // Folds an evaluation and the flake metadata into the stored state, keeping the last good values of a half that failed.
-function fold_evaluation(d: DeploymentCore, eval_result: RunResult, metadata_result: RunResult, evaluated_on: string | null, drv_result: RunResult | null = null): Evaluation {
+// The job that ran it, when one did, is kept as the one that found a target that changed.
+function fold_evaluation(
+  d: DeploymentCore, eval_result: RunResult, metadata_result: RunResult, evaluated_on: string | null, drv_result: RunResult | null = null, job_id: number | null = null,
+): Evaluation {
   const evaluation = d.evaluation();
   evaluation.evaluated_epoch = d.now();
   const out = eval_result.stdout.trim();
   if (eval_result.exit_code === 0 && out !== "") {
-    evaluation.target = out.split("\n").pop()!.trim();
+    const target = out.split("\n").pop()!.trim();
+    if (target !== evaluation.target) evaluation.target_found_by = job_id;
+    evaluation.target = target;
     const drv = drv_result?.exit_code === 0 ? drv_result.stdout.trim() : "";
     evaluation.target_drv = is_derivation(drv) ? drv : null;
     evaluation.eval_error = null;

@@ -252,6 +252,18 @@ describe("evaluation timing", () => {
     expect(harness.deployment.evaluation()).toMatchObject({ target: target_closure, target_drv: null });
   });
 
+  it("names the job that asked for an evaluation as its parent, once, whatever asks after it", async () => {
+    const harness = make_deployment();
+    harness.deployment.request_evaluation(31);
+    harness.deployment.request_evaluation();
+    await collect(harness);
+    expect(harness.store.jobs({ kind: "eval" })[0]?.parent_job_id).toBe(31);
+
+    harness.deployment.request_evaluation();
+    await collect(harness);
+    expect(harness.store.jobs({ kind: "eval" }).map((job) => job.parent_job_id)).toEqual([null, 31]);
+  });
+
   it("evaluates again once eval_interval has passed", async () => {
     const harness = make_deployment();
     await collect(harness);
@@ -666,6 +678,22 @@ describe("automatic switch", () => {
     const job = harness.deployment.running_job()!;
     expect([job.kind, job.trigger]).toEqual(["switch", "automatic"]);
     expect(shown_command(job.command)).toContain("nixos-rebuild switch --flake /etc/nixos");
+  });
+
+  it("names the evaluation that first found its target as its parent, which a later evaluation of the same target leaves", async () => {
+    const harness = make_deployment(automatic);
+    await collect(harness, { metadata: newer_flake() });
+    const [found] = harness.store.jobs({ kind: "eval" });
+    harness.deployment.request_evaluation();
+    await collect(harness, { metadata: newer_flake() });
+    expect(harness.store.jobs({ kind: "eval" })).toHaveLength(2);
+    rewind_drift(harness, 1801);
+    await collect(harness);
+
+    await cycle(harness);
+
+    expect(harness.deployment.evaluation().target_found_by).toBe(found?.id);
+    expect(harness.deployment.running_job()).toMatchObject({ kind: "switch", trigger: "automatic", parent_job_id: found?.id });
   });
 
   it("never retries the same target", async () => {
@@ -1286,6 +1314,90 @@ describe("rollback", () => {
   });
 });
 
+// ── Reads from the host ──────────────────────────────────────────────────────
+
+describe("reads from the host", () => {
+  const a_system = `/nix/store/${"a".repeat(32)}-nixos-system-a`;
+  const b_system = `/nix/store/${"b".repeat(32)}-nixos-system-b`;
+  const generations = generations_result([
+    { generation: 1, path: a_system }, { generation: 2, path: b_system, current: true, profile: true },
+  ]);
+  const path_info = (entries: Record<string, Record<string, unknown>>) => result(0, JSON.stringify(entries));
+
+  it("says why it cannot read the generations, size them, or roll back", async () => {
+    const unread = make_deployment();
+    unread.agent.answers.push(['"kind":"generations"', result(1, "", "permission denied")]);
+    expect(await unread.deployment.generations()).toEqual({ generations: [], error: "Could not read the system profile's generations: permission denied" });
+    expect((await unread.deployment.generation_sizes()).error).toContain("permission denied");
+    expect(await unread.deployment.roll_back(1, "x")).toMatchObject({ ok: false, message: expect.stringContaining("permission denied") });
+    expect((await unread.deployment.closure({ generation: 1 })).error).toContain("permission denied");
+
+    const unsized = make_deployment();
+    unsized.agent.answers.push(['"kind":"generations"', generations], ["--closure-size --json", result(1, "", "error: path not valid")]);
+    expect(await unsized.deployment.generation_sizes()).toEqual({ sizes: [], error: "Could not size the system generations: error: path not valid" });
+  });
+
+  it("sizes each generation nix could size, newest first as listed", async () => {
+    const harness = make_deployment();
+    harness.agent.answers.push(['"kind":"generations"', generations], ["--closure-size --json", path_info({ [b_system]: { closureSize: 2048 } })]);
+    expect(await harness.deployment.generation_sizes()).toEqual({ sizes: [{ generation: 2, closure_size_bytes: 2048 }], error: null });
+  });
+
+  it("keeps a rollback that could not start in the history", async () => {
+    const harness = make_deployment();
+    harness.agent.answers.push(['"kind":"generations"', generations]);
+    harness.agent.start_error = new AgentError("agent busy");
+    const outcome = await harness.deployment.roll_back(1, "x");
+    expect(outcome).toMatchObject({ ok: false, message: "Could not start the rollback: agent busy" });
+    expect(harness.store.job(outcome.job_id!)).toMatchObject({ kind: "rollback", state: "failed" });
+  });
+
+  it("reads a closure's graph of the running, the flake's or a generation's system, saying why it cannot", async () => {
+    const harness = make_deployment();
+    expect((await harness.deployment.closure({})).error).toBe("The running system has not been read yet");
+    expect((await harness.deployment.closure({ which: "target" })).error).toBe("The flake has not been evaluated yet");
+    harness.agent.answers.push(['"kind":"generations"', generations]);
+    expect((await harness.deployment.closure({ generation: 9 })).error).toBe("Generation 9 is not one of the host's system generations");
+    await collect(harness);
+
+    harness.agent.answers.unshift(["--recursive", result(1, "", "error: not in store")]);
+    expect((await harness.deployment.closure({ which: "target" })).error).toBe(`Could not read the closure of ${target_closure}: error: not in store; the flake's closure may not be built on the host yet`);
+    harness.agent.answers.shift();
+    harness.agent.answers.unshift(["--recursive", result(0, "{}")]);
+    expect((await harness.deployment.closure({})).error).toBe(`nix path-info printed nothing readable for ${current_closure}`);
+    harness.agent.answers.shift();
+    harness.agent.answers.unshift(["--recursive", path_info({ [a_system]: { narSize: 10, closureSize: 10, references: [] } })]);
+    expect(await harness.deployment.closure({ generation: 1 })).toMatchObject({ tree: { root: a_system }, error: null });
+  });
+
+  it("compares nothing it cannot, and keeps a diff that failed as a failed job", async () => {
+    const harness = make_deployment();
+    await collect(harness, { evaluation: result(0, `${current_closure}\n`) });
+    expect((await harness.deployment.diff(false)).message).toBe("The running system is already the flake's");
+
+    const unevaluated = make_deployment();
+    unevaluated.agent.probe_result = probe();
+    await unevaluated.deployment.cycle();
+    unevaluated.store.save_evaluation(unevaluated.deployment.id, { ...unevaluated.deployment.evaluation(), target: null });
+    expect((await unevaluated.deployment.diff(false)).message).toBe("The flake has not been evaluated yet");
+
+    const odd = make_deployment();
+    await collect(odd, { evaluation: result(0, "not-a-store-path\n") });
+    expect((await odd.deployment.diff(false)).message).toBe("The running or the flake's closure is not a store path");
+
+    const timed_out = make_deployment();
+    await collect(timed_out);
+    timed_out.agent.answers.push(['"kind":"closure_diff"', result(-1, "", "Timed out")]);
+    expect(await timed_out.deployment.diff(true)).toEqual({ diff: null, message: "Could not compare the closures: Timed out" });
+
+    const failed = make_deployment();
+    await collect(failed);
+    failed.agent.answers.push(['"kind":"closure_diff"', result(1, "", "error: boom")]);
+    await failed.deployment.diff(true);
+    expect(failed.store.jobs({ kind: "diff" })[0]).toMatchObject({ state: "failed", exit_code: 1 });
+  });
+});
+
 // ── Package diff ─────────────────────────────────────────────────────────────
 
 describe("package diff", () => {
@@ -1492,6 +1604,25 @@ describe("a deployment its cache builds", () => {
     expect(harness.deployment.evaluation()).toMatchObject({ target: target_closure, eval_error: null });
   });
 
+  it("switches automatically as a child of the cache job that found its target", async () => {
+    const harness = fed({ auto_switch: true, auto_switch_after: "0" });
+    harness.save_check({ target: target_closure, checked_by: undefined });
+    harness.store.save_cache_reading("fleet", { ...harness.cache.reading()!, checked_by: 77 });
+
+    await collect(harness);
+    await cycle(harness);
+
+    expect(harness.deployment.evaluation().target_found_by).toBe(77);
+    expect(harness.deployment.running_job()).toMatchObject({ kind: "switch", trigger: "automatic", parent_job_id: 77 });
+  });
+
+  it("passes the job that asked it to evaluate on to its cache's next check", async () => {
+    const harness = fed();
+    harness.deployment.request_evaluation(12);
+    await harness.cache.cycle();
+    expect(harness.store.jobs({ kind: "check" })[0]?.parent_job_id).toBe(12);
+  });
+
   it("asks the cache to check when asked to evaluate, and evaluates on its own once pinned", async () => {
     const harness = fed();
     harness.deployment.request_evaluation();
@@ -1607,7 +1738,9 @@ describe("the evaluated revision", () => {
     await collect(harness);
     await cycle(harness);
     const job = harness.store.jobs({ kind: "switch" })[0];
-    expect(job).toMatchObject({ trigger: "automatic", state: "running" });
+    expect(job).toMatchObject({ trigger: "automatic", state: "running", parent_job_id: harness.store.jobs({ kind: "eval" })[0]?.id });
+    // The build it starts on the builder first is its own child.
+    expect(harness.store.jobs({ kind: "build" })[0]?.parent_job_id).toBe(job?.id);
 
     builder.end(builder.last_run('"kind":"build"')!, `${newer_closure}\n`, 0);
     await harness.deployment.cycle();

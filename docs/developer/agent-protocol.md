@@ -98,7 +98,7 @@ programs with argument vectors through `src/agent/programs.ts`.
 | `closure_diff` | `nix store diff-closures`, closure sizes, and `nix-diff` when no package changed, between marker lines. | Switch preview |
 | `remote_heads` | Where each Git remote's refs point, via `git ls-remote`.                   | Flake input check  |
 | `cache_storage` | `CacheStorageFacts`: a cache server's collection unit's last run (`systemctl show`: state, result, start and exit times, exit status) and the used and total bytes of the filesystem a path is on. | Cache cycle |
-| `tend_pull_request` | Brings an update's open pull request up to date with its base, sets it to merge, or closes it once its checks fail or it conflicts. | Flake cycle |
+| `tend_pull_request` | Brings an update's open pull request up to date with its base, sets it to merge, or closes it once its checks fail or it conflicts; with none open, says whether the one it last saw (`watched`) merged or closed. | Flake cycle |
 | `programs`     | Runs a list of programs, stopping at the first failure.                    | Many: metadata, reboot, next boot, closure sizes, collection |
 | `wake`         | Sends a magic packet with `wakeonlan`.                                     | Wake via another host |
 | `confirm_switch`  | Touches the confirmation file in a guarded switch's watch folder.        | Guarded switch     |

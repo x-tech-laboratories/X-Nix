@@ -224,6 +224,32 @@ describe("nix_services", () => {
     expect(log.lines).toEqual([]);
   });
 
+  it("has what names a flake evaluate and check afresh once it changes, naming the job that changed it", async () => {
+    fake_timers();
+    const host_context = context({
+      hosts: [{ id: "web" }], flakes: [{ id: "infra", url: "github:example/infra" }],
+      deployments: [{ id: "web-system", flake: "infra", host: "web", configuration: "web", auto_switch: true }],
+      caches: [{ id: "fleet", flake: "infra", configurations: ["web"], cache_url: "https://cache.example/fleet", info_url: false }],
+    });
+    const services = await nix_services(host_context, settings, null, kept_log());
+    stop = services.stop;
+    const world = services.own as NixWorld;
+    const flake = defined(world.poller.flakes.get("infra"));
+    // The options the flake was made with, as the services wired them.
+    const options = flake as unknown as {
+      on_updated: (flake: unknown, job_id: number | null) => void; checked_attributes: (flake: unknown) => string[]; auto_switched_by: (flake: unknown) => string[];
+    };
+
+    options.on_updated(flake, 5);
+
+    const deployment = defined(world.poller.deployments.get("web-system"));
+    expect([deployment.force_eval, deployment.eval_cause]).toEqual([true, 5]);
+    const cache = defined(world.poller.caches.get("fleet"));
+    expect((cache as unknown as { check_cause: number | null }).check_cause).toBe(5);
+    expect(options.checked_attributes(flake)).toEqual(expect.arrayContaining(["nixosConfigurations.\"web\".config.system.build.toplevel"]));
+    expect(options.auto_switched_by(flake)).toEqual(["web-system"]);
+  });
+
   it("answers a reload without a config file with nothing", async () => {
     fake_timers();
     const services = await nix_services(context(null), settings, null, kept_log());

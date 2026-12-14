@@ -54,10 +54,15 @@ middle of a longer one at whole lines, counting the cut in `output_cuts`, keepin
 how many bytes of the run's output file are already copied in, so the next poll asks the agent for the rest; a cut never
 changes it. `progress` is the last printed line,
 for lists; `live` is the structured build progress (`BuildPlan` counts and tree). `command` is the operation as JSON,
-which the job page shows.
+which the job page shows. `parent_job_id` is the job whose end started this one (`LaunchRequest.parent_job_id`), null
+for a person, a schedule, a push or a fleet run: a flake update's id reaches the next evaluation and cache check through
+`DeploymentCore.eval_cause` and `Cache.check_cause`, a check is the parent of the Build all (`build_pending`) and push
+retry it starts, an automatic switch's parent is `Evaluation.target_found_by` (the evaluation, or for a deployment its
+cache evaluates the cache job in `CacheReading.checked_by`, that first found its target), and a waiting switch is its
+build's parent. `child_jobs` and `chain_root` read the chain.
 
-Three indexes: `jobs_by_deployment (deployment_id, id)` for each owner's history, `jobs_by_run (run_id)` for a run's
-job, and a partial index on running jobs, which every cycle asks for.
+Four indexes: `jobs_by_deployment (deployment_id, id)` for each owner's history, `jobs_by_run (run_id)` for a run's
+job, a partial index on running jobs, which every cycle asks for, and `jobs_by_parent` on `parent_job_id`.
 
 ### `job_output`
 
@@ -132,7 +137,8 @@ Older than the retention it deletes finished fleet runs beyond the newest `kept_
 beyond each owner's newest `kept_events_per_owner`. It never deletes a running job, an `install` or `media` job, a job a
 remaining build names, or a job any number under a key naming a job (`job_id`, `step_job_id`, `held_build`,
 `stopped_jobs`) in a state, a reading, a cache reading, a remaining fleet run or a provisioned agent key points at
-(`collect_job_ids`). Samples keep their own retention.
+(`collect_job_ids`). A pass that deleted jobs then nulls every `parent_job_id` naming one that is gone. Samples keep
+their own retention.
 
 ## Migrations
 

@@ -28,6 +28,9 @@ export type { FlakeReading, UpdateOutcome } from "../shared/api_types.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
+// How often a watched update pull request is looked at, at most.
+const watched_pull_request_interval_in_seconds = 60;
+
 // What the flake remembers between cycles.
 export interface FlakeState {
   // The last daily update slot handled.
@@ -41,6 +44,9 @@ export interface FlakeState {
   retry_update_epoch?: number | null;
   // Why the last look after the update's pull request failed, so one failure is logged once.
   tend_error?: string | null;
+  // The update pull request X-Nix last saw open, null until a look finds its number, and the update job that last opened
+  // or updated it, which what its merge starts names as its parent; null or absent when none is watched.
+  watched_pull_request?: { number: number | null; update_job_id: number } | null;
 }
 
 export interface FlakeActionOutcome {
@@ -52,8 +58,9 @@ export interface FlakeActionOutcome {
 export interface FlakeOptions {
   store: Store;
   agents: AgentPool;
-  // Tells every deployment and cache naming the flake to evaluate afresh, once an update or a push has changed it.
-  on_updated?: (flake: Flake) => void;
+  // Tells every deployment and cache naming the flake to evaluate afresh, once an update or a push has changed it; job_id
+  // is the update job that changed it, which the evaluations it causes name as their parent, or null for a read.
+  on_updated?: (flake: Flake, job_id: number | null) => void;
   // The attributes of the flake that deployments and caches naming it build, which an update checks before it writes the lock.
   checked_attributes?: (flake: Flake) => string[];
   // The names of the deployments naming the flake that switch to it by themselves.
@@ -71,7 +78,7 @@ export class Flake {
   settings: FlakeSettings;
   private readonly store: Store;
   private readonly agents: AgentPool;
-  private readonly on_updated: (flake: Flake) => void;
+  private readonly on_updated: (flake: Flake, job_id: number | null) => void;
   private readonly checked_attributes: (flake: Flake) => string[];
   private readonly auto_switched_by: (flake: Flake) => string[];
   private readonly now: () => number;
@@ -109,9 +116,12 @@ export class Flake {
     return this.running_job() !== null;
   }
 
-  // How often the poller cycles the flake while no update runs.
+  // How often the poller cycles the flake while no update runs: at least every minute while its update pull request is
+  // watched, so its merge is seen soon.
   idle_interval(): number {
-    return this.checks_inputs() ? Math.min(this.settings.interval, this.settings.input_check_interval!) : this.settings.interval;
+    const interval = this.checks_inputs() ? Math.min(this.settings.interval, this.settings.input_check_interval!) : this.settings.interval;
+    const watching = tends_pull_request(this.settings) && (this.state().watched_pull_request ?? null) !== null;
+    return watching ? Math.min(interval, watched_pull_request_interval_in_seconds) : interval;
   }
 
   checks_inputs(): boolean {
@@ -143,7 +153,7 @@ export class Flake {
       const slot = this.update_due();
       if (slot !== null) return this.launch_scheduled(slot);
       if (this.retry_due()) return this.retry_update();
-      if ((options.force_eval || this.read_due()) && (await this.read())) this.on_updated(this);
+      if ((options.force_eval || this.read_due()) && (await this.read())) this.on_updated(this, null);
       // A frozen fleet asks no remote, so an input that moved meanwhile starts its update once the fleet thaws.
       if (this.checks_inputs() && fleet_frozen(this.store) === null) await this.check_inputs();
       if (tends_pull_request(this.settings) && this.running_job() === null) await this.tend_pull_request();
@@ -281,19 +291,44 @@ export class Flake {
   // ── Pull request upkeep ──────────────────────────────────────────────────
 
   // Looks after the update's open pull request each cycle: brings it up to date with its base, sets it to merge, or
-  // closes it once its checks fail or it conflicts, and then updates afresh once `interval` has passed.
+  // closes it once its checks fail or it conflicts, and then updates afresh once `interval` has passed. Once the pull
+  // request it watched merges, by GitHub's auto-merge or a person, the flake is read at once rather than after
+  // `interval`, and what the new revision starts names the update job that opened it as its parent.
   private async tend_pull_request(): Promise<void> {
-    const result = await this.agents.get(this.settings.host).run(tend_pull_request_operation(this.settings), { timeout_in_seconds: this.settings.timeout });
+    const watched = this.state().watched_pull_request ?? null;
+    const operation = tend_pull_request_operation(this.settings, watched?.number ?? null);
+    const result = await this.agents.get(this.settings.host).run(operation, { timeout_in_seconds: this.settings.timeout });
     const tended = result.exit_code === 0 ? parse_tended(result.stdout) : null;
     if (tended === null) return this.note_tend_error(clip(result.stderr || result.stdout, 400) || `Looking after the pull request exited ${result.exit_code}`);
     this.note_tend_error(null);
     const pull = `pull request #${tended.number}`;
     if (tended.action === "updated") this.store.add_event(this.id, this.now(), "info", `Brought ${pull} up to date with its base branch`);
-    if (tended.action === "merged") this.store.add_event(this.id, this.now(), "info", `Merged ${pull}`);
+    if ((tended.action === "waiting" || tended.action === "updated") && tended.number !== null) this.watch_pull_request(tended.number);
+    if (tended.action === "merged") return this.read_merged(pull, watched?.update_job_id ?? null);
+    if (tended.action === "unmerged") {
+      this.store.save_evaluation(this.id, { ...this.state(), watched_pull_request: null });
+      this.store.add_event(this.id, this.now(), "info", `${capitalise(pull)} was closed without merging`);
+      return;
+    }
     if (tended.action !== "closed") return;
     const retry = this.now() + this.settings.interval;
-    this.store.save_evaluation(this.id, { ...this.state(), retry_update_epoch: retry });
+    this.store.save_evaluation(this.id, { ...this.state(), retry_update_epoch: retry, watched_pull_request: null });
     this.store.add_event(this.id, this.now(), "warning", `Closed ${pull} because ${tended.reason}; updating again in ${format_duration(this.settings.interval)}`);
+  }
+
+  // Keeps the number of the pull request the last update opened, once a look finds it open.
+  private watch_pull_request(number: number): void {
+    const watched = this.state().watched_pull_request ?? null;
+    if (watched === null || watched.number === number) return;
+    this.store.save_evaluation(this.id, { ...this.state(), watched_pull_request: { ...watched, number } });
+  }
+
+  // Reads the flake at once after its update pull request merged, as a push does, and has everything naming it evaluate
+  // when the revision moved, naming the update job as their parent.
+  private async read_merged(pull: string, update_job_id: number | null): Promise<void> {
+    this.store.save_evaluation(this.id, { ...this.state(), watched_pull_request: null });
+    this.store.add_event(this.id, this.now(), "info", `${capitalise(pull)} merged; reading the flake`);
+    if (await this.read()) this.on_updated(this, update_job_id);
   }
 
   private retry_due(): boolean {
@@ -391,14 +426,30 @@ export class Flake {
     if (followed.outcome === "running") return;
     const succeeded = finished.state === "succeeded";
     const summary = succeeded ? last_line || "Finished" : finished.error ?? "The update failed";
-    this.store.save_evaluation(this.id, { ...this.state(), last_update: { job_id: job.id, succeeded, finished_epoch: this.now(), summary } });
+    // An update that opened or updated its pull request is watched until that pull request merges or closes.
+    const opened = succeeded ? opened_pull_request(finished.output) : undefined;
+    const watching = opened === undefined ? {} : { watched_pull_request: { number: opened, update_job_id: job.id } };
+    this.store.save_evaluation(this.id, { ...this.state(), last_update: { job_id: job.id, succeeded, finished_epoch: this.now(), summary }, ...watching });
     this.store.add_event(this.id, this.now(), succeeded ? "info" : "error", succeeded ? `Update finished: ${summary}` : `Update failed: ${summary}`);
     const changed = await this.read();
-    if (succeeded || changed) this.on_updated(this);
+    if (succeeded || changed) this.on_updated(this, job.id);
   }
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+// The number of the pull request an update says it opened or updated, null when its line names none, or undefined
+// when it opened none.
+function opened_pull_request(output: string): number | null | undefined {
+  const line = /^(?:Opened|Updated) pull request (\S+)$/m.exec(output);
+  if (line === null) return undefined;
+  const number = /\/pull\/(\d+)$/.exec(line[1]!)?.[1];
+  return number === undefined ? null : Number(number);
+}
+
+function capitalise(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 
 function parse_heads(raw: string): RemoteHeads[] | null {
   try {
@@ -421,7 +472,7 @@ function parse_tended(raw: string): TendedPullRequest | null {
   }
 }
 
-const tended_actions = ["none", "waiting", "updated", "merged", "closed"];
+const tended_actions = ["none", "waiting", "updated", "merged", "closed", "unmerged"];
 
 function is_tended(value: unknown): value is TendedPullRequest {
   return typeof value === "object" && value !== null && tended_actions.includes(String((value as { action?: unknown }).action));

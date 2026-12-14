@@ -85,6 +85,8 @@ export class Cache {
   // Cycles and actions run one at a time.
   private queue: Promise<unknown> = Promise.resolve();
   private readonly supersessions = new Supersessions();
+  // The job whose end asked for the next check, such as a flake update, which that check names as its parent.
+  private check_cause: number | null = null;
 
   constructor(settings: CacheSettings, options: CacheOptions) {
     this.settings = settings;
@@ -113,6 +115,11 @@ export class Cache {
   // The host that runs the cache's next job: its most preferred host that is up, or that can be woken when waking is allowed.
   host(wake = true): string | null {
     return this.agents.pick(this.settings.hosts, wake);
+  }
+
+  // Has the next check name the job whose end asked for it as its parent; a later ask without one leaves it in place.
+  request_check(cause: number | null): void {
+    if (cause !== null) this.check_cause = cause;
   }
 
   // Whether the cache is waiting on a long run, so the poller looks again sooner.
@@ -240,7 +247,9 @@ export class Cache {
   }
 
   private async launch_check(): Promise<void> {
-    const launched = await this.launch("check", check_operation(this.settings));
+    const cause = this.check_cause;
+    this.check_cause = null;
+    const launched = await this.launch("check", check_operation(this.settings), undefined, undefined, cause);
     if (launched.job_id === null) this.save_unavailable(`Could not start the check: ${launched.error}`);
   }
 
@@ -269,9 +278,9 @@ export class Cache {
       const flake = metadata === null ? this.reading()?.flake ?? null : {
         last_modified_epoch: metadata.last_modified_epoch, oldest_input: metadata.oldest_input, inputs_last_modified_epoch: metadata.inputs_last_modified_epoch,
       };
-      this.save_rows(rows, metadata?.revision ?? this.reading()?.revision ?? null, extra, this.reading()?.build_all ?? null, flake);
-      await this.retry_push(rows);
-      return this.build_pending(rows, metadata?.revision ?? null);
+      this.save_rows(rows, metadata?.revision ?? this.reading()?.revision ?? null, extra, this.reading()?.build_all ?? null, flake, job.id);
+      await this.retry_push(rows, job.id);
+      return this.build_pending(rows, metadata?.revision ?? null, job.id);
     }
 
     if (job.kind === "build-all") return this.finish_build_all(finished, report);
@@ -289,26 +298,27 @@ export class Cache {
     const previous = this.reading();
     if (name === undefined || previous === null) return;
     const rows = previous.rows.map((row) => (report.targets.has(row.name) ? target_row(this.settings, row.name, report.targets.get(row.name), job.agent) : row));
-    this.save_rows(rows, previous.revision, []);
+    this.save_rows(rows, previous.revision, [], previous.build_all ?? null, previous.flake ?? null, job.id);
   }
 
-  // Pushes the first target built here that the cache still lacks paths of, where it was built.
-  private async retry_push(rows: TargetRow[]): Promise<void> {
+  // Pushes the first target built here that the cache still lacks paths of, where it was built, as a child of the check.
+  private async retry_push(rows: TargetRow[], check_id: number): Promise<void> {
     if (!this.settings.retry_push || this.settings.push_command === null) return;
     const row = rows.find((candidate) => candidate.built === true && candidate.local && candidate.target !== null && candidate.missing_count > 0);
     if (row === undefined) return;
-    const launched = await this.launch("push", push_operation(this.settings, row.name, row.target!), "retry", row.host);
+    const launched = await this.launch("push", push_operation(this.settings, row.name, row.target!), "retry", row.host, check_id);
     if (launched.job_id === null) this.store.add_event(this.id, this.now(), "warning", `Could not retry the push of ${row.name}: ${launched.error}`);
     else this.store.add_event(this.id, this.now(), "info", `Push of ${row.name} started again; the cache lacks ${row.missing_count} of its paths`);
   }
 
   // Starts Build all when the check found targets not built from the flake's revision, unless a job is running or this
-  // revision was already built so; a failed build of it waits for a newer revision, or the daily Build all.
-  private async build_pending(rows: TargetRow[], revision: string | null): Promise<void> {
+  // revision was already built so; a failed build of it waits for a newer revision, or the daily Build all. The Build all
+  // names the check as its parent.
+  private async build_pending(rows: TargetRow[], revision: string | null, check_id: number): Promise<void> {
     if (!this.settings.build_pending || revision === null || this.running_job() !== null) return;
     const pending = rows.filter(not_built).map((row) => row.name);
     if (pending.length === 0 || this.remembered().pending_build === revision || fleet_frozen(this.store) !== null) return;
-    const launched = await this.launch("build-all", build_all_operation(this.settings), "pending");
+    const launched = await this.launch("build-all", build_all_operation(this.settings), "pending", undefined, check_id);
     // A host that never answered started nothing, so a later check may try again.
     if (launched.unreachable) {
       this.store.add_event(this.id, this.now(), "warning", `Could not start Build all for the targets not built: ${launched.error}`);
@@ -340,24 +350,24 @@ export class Cache {
     const rows = targets(this.settings).map(([name]) => report.targets.has(name)
       ? target_row(this.settings, name, report.targets.get(name), job.agent)
       : previous?.rows.find((row) => row.name === name) ?? target_row(this.settings, name, undefined));
-    this.save_rows(rows, previous?.revision ?? null, [], { job_id: job.id, finished_epoch: this.now(), results });
+    this.save_rows(rows, previous?.revision ?? null, [], { job_id: job.id, finished_epoch: this.now(), results }, previous?.flake ?? null, job.id);
     const attempted = results.filter((result) => result.result !== "not_reported").map((result) => ({
       target: result.name, store_path: report.targets.get(result.name)?.target ?? null, succeeded: result.result === "ok",
     }));
     await record_builds(this.store, this.agents, job, attempted, this.now());
   }
 
-  // Saves a whole set of rows with their counts and worst-of status, keeping the last Build all unless given a new one.
+  // Saves a whole set of rows with their counts and worst-of status, keeping the last Build all unless given a new one,
+  // and the job whose end found them.
   private save_rows(
-    rows: TargetRow[], revision: string | null, extra: Message[], build_all: BuildAllOutcome | null = this.reading()?.build_all ?? null,
-    flake: CheckedFlake | null = this.reading()?.flake ?? null,
+    rows: TargetRow[], revision: string | null, extra: Message[], build_all: BuildAllOutcome | null, flake: CheckedFlake | null, checked_by: number,
   ): void {
     const built = rows.filter((row) => row.built === true).length;
     const pushed = rows.filter((row) => row.pushed_ok).length;
     const messages: Message[] = [{ level: "info", text: `${built} of ${rows.length} targets built, ${pushed} fully pushed` }];
     for (const row of rows) if (row.status !== "online") messages.push({ level: level_of_status[row.status], text: `${row.name}: ${row.summary}` });
     messages.push(...extra);
-    this.save_reading({ status: rows_status(rows), checked_epoch: this.now(), messages, revision, rows, build_all, evaluated_epoch: this.now(), flake });
+    this.save_reading({ status: rows_status(rows), checked_epoch: this.now(), messages, revision, rows, build_all, evaluated_epoch: this.now(), flake, checked_by });
   }
 
   private save_unavailable(text: string): void {
@@ -365,7 +375,7 @@ export class Cache {
     this.save_reading({
       status: "unavailable", checked_epoch: this.now(), messages: [{ level: "warning", text }],
       revision: previous?.revision ?? null, rows: previous?.rows ?? [], build_all: previous?.build_all ?? null,
-      evaluated_epoch: previous?.evaluated_epoch ?? null, flake: previous?.flake ?? null,
+      evaluated_epoch: previous?.evaluated_epoch ?? null, flake: previous?.flake ?? null, checked_by: previous?.checked_by ?? null,
     });
   }
 
@@ -464,14 +474,15 @@ export class Cache {
     });
   }
 
+  // Launches a job on the chosen host, else the one the cache picks; parent_job_id names the job whose end started it.
   private async launch(
-    kind: JobKind, operation: Operation, trigger = kind === "check" ? "schedule" : "manual", chosen?: string | null,
+    kind: JobKind, operation: Operation, trigger = kind === "check" ? "schedule" : "manual", chosen?: string | null, parent_job_id: number | null = null,
   ): Promise<Launched> {
     // A sleeping host is woken for a build or push, but not for the periodic check.
     const wake = kind !== "check";
     const agent = chosen !== undefined ? chosen : this.host(wake);
     const noun = kind === "collect" ? "garbage collection" : kind;
-    return launch_job(this.store, this.agents, this.now, { owner: this.id, kind, noun, agent, operation, trigger, wake });
+    return launch_job(this.store, this.agents, this.now, { owner: this.id, kind, noun, agent, operation, trigger, wake, parent_job_id });
   }
 }
 

@@ -5,7 +5,7 @@ import { flake_settings } from "../src/server/config.ts";
 import { Flake } from "../src/server/flake.ts";
 import { Store } from "../src/server/store.ts";
 import type { RunResult } from "../src/server/agents/agent.ts";
-import { clock, FakeAgent, metadata, result, shown_command } from "./fake_agent.ts";
+import { clock, collect, FakeAgent, make_deployment, metadata, result, shown_command } from "./fake_agent.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
@@ -15,19 +15,22 @@ const originals = {
   home: { type: "git", url: "https://git.example.org/me/home.git" },
 };
 
-function make_flake(values: Record<string, unknown> = {}, auto_switched_by: string[] = []) {
+// `also` hears each change too, as the deployments and caches naming the flake do.
+function make_flake(values: Record<string, unknown> = {}, auto_switched_by: string[] = [], also: (flake: Flake, job_id: number | null) => void = () => {}) {
   const store = new Store(":memory:");
   const agent = new FakeAgent();
   agent.answers.push(["flake metadata", metadata({ inputs: { nixpkgs: clock.now - 86400, home: clock.now - 3 * 86400 }, originals })]);
   const updated: string[] = [];
+  // The job each change names as having caused it, null for a read.
+  const causes: (number | null)[] = [];
   let passed = 0;
   const flake = new Flake(flake_settings({ id: "config", url: "/etc/nixos", ...values }), {
-    store, agents: new AgentPool("host", agent), now: () => clock.now + passed, on_updated: (changed) => updated.push(changed.id),
+    store, agents: new AgentPool("host", agent), now: () => clock.now + passed, on_updated: (changed, job_id) => void (updated.push(changed.id), causes.push(job_id), also(changed, job_id)),
     auto_switched_by: () => auto_switched_by,
   });
   // Moves this flake's clock on.
   const pass = (seconds: number) => void (passed += seconds);
-  return { flake, agent, store, updated, pass };
+  return { flake, agent, store, updated, causes, pass };
 }
 
 // What the remote heads read answers when nixpkgs's branch is at the commit and home is where its lock has it.
@@ -129,7 +132,7 @@ describe("a flake", () => {
   });
 
   it("has everything naming it evaluate once a read finds it changed", async () => {
-    const { flake, agent, updated, pass } = make_flake();
+    const { flake, agent, updated, causes, pass } = make_flake();
     await flake.cycle();
     pass(3600);
     await flake.cycle();
@@ -140,6 +143,7 @@ describe("a flake", () => {
     await flake.cycle();
 
     expect(updated).toEqual(["config"]);
+    expect(causes).toEqual([null]);
   });
 });
 
@@ -147,7 +151,7 @@ describe("a flake", () => {
 
 describe("the update", () => {
   it("writes a local checkout's lock, then has everything naming the flake evaluate", async () => {
-    const { flake, agent, updated } = make_flake();
+    const { flake, agent, updated, causes } = make_flake();
 
     const outcome = await flake.update();
     expect(outcome.ok).toBe(true);
@@ -158,6 +162,8 @@ describe("the update", () => {
     expect(flake.running_job()).toBeNull();
     expect(flake.state().last_update).toMatchObject({ succeeded: true, summary: "• Updated input 'nixpkgs'" });
     expect(updated).toEqual(["config"]);
+    // What the update makes evaluate names it as their parent.
+    expect(causes).toEqual([outcome.job_id]);
   });
 
   it("pushes a github: flake back with its key, and refuses one without", async () => {
@@ -223,11 +229,75 @@ describe("the update's pull request", () => {
     expect(flake.state().retry_update_epoch).toBeNull();
   });
 
-  it("logs merging it", async () => {
-    const { flake, agent, store } = make_flake(merging);
-    agent.answers.unshift(["tend_pull_request", tended("merged")]);
+  // A flake whose update opened pull request #9 and was read, answering the update job's id.
+  async function opened(values: Record<string, unknown> = merging, line = "Opened pull request https://github.com/owner/config/pull/9", also?: (flake: Flake, job_id: number | null) => void) {
+    const harness = make_flake(values, [], also);
+    await harness.flake.cycle();
+    const outcome = await harness.flake.update();
+    harness.agent.end(harness.agent.last_run('"kind":"github_update"')!, `${line}\n`, 0);
+    await harness.flake.cycle();
+    harness.updated.length = 0;
+    harness.causes.length = 0;
+    return { ...harness, job_id: outcome.job_id! };
+  }
+
+  it("reads the flake as soon as the pull request it watched merged, naming the update job as the cause", async () => {
+    const { flake, agent, store, updated, causes, job_id } = await opened();
+    expect(flake.state().watched_pull_request).toEqual({ number: 9, update_job_id: job_id });
+    expect(flake.idle_interval()).toBe(60);
+    agent.answers.unshift(["tend_pull_request", tended("merged")], ["flake metadata", metadata({ revision: "a".repeat(40) })]);
+
     await flake.cycle();
-    expect(store.events("config").some((event) => event.message === "Merged pull request #9")).toBe(true);
+
+    expect(agent.operations.filter((operation) => operation.kind === "tend_pull_request").at(-1)).toMatchObject({ watched: 9 });
+    expect(store.events("config").some((event) => event.message === "Pull request #9 merged; reading the flake")).toBe(true);
+    expect(flake.reading()?.revision).toBe("a".repeat(40));
+    expect([updated, causes]).toEqual([["config"], [job_id]]);
+    expect(flake.state().watched_pull_request).toBeNull();
+    expect(flake.idle_interval()).toBe(3600);
+  });
+
+  it("has a deployment naming the flake evaluate the merged revision as a child of the update", async () => {
+    const deployment = make_deployment();
+    let listening = false;
+    const { flake, agent, job_id } = await opened(merging, undefined, (_, cause) => listening && deployment.deployment.request_evaluation(cause));
+    listening = true;
+    agent.answers.unshift(["tend_pull_request", tended("merged")], ["flake metadata", metadata({ revision: "a".repeat(40) })]);
+
+    await flake.cycle();
+    await collect(deployment);
+
+    expect(deployment.store.jobs({ kind: "eval" })[0]?.parent_job_id).toBe(job_id);
+  });
+
+  it("reads nothing once the pull request it watched closed without merging", async () => {
+    const { flake, agent, store, updated } = await opened();
+    agent.answers.unshift(["tend_pull_request", tended("unmerged", "it was closed without merging")]);
+
+    await flake.cycle();
+
+    expect(store.events("config").some((event) => event.message === "Pull request #9 was closed without merging")).toBe(true);
+    expect(updated).toEqual([]);
+    expect(flake.state()).toMatchObject({ watched_pull_request: null });
+    expect(flake.state().retry_update_epoch ?? null).toBeNull();
+  });
+
+  it("learns the number of a pull request its update named without one, and forgets it once X-Nix closes it", async () => {
+    const { flake, agent, job_id } = await opened(merging, "Updated pull request somewhere");
+    expect(flake.state().watched_pull_request).toEqual({ number: null, update_job_id: job_id });
+    agent.answers.unshift(["tend_pull_request", tended("waiting")]);
+    await flake.cycle();
+    expect(flake.state().watched_pull_request).toEqual({ number: 9, update_job_id: job_id });
+
+    agent.answers.shift();
+    agent.answers.unshift(["tend_pull_request", tended("closed", "its checks failed")]);
+    await flake.cycle();
+    expect(flake.state().watched_pull_request).toBeNull();
+  });
+
+  it("watches nothing after an update that opened no pull request", async () => {
+    const { flake } = await opened(merging, "Pushed the new lock to main");
+    expect(flake.state().watched_pull_request ?? null).toBeNull();
   });
 
   it("logs a failing look once, and again once it works", async () => {

@@ -209,7 +209,9 @@ export const nix_api = route_table({
 
   list_jobs: {
     route: "GET /api/jobs",
-    description: "Lists jobs, newest first: builds, switches, updates and every other command run, with how each ended. evaluations 1 includes flake evaluations.",
+    description:
+      "Lists jobs, newest first: builds, switches, updates and every other command run, with how each ended, and parent_job_id, the job whose end started it. " +
+      "evaluations 1 includes flake evaluations.",
     params: [
       { name: "deployment", schema: any_text, optional: true },
       { name: "kind", schema: any_text, optional: true },
@@ -222,7 +224,8 @@ export const nix_api = route_table({
     route: "GET /api/jobs/:id",
     description:
       "Shows one job with its command and output; from, a count of characters, gives only the output after them, " +
-      "or all of it again when the output was cut more times than cuts says, and output_from says where the output given starts.",
+      "or all of it again when the output was cut more times than cuts says, and output_from says where the output given starts. " +
+      "parent_job_id is the job whose end started it, such as the update a check evaluates, and children the jobs it started.",
     params: [numbered, { name: "from", schema: count, optional: true }, { name: "cuts", schema: count, optional: true }],
   },
   stop_job: {

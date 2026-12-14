@@ -189,16 +189,18 @@ export async function nix_services(
     // Deployments evaluating the same flake on the same host share one evaluation pass.
     siblings: (): Deployment[] => deployments,
   }));
-  // An update or a push that changed a flake has every deployment and cache naming the flake evaluate afresh.
-  // A newer revision first stops the jobs it made stale, as each deployment's and cache's cancel_superseded allows.
-  const on_updated = (flake: Flake) => {
+  // An update or a push that changed a flake has every deployment and cache naming the flake evaluate afresh, the
+  // evaluations naming the update job as their parent. A newer revision first stops the jobs it made stale, as each
+  // deployment's and cache's cancel_superseded allows.
+  const on_updated = (flake: Flake, job_id: number | null) => {
     const revision = flake.reading()?.revision ?? null;
     for (const deployment of deployments.filter((candidate) => candidate.settings.flake_id === flake.id)) {
-      deployment.request_evaluation();
+      deployment.request_evaluation(job_id);
       const superseding = revision === null ? Promise.resolve() : deployment.supersede(revision);
       void superseding.then(() => poller.refresh(deployment));
     }
     for (const cache of caches.filter((candidate) => candidate.settings.flake_id === flake.id)) {
+      cache.request_check(job_id);
       const superseding = revision === null ? Promise.resolve() : cache.supersede(revision);
       void superseding.then(() => poller.refresh(cache));
     }

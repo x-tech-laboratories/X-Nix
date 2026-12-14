@@ -633,6 +633,7 @@ describe("a push retry", () => {
     await check(harness, partly_pushed);
     const job = harness.cache.running_job()!;
     expect([job.kind, job.trigger, job.agent]).toEqual(["push", "retry", row(harness, "Beta").host]);
+    expect(job.parent_job_id).toBe(harness.store.jobs({ kind: "check" })[0]!.id);
     expect(job.command).toContain(beta);
     expect(harness.store.events(harness.cache.id).some((event) => event.message.includes("Push of Beta started again"))).toBe(true);
   });
@@ -661,7 +662,9 @@ describe("building pending targets", () => {
   it("starts Build all, started by pending, when a check finds a target not built", async () => {
     const harness = make_cache({ build_pending: true });
     await check(harness, alpha_unbuilt);
-    expect(harness.cache.running_job()).toMatchObject({ kind: "build-all", trigger: "pending" });
+    const checked = harness.store.jobs({ kind: "check" })[0]!;
+    expect(harness.cache.running_job()).toMatchObject({ kind: "build-all", trigger: "pending", parent_job_id: checked.id });
+    expect(harness.cache.reading()?.checked_by).toBe(checked.id);
     expect(harness.store.events(harness.cache.id).map((event) => event.message)).toContain("Build all started: Alpha not built from revision 0123456789ab");
   });
 
@@ -701,6 +704,23 @@ describe("building pending targets", () => {
 
     await check(harness, revision("89abcdef0123456789abcdef0123456789abcdef") + unbuilt("Alpha", alpha) + built("Beta", beta, 3) + built("kernel", kernel, 1));
     expect(harness.cache.running_job()).toMatchObject({ kind: "build-all", trigger: "pending" });
+  });
+
+  it("names the job that asked for a check as the check's parent, once", async () => {
+    const harness = make_cache({ build_pending: true });
+    harness.cache.request_check(41);
+    harness.cache.request_check(null);
+    await check(harness, alpha_unbuilt);
+    const [checked] = harness.store.jobs({ kind: "check" });
+    expect(checked?.parent_job_id).toBe(41);
+    expect(harness.cache.running_job()?.parent_job_id).toBe(checked?.id);
+
+    harness.agent.end(harness.agent.last_run('"kind":"cache_build_all"')!, alpha_unbuilt, 0);
+    await harness.cache.cycle();
+    // Build all's rows are kept as found by it.
+    expect(harness.cache.reading()?.checked_by).toBe(harness.store.jobs({ kind: "build-all" })[0]!.id);
+    await check(harness, alpha_unbuilt);
+    expect(harness.store.jobs({ kind: "check" })[0]?.parent_job_id).toBeNull();
   });
 
   it("keeps the daily Build all's slot beside the revision it built", async () => {
