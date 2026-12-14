@@ -32,8 +32,14 @@ export function job_host(job: Pick<Job, "agent">, own_host: string): string {
 // Whether a failed attempt is tried again now: after `base` seconds, doubled with each failure, and not at all once
 // store_path_attempts have failed.
 export function retry_due(attempts: number, last_epoch: number, base: number, now: number): boolean {
-  if (attempts >= store_path_attempts) return false;
-  return now - last_epoch >= base * 2 ** Math.max(0, attempts - 1);
+  const at = retry_at(attempts, last_epoch, base);
+  return at !== null && now >= at;
+}
+
+// When a failed build or push is tried again, or null once it has failed too often to be.
+export function retry_at(attempts: number, last_epoch: number, base: number): number | null {
+  if (attempts >= store_path_attempts) return null;
+  return last_epoch + base * 2 ** Math.max(0, attempts - 1);
 }
 
 // Whether a build row is a build running now: its job still runs.

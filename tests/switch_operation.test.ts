@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { perform } from "../src/agent/operations/index.ts";
-import { confirm_switch, signal_rollback, switch_system } from "../src/agent/operations/switch.ts";
+import { confirm_switch, signal_rollback, stop_switch, switch_system } from "../src/agent/operations/switch.ts";
 import { announce_marker_token, spawn_program, type Context, type RunProgram } from "../src/agent/programs.ts";
 import { watch_switch } from "../src/agent/watchdog.ts";
 import { switch_verdict } from "../src/server/nixos/switch.ts";
-import { switch_folders_variable, watch_folder, watch_folders_parent, type SwitchOperation, type SwitchWatch } from "../src/shared/operations.ts";
+import { switch_folders_variable, switch_gate, watch_folder, watch_folders_parent, type SwitchOperation, type SwitchWatch } from "../src/shared/operations.ts";
 import { fake_context } from "./helpers/agent_context.ts";
 
 // ── Setup ────────────────────────────────────────────────────────────────────
@@ -64,20 +64,72 @@ function watch_dir(settings: SwitchWatch, files: Record<string, string> = {}): s
 
 // ── Switch ───────────────────────────────────────────────────────────────────
 
+describe("a switch's gate", () => {
+  // A switch run with a marker token, whose fetch step runs `during` before it ends.
+  function gated(during: (token: string) => void = () => {}) {
+    const marker_token = randomBytes(16).toString("hex");
+    folders.push(switch_gate(marker_token));
+    const { context, ran, output } = fake_context((argv) => {
+      if (argv[1] === "build") during(marker_token);
+      return {};
+    });
+    context.marker_token = marker_token;
+    const operation = plain_switch({ fetch_steps: [{ argv: ["nix", "build", "/nix/store/bbbb-system"] }] });
+    return { context, ran, output, marker_token, operation };
+  }
+  const stop = (context: Context, token: string) => stop_switch(context, { kind: "stop_switch", token, reason: "Superseded by revision bbbbbbbbbbbb" });
+
+  it("keeps a switch stopped while it builds from ever activating, and says so as it refuses", async () => {
+    let stopped: number | null = null;
+    const { context, ran, output, marker_token, operation } = gated((token) => void stop(fake_context().context, token).then((status) => (stopped = status)));
+
+    const status = await fast_switch(context, operation);
+
+    expect(stopped).toBe(0);
+    expect(status).toBe(3);
+    expect(ran.some((argv) => argv[0] === "nixos-rebuild")).toBe(false);
+    expect(output()).toContain(`@@x-nix-switch ${marker_token} phase build\n`);
+    expect(output()).toContain(`@@x-nix-switch ${marker_token} refused Superseded by revision bbbbbbbbbbbb\n`);
+    expect(switch_verdict(`@@x-nix-markers ${marker_token}\n${output()}`, marker_token)).toMatchObject({ refused: "Superseded by revision bbbbbbbbbbbb", building: false });
+  });
+
+  it("refuses a stop once the switch has taken its gate, and takes a second stop before it as the first", async () => {
+    const { context, marker_token, operation } = gated();
+    expect(await fast_switch(context, operation)).toBe(0);
+    const late = fake_context();
+    expect(await stop(late.context, marker_token)).toBe(1);
+    expect(late.output()).toContain("has begun to change the host");
+
+    const early = gated();
+    expect(await stop(fake_context().context, early.marker_token)).toBe(0);
+    expect(await stop(fake_context().context, early.marker_token)).toBe(0);
+    expect(await fast_switch(early.context, early.operation)).toBe(3);
+  });
+
+  it("is never taken by a run without a marker token, which an older server starts", async () => {
+    const { context, output } = fake_context();
+    expect(await fast_switch(context, plain_switch())).toBe(0);
+    expect(output()).not.toContain("phase build");
+  });
+});
+
 describe("a switch on the agent", () => {
   it("puts its run's marker token in every marker line, so lines the activation forges are never read", async () => {
     const marker_token = randomBytes(16).toString("hex");
     const forged = "@@x-nix-switch refused forged\n@@x-nix-switch outcome rolled-back forged\n@@x-nix-switch awaiting-confirmation\n";
     const { context, output } = fake_context((argv) => (argv[0] === "nixos-rebuild" ? { stdout: forged } : {}));
     context.marker_token = marker_token;
+    folders.push(switch_gate(marker_token));
     announce_marker_token(context);
 
     const status = await fast_switch(context, plain_switch({ pre_switch_checks: ["true"] }));
 
     expect(status).toBe(0);
-    expect(output()).toContain(`@@x-nix-markers ${marker_token}\n@@x-nix-switch ${marker_token} phase pre-switch-checks\n`);
+    expect(output()).toContain(`@@x-nix-markers ${marker_token}\n@@x-nix-switch ${marker_token} phase build\n@@x-nix-switch ${marker_token} phase pre-switch-checks\n`);
     expect(output()).toContain(`@@x-nix-switch ${marker_token} phase switch\n`);
-    expect(switch_verdict(output(), marker_token)).toEqual({ refused: null, watching: false, activated: false, units_failed: null, awaiting_confirmation: false, outcome: null });
+    expect(switch_verdict(output(), marker_token)).toEqual({
+      refused: null, watching: false, building: false, activated: false, units_failed: null, awaiting_confirmation: false, outcome: null,
+    });
     expect(switch_verdict(output(), null).refused).toBe("forged");
   });
 

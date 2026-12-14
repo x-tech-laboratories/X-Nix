@@ -414,6 +414,7 @@ const sample_row = row_decoder<Sample>("samples", { owner_id: words, metric: one
 const value_row = row_decoder<{ value: string | null }>("a document", { value: nullable(words) });
 const output_piece_row = row_decoder<{ start: number; text: string }>("job_output", { start: integer, text: words });
 const output_length_row = row_decoder<{ output_length: number }>("jobs", { output_length: integer });
+const job_end_row = row_decoder<{ deployment_id: string; state: string }>("jobs", { deployment_id: words, state: words });
 const owner_target_row = row_decoder<{ owner_id: string; target: string }>("builds", { owner_id: words, target: words });
 const state_count_row = row_decoder<{ state: string; count: number }>("fleet_runs", { state: words, count: integer });
 const rollback_total_row = row_decoder<{ owner_id: string; how: "manual" | "automatic"; state: "succeeded" | "failed"; count: number }>("jobs", {
@@ -486,6 +487,7 @@ export class Store {
   // Each statement prepared once, by its SQL; the SQL varies only with the count of a list or a limit, so they are few.
   private readonly statements = new Map<string, StatementSync>();
   private readonly job_listeners = new Set<(owner_id: string) => void>();
+  private readonly end_listeners = new Set<(job_id: number, owner_id: string) => void>();
   readonly output_limits: OutputLimits;
 
   // The connection, for the accounts X-Libs keeps in the same database.
@@ -515,6 +517,12 @@ export class Store {
   on_job_created(listener: (owner_id: string) => void): () => void {
     this.job_listeners.add(listener);
     return () => void this.job_listeners.delete(listener);
+  }
+
+  // Calls the listener with every job that stops running, and its owner, until the returned function is called.
+  on_job_finished(listener: (job_id: number, owner_id: string) => void): () => void {
+    this.end_listeners.add(listener);
+    return () => void this.end_listeners.delete(listener);
   }
 
   private statement(sql: string): StatementSync {
@@ -680,7 +688,9 @@ export class Store {
   }
 
   finish_job(job_id: number, state: Exclude<JobState, "running">, exit_code: number | null, error: string | null, finished_epoch: number): void {
+    const was = job_end_row.one(this.statement("SELECT deployment_id, state FROM jobs WHERE id = ?").get(job_id));
     this.run("UPDATE jobs SET state = ?, exit_code = ?, error = ?, finished_epoch = ? WHERE id = ?", state, exit_code, error, finished_epoch, job_id);
+    if (was?.state === "running") for (const listener of this.end_listeners) listener(job_id, was.deployment_id);
   }
 
   job(job_id: number): JobWithOutput | null {

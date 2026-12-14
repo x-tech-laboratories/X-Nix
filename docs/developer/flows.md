@@ -31,9 +31,43 @@ The runner never depends on the agent or the server: either can restart, and the
 
 ## The poller
 
-`src/server/poller.ts` over X-App's `CyclePoller`. Every owner gets its own timer.
+`src/server/poller.ts` over X-App's `CyclePoller`. Every owner gets its own timer: `job_poll` while it runs a job, and
+otherwise its idle interval, which is the slow resync of what nothing announces (below) or an earlier deadline. A
+`soon()` that comes while the same owner's cycle runs would be undone by the cycle poller setting the owner's timer
+after the cycle, so `Poller` remembers it and makes it again once the cycle has ended; `on_cycled()` tells its
+listeners of every cycle's end, while the cycle still counts as running.
 
 ![How the poller schedules each owner's cycle](/assets/diagrams/poller.png)
+
+## Events
+
+What one owner's work changes for another is passed on as an event in `src/server/events.ts`: each event has the
+owners it concerns cycle `soon()` (or, for a new revision, at once with `refresh()`). A job's end is heard through
+`Store.on_job_finished` and passed on once its owner's cycle that saw it has ended (`Poller.on_cycled`), so what that
+owner wrote of it (builds, cache entries, the evaluation) is in the store first; a job that ended outside its owner's
+cycle, as one a person stopped, has its owner cycle first.
+
+| Event                                    | What cycles                                                                                         |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| A revision recorded (a read or update that moved the flake, the head watch, a push) | Every deployment and cache naming the flake, at once, asking for an evaluation or a check |
+| A deployment's evaluation ends           | That deployment (its build absence) and the caches serving it (pushes, superseding)                 |
+| A deployment's build ends                | That deployment (its switch), the caches serving it, every deployment building on the same host or targeting a system it built, and every cache building on that host |
+| A switch or rollback ends                | That deployment, and its host, whose collection and reboot wait for switches                        |
+| Any job of a cache ends                  | Every deployment it serves or evaluates for                                                         |
+| A host's job ends (collection, reboot)   | Every deployment on the host                                                                        |
+| Any other job of a deployment ends       | That deployment                                                                                     |
+| An agent connects                        | Its host, and every deployment, cache and flake whose work runs there                               |
+| An agent reports the switches it pulled  | Every deployment on its host                                                                        |
+| A config reload                          | Every owner whose settings changed                                                                  |
+
+Each owner's idle timer is the backup for what nothing announces, and turns what it finds into the same events:
+
+| Owner      | Its idle timer                                                                                                          |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Deployment | `interval` (5 minutes): the probe, which finds a running system changed by hand. Sooner when a hold on it ends at a known time (`deployment/deadlines.ts`): `auto_switch_after` running out, the next maintenance window opening, a failed evaluation or build tried again, the next `build_at`. `eval_interval` stays the slow resync of a deployment whose revisions only an evaluation finds. |
+| Flake      | `interval` (1 hour) after the last read: the read that finds a new revision without the GitHub App or a webhook; `input_check_interval` for the inputs outside GitHub; the scheduled updates. |
+| Cache      | `interval` (1 hour) after the last check: the check that finds what a garbage collection behind X-Nix's back removed. Sooner when a failed push is tried again. Any other cycle only resolves absences, and checks only when asked (a new revision, Check now, a collection's end). |
+| Host       | `interval`: the store and boot probes.                                                                                  |
 
 ## A deployment's cycle
 
@@ -249,8 +283,8 @@ with its pace and due time; both are on the flake's view.
 `supersede.ts` holds the one rule set; `deployment/superseding.ts` (`supersede_jobs`) and `Cache.supersede_jobs()`
 apply it to their own running jobs at the start of every cycle, and a deployment once more after polling its main job.
 Nothing is remembered between cycles but the `max_supersede_delay` chains: what the new revision's evaluations say is
-read from the `evaluations` table each time. When an update or a read moves a flake, `on_updated` in `services.ts` has
-every deployment and cache naming it ask for an evaluation or check and cycle at once.
+read from the `evaluations` table each time. When an update or a read moves a flake, the revision event
+(`Events.revision_recorded`) has every deployment and cache naming it ask for an evaluation or check and cycle at once.
 
 1. **R2.** A deployment judges against its target revision (`target_revision`), a cache against the newest revision on
    its flake's branch (`Store.latest_revision`). Nothing is judged without `cancel_superseded`, for a pinned deployment,
@@ -268,12 +302,16 @@ every deployment and cache naming it ask for an evaluation or check and cycle at
    evaluation (a cache's own target), or while any deployment still targets a path. It waits, saying nothing, while the
    target evaluation of any deployment needing a path (one whose evaluation names it, the deployment owning the Build,
    the deployments a cache serves) is missing or running. Otherwise it is stopped.
-5. **Switches** (`switch_verdict`): only a switch an automatic switch or a fleet run started, still in its
-   `switch_wait` (building or waiting on the cache, its own run not started), is judged: it waits for the deployment's
-   target evaluation, runs on when that failed or names the system the switch takes, and is stopped otherwise. Its
-   build is then judged by step 4. A switch whose own run started, and every switch a person asked for, is never
-   stopped. While a switch waits, `align_target` leaves the stored target alone, so the build is checked against the
-   system the switch was started for.
+5. **Switches** (`switch_verdict`): only a switch an automatic switch or a fleet run started is judged, while it is
+   still in its `switch_wait` (building or waiting on the cache, its own run not started), or while its own run is
+   still in its build phase (`still_building`: the run printed `phase build` and nothing past `pre-switch-checks` and
+   `fetch`). It waits for the deployment's target evaluation, runs on when that failed or names the system the switch
+   takes (its revision's system, else its host deployment's), and is stopped otherwise. A waiting switch's build is
+   then judged by step 4. A running switch is stopped through its agent (`stop_building_switch`): `stop_switch` takes
+   the switch's gate, and only once the agent agreed is its run stopped; an agent that refuses, as the switch has taken
+   its gate, leaves it running, noted in the history. A switch whose run printed no build phase (an older agent) or has
+   gone past it, and every switch a person asked for, is never stopped. While a switch waits, `align_target` leaves the
+   stored target alone, so the build is checked against the system the switch was started for.
 6. **Chains** (`chain_verdict`, `note_stopped`): a job a verdict stops is stopped only while its kind's chain for the
    flake (`supersede_chains`) is younger than its owner's `max_supersede_delay`, counted from when the chain's first
    stopped job started; a job starting that long after the last stop starts a chain afresh. The job judged once the
@@ -289,7 +327,17 @@ every deployment and cache naming it ask for an evaluation or check and cycle at
    a stopped job again: the new revision's build and push absences start what it lacks. A fleet run counts a superseded
    job's host as skipped, and an automatic switch that was superseded does not count as having run to its system.
 
-An evaluation runs beside a deployment's Build or waiting switch whenever an evaluation runs or the target revision's
+**Why a stopped switch never leaves a half-activated host.** The agent's switch (`agent/operations/switch.ts`) prints
+`phase build` first, runs its policy checks, pre-switch checks and fetch or build, none of which changes what the host
+runs, and then, before it sets anything for the next boot, starts its watchdog or activates, takes its gate: the file
+`x-nix-switch-<marker token>.gate` in the switch folders, made with `O_EXCL`. `stop_switch` makes the same file with the
+stop's reason. Exactly one of the two makes it; the other reads it. A stop that made it first keeps the switch from
+going past the gate: the switch prints `refused <reason>` and returns, whether the server's stop of its run came first
+or not. A switch that made it first answers every later `stop_switch` with status 1, so the server leaves it running.
+The server reads the output only to decide whether to ask; the gate alone decides, so output read late never lets a
+stop land halfway.
+
+An evaluation runs beside a deployment's Build, waiting switch or switch still in its build phase whenever an evaluation runs or the target revision's
 evaluation is absent (`Deployment.evaluates_beside`), whatever `cancel_superseded` says. A deployment whose cache's
 check evaluates for it (`cache` set, no pin) evaluates on its own while that cache runs anything but a check and its
 target lacks an evaluation (`DeploymentCore.evaluating_cache`), so a cache's build waiting on the new revision's

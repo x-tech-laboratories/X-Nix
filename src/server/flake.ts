@@ -195,10 +195,13 @@ export class Flake {
     return this.running_job() !== null;
   }
 
-  // How often the poller cycles the flake while no update runs: at least every minute while its update pull request is
-  // watched, so its merge is seen soon.
+  // How often the poller cycles the flake while no update runs: when its next read is due, `interval` after the last
+  // (the slow resync that finds a new revision without the GitHub App or a webhook), or sooner for its input checks, and
+  // at least every minute while its update pull request is watched, so its merge is seen soon.
   idle_interval(): number {
     let interval = this.checks_inputs() ? Math.min(this.settings.interval, this.settings.input_check_interval!) : this.settings.interval;
+    const read = this.reading()?.checked_epoch;
+    if (read !== undefined) interval = Math.min(interval, Math.max(1, read + this.settings.interval - this.now()));
     if (this.refused_inputs().length > 0) interval = Math.min(interval, refused_check_interval_in_seconds);
     // A scheduled update of the inputs not taken at once is started by a cycle, so one comes soon after it is due.
     const due = this.inputs_update_due_epoch();

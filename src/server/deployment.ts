@@ -69,6 +69,7 @@ import type { ActionOutcome, DiffOutcome, Evaluation, GenerationSize, Message, S
 import { resolve_build_absence, target_view } from "./deployment/absences.ts";
 import { DeploymentCore, type CoreOptions } from "./deployment/core.ts";
 import { launch_scheduled, scheduled_due } from "./deployment/daily.ts";
+import { next_deadline } from "./deployment/deadlines.ts";
 import { cache_check_unread, due_for_evaluation, shared_pass_for, sync_pending } from "./deployment/evaluation.ts";
 import { force_start, thaw_once } from "./deployment/force_start.ts";
 import { hold_build, release_held_build } from "./deployment/held_build.ts";
@@ -79,6 +80,7 @@ import * as reads from "./deployment/reads.ts";
 import { probe_cycle } from "./deployment/reading.ts";
 import { action_refusal, ask_about_revision, pin_refusal, revision_refusal } from "./deployment/refusals.ts";
 import { supersede_jobs } from "./deployment/superseding.ts";
+import { still_building } from "./supersede.ts";
 import { evaluations_view, revision_driven, target_absent } from "./deployment/targets.ts";
 import type { DeploymentEvaluations, DeploymentTarget, HostDeploymentView } from "../shared/api_types.ts";
 import { poll_job } from "./deployment/switch_run.ts";
@@ -121,6 +123,14 @@ export class Deployment extends DeploymentCore {
   // Whether the deployment is waiting on a long run, so the poller looks again sooner.
   busy(): boolean {
     return this.running_job() !== null || this.running_evaluation() !== null || shared_pass_for(this) !== null;
+  }
+
+  // How long an idle deployment waits for its next cycle: its `interval`, the slow resync that probes the host for a
+  // running system changed by hand, or less when a hold on it ends sooner (deployment/deadlines.ts). Everything else
+  // that moves it on is an event (see events.ts).
+  idle_interval(): number {
+    const deadline = next_deadline(this);
+    return deadline === null ? this.settings.interval : Math.max(1, Math.min(this.settings.interval, deadline - this.now()));
   }
 
   // How soon a busy deployment is polled again: every health_period while a guarded switch may await confirmation.
@@ -230,11 +240,12 @@ export class Deployment extends DeploymentCore {
     if (switching?.state === "due") await launch_auto_switch(this, switching);
   }
 
-  // Whether the evaluation steps beside the running job: a Build, or a switch still waiting on its build or push, while
-  // an evaluation of the target revision runs or is absent. A switch's own run, an update, a rollback or a collection
-  // waits until it ends, as before.
+  // Whether the evaluation steps beside the running job: a Build, a switch still waiting on its build or push, or one
+  // whose own run is still in its build phase, while an evaluation of the target revision runs or is absent. A switch
+  // past its build phase, an update, a rollback or a collection waits until it ends, as before.
   private evaluates_beside(job: Job): boolean {
-    if (job.kind !== "build" && this.evaluation().switch_wait?.job_id !== job.id) return false;
+    const building = job.kind === "build" || this.evaluation().switch_wait?.job_id === job.id || (is_switch_kind(job.kind) && still_building(this.store, job));
+    if (!building) return false;
     if (this.store.running_job(this.id, ["eval"]) !== null) return true;
     return revision_driven(this) && this.evaluating_cache() === null && target_absent(this);
   }

@@ -13,8 +13,8 @@ import { evaluated_operation, operation_hash, target_revision } from "../src/ser
 import { RevisionRecorder } from "../src/server/revisions.ts";
 import { Store } from "../src/server/store.ts";
 import { chain_verdict, job_revision, note_stopped } from "../src/server/supersede.ts";
-import { marker_token_of } from "../src/shared/operations.ts";
-import { clock, cycle, eval_output, FakeAgent, make_deployment, metadata, newer_closure, probe, result, target_closure, type Harness } from "./fake_agent.ts";
+import { marker_token_of, switch_mark } from "../src/shared/operations.ts";
+import { announcement, clock, cycle, eval_output, FakeAgent, make_deployment, mark_line, metadata, newer_closure, probe, result, target_closure, type Harness } from "./fake_agent.ts";
 
 const commit = (letter: string) => letter.repeat(40);
 const reason = (letter: string) => `Superseded by revision ${commit(letter).slice(0, 12)}`;
@@ -238,20 +238,64 @@ describe("a switch of an older revision", () => {
     expect(events_of(harness)).toContain(`Job #${build_job} (build) runs on: the switch #${outcome.job_id} of ${harness.deployment.settings.name} waits on it`);
   });
 
-  it("whose own run has started is never stopped, as its activation may have begun", async () => {
+  // A deployment at revision a running an automatic switch of its own on the host, whose run printed these phases.
+  async function switching(phases: string[], trigger = "automatic") {
     const harness = declared();
     harness.store.finish_system_build(target_closure, "host", { state: "succeeded", job_id: null, started_epoch: clock.now, finished_epoch: clock.now });
     place(harness.store, "a", 1);
     await evaluate(harness, "a");
-    const outcome = await harness.deployment.act("switch", "automatic");
+    const outcome = await harness.deployment.act("switch", trigger);
+    const run = run_of(harness, outcome.job_id!);
+    harness.agent.write(run, announcement(run.operation) + phases.map((phase) => mark_line(run.operation, switch_mark, phase)).join(""));
     clock.now += 60;
     place(harness.store, "b", 2);
+    return { ...harness, job_id: outcome.job_id!, run };
+  }
 
-    await harness.deployment.cycle();
-    await harness.deployment.cycle();
+  it("whose own run is still in its build phase is stopped through its agent once the new revision names another system", async () => {
+    const harness = await switching(["phase build", "phase pre-switch-checks", "phase fetch"]);
+    // The new revision is evaluated beside the building switch.
+    await evaluate(harness, "b", newer_closure);
 
-    expect(run_of(harness, outcome.job_id!).stopped).toBe(false);
-    expect(harness.store.job(outcome.job_id!)!.state).toBe("running");
+    const asked = harness.agent.operations.find((operation) => operation.kind === "stop_switch");
+    expect(asked).toMatchObject({ kind: "stop_switch", token: marker_token_of(harness.run.operation) });
+    expect(harness.run.stopped).toBe(true);
+    expect(harness.store.job(harness.job_id)).toMatchObject({ state: "failed", error: reason("b") });
+    expect(harness.store.host_deployments(harness.deployment.id, 1)[0]).toMatchObject({ state: "failed", reason: reason("b") });
+  });
+
+  it("in its build phase runs on when its agent says it has begun to change the host", async () => {
+    const harness = await switching(["phase build"]);
+    harness.agent.answers.push(["stop_switch", result(1, "", "The switch has begun to change the host, so it is not stopped")]);
+    await evaluate(harness, "b", newer_closure);
+
+    expect(harness.run.stopped).toBe(false);
+    expect(harness.store.job(harness.job_id)!.state).toBe("running");
+    expect(events_of(harness)).toContain(`Switch #${harness.job_id} was not stopped: it had begun to change the host`);
+  });
+
+  for (const [what, phases] of [
+    ["from an agent that never says it is building", []],
+    ["past its build phase", ["phase build", "phase fetch", "phase watch"]],
+    ["that has activated", ["phase build", "phase switch", "activated"]],
+  ] as const) {
+    it(`${what} is never stopped, as its activation may have begun`, async () => {
+      const harness = await switching([...phases]);
+      await harness.deployment.cycle();
+      await harness.deployment.cycle();
+
+      expect(harness.agent.operations.some((operation) => operation.kind === "stop_switch")).toBe(false);
+      expect(harness.run.stopped).toBe(false);
+      expect(harness.store.job(harness.job_id)!.state).toBe("running");
+    });
+  }
+
+  it("in its build phase is never stopped when someone asked for it", async () => {
+    const harness = await switching(["phase build"], "manual");
+    await evaluate(harness, "b", newer_closure);
+
+    expect(harness.run.stopped).toBe(false);
+    expect(harness.store.job(harness.job_id)!.state).toBe("running");
   });
 });
 

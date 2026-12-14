@@ -4,8 +4,8 @@ sidebar:
   order: 10
 ---
 
-**Status: design; steps 1 to 5 are built.** This page describes where X-Nix is going; [Flows](/developer/flows/) describes
-what it does today. [Moving there](#moving-there) says which steps are built and how they differ from this design. The choice behind it is in [decisions](/decisions/#drive-everything-from-flake-revisions).
+**Status: all steps built.** This page is the design X-Nix was moved to; [Flows](/developer/flows/) describes what it
+does in detail. [Moving there](#moving-there) lists the steps and how each, as built, differs from this design. The choice behind it is in [decisions](/decisions/#drive-everything-from-flake-revisions).
 
 ## The idea
 
@@ -41,7 +41,7 @@ flake revision ─▶ evaluation ─▶ system build ─▶ cache entry ─▶ h
 
 ## Where X-Nix is today
 
-Checked against the code on 2026-12-14.
+Checked against the code on 2026-12-14, before step 1; each gap now says which step closed it.
 
 **Already there.** Several parts of the event-driven model exist, but per owner (flake, deployment, cache, host)
 rather than per revision:
@@ -80,7 +80,8 @@ rather than per revision:
 7. **New revisions are found by polling.** With the GitHub App connected, the head watcher finds a `github:` flake's
    new commit within seconds ([below](#watching-branch-heads)); without it or a webhook the flake is read every hour. A deployment naming a flake
    reference rather than a declared flake, or a `path:` flake, evaluates every `eval_interval` whatever changed, as the
-   slow resync that finds its revisions.
+   slow resync that finds its revisions. *Step 6 keeps these as the slow resync only; everything after a revision is
+   recorded is driven by events.*
 8. **Superseding is a rule set per owner**, with chains kept in memory and exceptions: a switch someone asked for, a
    fleet run's Build and a push are never stopped. It also stops builds whose system did not change. *Step 5 makes it
    one rule set by revision, with its chains in the store; only a switch someone asked for keeps its exception.*
@@ -89,7 +90,9 @@ rather than per revision:
    only the first step that applies, so evaluation → build → push → switch takes several cycles.
 10. **The job tree has no revision.** There is no way to list every job of a revision.
 11. **Some changes are not announced.** A host's running system changing is seen only by its 5-minute probe, an
-    agent reconnecting starts nothing but its pull reports, and a cache's garbage collection is no event.
+    agent reconnecting starts nothing but its pull reports, and a cache's garbage collection is no event. *Step 6 makes
+    an agent's connection an event; a system switched by hand and a collection behind X-Nix's back stay with the slow
+    resync, as decided.*
 12. **A host running a system no revision names** is never switched automatically. The design keeps that as the
     default and adds `X_NIX_UNKNOWN_SYSTEM=replace` (below). *Built in step 4.*
 
@@ -270,7 +273,7 @@ The reconciler can grow beside today's owners, one step at a time, each step shi
 4. Deploy per revision: `host_deployments` and the switch absence replace drift and the automatic-switch steps of the
    deployment's state machine. **Built** (see below).
 5. Supersede by revision, as above, replacing `supersede.ts`'s per-owner rules. **Built** (see below).
-6. Drop the owners' cycles down to the slow reads that remain.
+6. Drop the owners' cycles down to the slow reads that remain. **Built** (see below).
 
 ### Step 1 as built
 
@@ -443,3 +446,36 @@ The rule set is `supersede.ts`, applied by `deployment/superseding.ts` and `Cach
   cache's check evaluates for it evaluates the new revision on its own while that cache runs a build, push or
   collection, so a cache's build no longer waits on a check it holds up; once the target is evaluated and the cache is
   free, its check evaluates for the deployment again.
+
+### Step 6 as built
+
+The events are `src/server/events.ts`, listed with what each cycles and each owner's remaining timer in the
+[flows](/developer/flows/#events); the switch's gate is in the [flows](/developer/flows/#superseding). Where it differs
+from the design above:
+
+- **No reconciler of its own.** The owners' cycles stay the reconciler: each still resolves its own absences, one step
+  per cycle. What the design calls running the reconciler for a flake is each event having the owners it concerns
+  cycle soon (`poller.soon()`), which folds events that come close together into one cycle. A job's end is passed on
+  only after its owner's cycle that saw it has written its results, and a nudge that comes while an owner's own cycle
+  runs is kept, where X-App's cycle poller would have dropped it when it set the owner's timer after the cycle.
+- **Timers.** No key was removed and no default changed. A deployment's `interval` is the probe that finds a system
+  switched by hand; a flake's `interval` counts from its last read and finds a new revision without the GitHub App or a
+  webhook; a cache's `interval` counts from its last check, and a cache's cycle no longer starts a check every time it
+  runs, only once that has passed or when asked, so a nudge only pushes and builds. `eval_interval` stays the slow
+  resync of a deployment whose revisions only an evaluation finds. An owner held by something that ends at a known time
+  (`auto_switch_after`, a maintenance window, a retry's back-off, the next `build_at`) sets its idle timer to wake then
+  (`deployment/deadlines.ts`); a cache does the same for a push tried again. The readiness check still judges the
+  poller by each owner's `interval`, not by an idle timer shortened for a deadline.
+- **A switch on its own host is superseded while it builds.** Agents now print `phase build` first. Its policy checks,
+  pre-switch checks and fetch or build change nothing the host runs, so the whole of that phase may be stopped, not only
+  what comes before the pre-switch checks: the agent runs the pre-switch checks before the fetch or build, so stopping
+  only before them would have left a switch that builds on its host unstoppable for as long as it builds. Before it
+  sets the next boot, starts its watchdog or activates, the switch takes its gate, a file made with `O_EXCL`; the
+  server stops such a switch only once the agent's `stop_switch` took the gate first, so a stop either comes before the
+  switch changes anything or is refused. A run without the marker (an older agent, or an older server's run with no
+  marker token) is never stopped. A plain `nixos-rebuild switch`, which builds and activates in one command, takes its
+  gate before that command, so it is stoppable only during its pre-switch checks.
+- **What still waits on the slow resync.** A host switched by hand, a flake moved without the App or a webhook, a cache
+  collected behind X-Nix's back, a deployment naming a plain flake reference, and an automatic switch held by an earlier
+  fleet stage, which is judged again on the deployment's next probe once that stage has switched and soaked.
+

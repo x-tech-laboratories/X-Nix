@@ -22,7 +22,7 @@ import { format_duration } from "@x-tech-laboratories/x-app/durations";
 import type { DeploymentSettings } from "../config.ts";
 import { decode_generations, max_parsed_line_length, read_facts, type Generation } from "../../shared/facts.ts";
 import {
-  accepted_prefix, innermost, marker_words, one_line, operation_of, switch_mark, type ConfirmSwitchOperation, type KeptAwakeOperation, type Operation, type SignalRollbackOperation, type Step,
+  accepted_prefix, innermost, marker_words, one_line, operation_of, switch_mark, type ConfirmSwitchOperation, type KeptAwakeOperation, type Operation, type SignalRollbackOperation, type Step, type StopSwitchOperation,
   type SwitchDefer, type SwitchOperation, type SwitchSource, type SwitchWatch,
 } from "../../shared/operations.ts";
 import {
@@ -40,6 +40,10 @@ export interface SwitchVerdict {
   refused: string | null;
   // Whether the switch started its watchdog, which from then on rolls back a stopped switch.
   watching: boolean;
+  // Whether the run is still in its build phase: its agent said it was, and it has said nothing since that shows it
+  // took its gate and began to change the host, so stop_switch may still keep it from beginning. False for a run by an
+  // agent too old to say so.
+  building: boolean;
   activated: boolean;
   // The units that failed to start in a system kept anyway, as switch-to-configuration names them; null when none did.
   units_failed: string | null;
@@ -152,6 +156,11 @@ export function confirm_operation(token: string): ConfirmSwitchOperation {
   return { kind: "confirm_switch", token };
 }
 
+// What X-Nix asks the switch agent to keep a switch in its build phase from ever beginning to change the host.
+export function stop_switch_operation(token: string, reason: string): StopSwitchOperation {
+  return { kind: "stop_switch", token, reason: one_line(reason) };
+}
+
 // What X-Nix asks the switch agent to tell the watchdog to roll back.
 export function rollback_signal_operation(token: string, reason: string): SignalRollbackOperation {
   return { kind: "signal_rollback", token, reason: one_line(reason) };
@@ -160,7 +169,8 @@ export function rollback_signal_operation(token: string, reason: string): Signal
 // Reads the marker lines of a switch's output that carry the job's marker token, or, for a run by an agent too old to
 // print one, the bare marker lines; the failed units a plain line names count only once a marker line says units failed.
 export function switch_verdict(output: string, token: string | null): SwitchVerdict {
-  const verdict: SwitchVerdict = { refused: null, watching: false, activated: false, units_failed: null, awaiting_confirmation: false, outcome: null };
+  const verdict: SwitchVerdict = { refused: null, watching: false, building: false, activated: false, units_failed: null, awaiting_confirmation: false, outcome: null };
+  let began = false;
   const prefix = accepted_prefix(output, switch_mark, token);
   const strict = prefix !== switch_mark;
   let named: string | null = null;
@@ -173,6 +183,9 @@ export function switch_verdict(output: string, token: string | null): SwitchVerd
     const words = marked.trim();
     const space = words.indexOf(" ");
     const [kind, rest] = space === -1 ? [words, ""] : [words.slice(0, space), words.slice(space + 1)];
+    // The build phase, with the pre-switch checks and the fetch inside it; any other marker comes once the gate is taken.
+    if (kind === "phase" && rest === "build") verdict.building = true;
+    else if (!(kind === "phase" && (rest === "pre-switch-checks" || rest === "fetch"))) began = true;
     if (kind === "refused") verdict.refused = rest;
     else if (kind === "phase" && rest === "watch") verdict.watching = true;
     else if (kind === "activated") verdict.activated = true;
@@ -183,6 +196,7 @@ export function switch_verdict(output: string, token: string | null): SwitchVerd
       verdict.outcome = split === -1 ? { kind: rest, reason: "" } : { kind: rest.slice(0, split), reason: rest.slice(split + 1) };
     }
   }
+  if (began) verdict.building = false;
   if (marked_failed) verdict.units_failed = named ?? "units it did not name";
   else if (!strict) verdict.units_failed = named;
   return verdict;

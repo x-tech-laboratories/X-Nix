@@ -416,6 +416,14 @@ export interface SignalRollbackOperation {
   reason: string;
 }
 
+// Takes a switch's gate before the switch does, so it never begins to change the host, with why; refused, with status 1,
+// once the switch has taken it. The token is the switch run's marker token.
+export interface StopSwitchOperation {
+  kind: "stop_switch";
+  token: string;
+  reason: string;
+}
+
 // ── Caches ───────────────────────────────────────────────────────────────────
 
 export interface CacheTarget {
@@ -520,7 +528,7 @@ export interface Marked {
 export type Operation = (
   | ProbeOperation | StoreProbeOperation | BootProbeOperation | GenerationsOperation | ProductsOperation | LocateOperation | PieceOperation
   | DerivationsOperation | CacheHoldsOperation | FreezeRunsOperation | ClosureDiffOperation | RemoteHeadsOperation | CacheStorageOperation | ProgramsOperation | WakeOperation | KeptAwakeOperation | TimedOperation
-  | NixConfigOperation | GithubTokenOperation | EvaluateOperation | BuildOperation | SwitchOperation | GithubUpdateOperation | LocalUpdateOperation | ConfirmSwitchOperation | SignalRollbackOperation
+  | NixConfigOperation | GithubTokenOperation | EvaluateOperation | BuildOperation | SwitchOperation | GithubUpdateOperation | LocalUpdateOperation | ConfirmSwitchOperation | SignalRollbackOperation | StopSwitchOperation
   | CacheCheckOperation | CacheBuildOperation | CachePushOperation | CacheBuildAllOperation | InstallOperation | MediaOperation | TendPullRequestOperation
 ) & Marked;
 
@@ -528,8 +536,8 @@ export type OperationKind = Operation["kind"];
 
 const operation_kinds: OperationKind[] = [
   "probe", "store_probe", "boot_probe", "generations", "products", "locate", "piece", "derivations", "cache_holds", "freeze_runs", "closure_diff", "remote_heads", "cache_storage", "programs", "wake",
-  "kept_awake", "timed", "nix_config", "github_token", "evaluate", "build", "switch", "github_update", "local_update", "confirm_switch", "signal_rollback", "cache_check", "cache_build",
-  "cache_push", "cache_build_all", "install", "media", "tend_pull_request",
+  "kept_awake", "timed", "nix_config", "github_token", "evaluate", "build", "switch", "github_update", "local_update", "confirm_switch", "signal_rollback", "stop_switch", "cache_check",
+  "cache_build", "cache_push", "cache_build_all", "install", "media", "tend_pull_request",
 ];
 
 // Whether a value names an operation this protocol knows; the agent checks each field as it reads it.
@@ -614,6 +622,13 @@ export function watch_folder(token: string, parent = watch_folders_parent()): st
 
 export function watch_folders_parent(): string {
   return process.env[switch_folders_variable] || shared_watch_folder_parent;
+}
+
+// The file a switch's run and X-Nix race to make first, by the run's marker token: the switch makes it before it
+// begins to change the host, and a stop that makes it first keeps the switch from ever beginning.
+export function switch_gate(token: string, parent = watch_folders_parent()): string {
+  if (!/^[a-f0-9]+$/.test(token)) throw new Error(`'${token}' is not a switch token`);
+  return `${parent}/${watch_folder_prefix}${token}.gate`;
 }
 
 // ── Markers ──────────────────────────────────────────────────────────────────
