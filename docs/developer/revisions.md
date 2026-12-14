@@ -4,8 +4,8 @@ sidebar:
   order: 10
 ---
 
-**Status: design, not built.** This page describes where X-Nix is going; [Flows](/developer/flows/) describes what it
-does today. The choice behind it is in [decisions](/decisions/#drive-everything-from-flake-revisions).
+**Status: design; step 1 is built.** This page describes where X-Nix is going; [Flows](/developer/flows/) describes
+what it does today. [Moving there](#moving-there) says which steps are built and how they differ from this design. The choice behind it is in [decisions](/decisions/#drive-everything-from-flake-revisions).
 
 ## The idea
 
@@ -257,7 +257,7 @@ running, absent, held (with why) or failed.
 The reconciler can grow beside today's owners, one step at a time, each step shippable on its own:
 
 1. Record revisions: write `flake_revisions` from every flake read, update and webhook, and `revision_id` on every
-   job. Nothing else changes.
+   job. Nothing else changes. **Built** (see below).
 2. Evaluate per revision: `evaluations` replace the deployment's single `Evaluation` as the source of the target, and
    a new revision starts evaluations at once. `eval_interval` goes.
 3. Build and cache per store path: `system_builds` and `cache_entries`; the cache's check writes entries rather than
@@ -266,3 +266,28 @@ The reconciler can grow beside today's owners, one step at a time, each step shi
    deployment's state machine.
 5. Supersede by revision, as above, replacing `supersede.ts`'s per-owner rules.
 6. Drop the owners' cycles down to the slow reads that remain.
+
+### Step 1 as built
+
+`flake_revisions` and `jobs.revision_id` are in the [data model](/developer/data-model/#flake_revisions); the flake's
+page lists its revisions and each job's page names its revision. Where it differs from the design above:
+
+- **Who writes.** A read of the flake (`read`), an update's end or its pull request's merge (`update`, naming the
+  update job), the head watcher seeing the flake's branch move (`head_watch`, with GitHub's commit time), a push
+  webhook's read (`push`), and every evaluation and cache check (`read`, naming the job). Only declared flakes are
+  recorded; a deployment naming a raw flake reference has none.
+- **Placing on the branch.** Only a sighting of the branch's head places a revision. An evaluation's or check's
+  sighting does not, as one that started before the branch moved reads an older commit, which would look like a
+  reset; its revision stays unplaced (`position` null) until the flake's own read places it.
+- **Position** grows by GitHub's compare `ahead_by` and is relative to the first revision recorded, not counted from
+  the branch's root, so it needs no extra query. `ahead_by` counts every commit a merge brings in, not only the
+  first-parent chain; that only spaces positions further apart and keeps them in the branch's order.
+- **Fallback.** Without the App, outside GitHub, or when GitHub cannot answer, a new head goes after the largest position
+  yet (the order seen), and a commit seen again keeps its place, since a reset cannot be told from a stale read. Nothing
+  is then abandoned.
+- **Cache jobs.** A cache's Build, Build all and push name the revision its last check read, though they follow the
+  branch's head rather than being fixed at it. Superseding now reads a job's revision from `revision_id` (`job_commit`
+  in `supersede.ts`), falling back to the `?rev=` in its command; so a cache build started from the new revision's
+  check is no longer stopped when the flake's read of that same revision follows.
+- `parent_commit` is filled only when GitHub's compare says the head is exactly one commit ahead.
+- Abandoned revisions older than the history's retention go once no kept job names them; the rest are kept.

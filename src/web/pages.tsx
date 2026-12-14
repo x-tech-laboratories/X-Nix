@@ -85,7 +85,12 @@ function host_title(parts: string[]): string | null {
 function JobsPage({ parts }: { parts: string[] }) {
   const { query } = use_route();
   const [id] = parts;
-  return id && /^\d+$/.test(id) ? <JobView id={Number(id)} /> : <JobsView show_evaluations={query.get("evaluations") === "1"} />;
+  return id && /^\d+$/.test(id) ? <JobView id={Number(id)} /> : <JobsView show_evaluations={query.get("evaluations") === "1"} revision={revision_query(query.get("revision"))} />;
+}
+
+// The revision id the Jobs page is filtered by, or null for none or one that is not a number.
+function revision_query(value: string | null): number | null {
+  return value !== null && /^\d+$/.test(value) ? Number(value) : null;
 }
 
 function BuildsPage() {

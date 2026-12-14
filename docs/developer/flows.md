@@ -197,6 +197,9 @@ evaluates afresh:
 2. Find the running jobs made at another revision that may be stopped: a deployment's evaluation, Build, or an
    automatic switch still building; a cache's check, Build or Build all. A switch's activation, a push, a switch
    someone asked for and a fleet run's Build are never stopped.
+   A job's revision is its kept revision's commit when it names one (`job_commit`), else the `?rev=` its command is
+   pinned at; a job following the branch head that started this second is left alone, as it may have read the new
+   revision.
 3. Each owner keeps a chain per job kind in memory. Once `max_supersede_delay` has passed since the chain's first stop,
    the running job is left to end, noted in the history, and the chain starts afresh, so a flake that moves faster than it builds still lands
    something.

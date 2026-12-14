@@ -199,6 +199,13 @@ export function short_revision(revision: string | null): string {
   return dash === -1 ? revision.slice(0, 8) : revision.slice(0, Math.min(dash, 8)) + revision.slice(dash);
 }
 
+// A kept revision's identity cut to fit a table: a commit as short_revision cuts it, and the narHash that names a
+// revision of a flake with no commit with its hash's kind kept.
+export function revision_label(commit: string): string {
+  const hash = /^(sha\d+-)(.*)$/.exec(commit);
+  return hash === null ? short_revision(commit) : `${hash[1]}${hash[2]!.slice(0, 8)}`;
+}
+
 // ── Jobs ─────────────────────────────────────────────────────────────────────
 
 // The jobs a cache runs, whose owner is a cache rather than a deployment.

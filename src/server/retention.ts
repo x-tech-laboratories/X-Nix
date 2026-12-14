@@ -1,6 +1,6 @@
-// Prunes the history older than the retention: finished jobs, builds, events and fleet runs, keeping the newest of each
-// owner's kind whatever their age, every running job, and every job something still names by id, such as a waiting
-// switch, a cache's last Build all, a kept fleet run or a build.
+// Prunes the history older than the retention: finished jobs, builds, events, fleet runs and abandoned flake revisions,
+// keeping the newest of each owner's kind whatever their age, every running job, every job something still names by id,
+// such as a waiting switch, a cache's last Build all, a kept fleet run or a build, and every revision a kept job names.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -33,8 +33,9 @@ export function prune_history(store: Store, retention_in_seconds: number, now: n
     const kept_ids = new Set<number>();
     for (const document of store.referencing_documents()) collect_job_ids(document, kept_ids);
     const jobs = store.prune_jobs(limits, kept_ids);
+    const revisions = store.prune_revisions(limits);
     const events = store.prune_events(limits);
-    return { jobs, builds, events, fleet_runs };
+    return { jobs, revisions, builds, events, fleet_runs };
   });
 }
 
@@ -51,9 +52,10 @@ export function clear_history(store: Store, now: number): PruneCounts & { sample
     const kept_ids = new Set<number>();
     for (const document of store.referencing_documents()) collect_job_ids(document, kept_ids);
     const jobs = store.prune_jobs(limits, kept_ids);
+    const revisions = store.prune_revisions(limits);
     const events = store.prune_events(limits);
     const samples = store.clear_samples();
-    return { jobs, builds, events, fleet_runs, samples };
+    return { jobs, revisions, builds, events, fleet_runs, samples };
   });
 }
 
@@ -63,8 +65,9 @@ export function keep_pruning(store: Store, retention_in_seconds: number | null, 
   const pass = () => {
     try {
       const counts = prune_history(store, retention_in_seconds, now());
-      const total = counts.jobs + counts.builds + counts.events + counts.fleet_runs;
-      if (total > 0) log(`Pruned ${counts.jobs} jobs, ${counts.builds} builds, ${counts.events} events and ${counts.fleet_runs} fleet runs past the retention`);
+      const total = counts.jobs + counts.revisions + counts.builds + counts.events + counts.fleet_runs;
+      const revisions = counts.revisions === 0 ? "" : `, with ${counts.revisions} abandoned flake revisions`;
+      if (total > 0) log(`Pruned ${counts.jobs} jobs, ${counts.builds} builds, ${counts.events} events and ${counts.fleet_runs} fleet runs past the retention${revisions}`);
     } catch (error) {
       log(`Could not prune the history: ${error instanceof Error ? error.message : String(error)}`);
     }

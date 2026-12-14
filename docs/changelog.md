@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-14
 
+- feat(revisions): keep every flake revision a read, update, head watch, push, evaluation or check finds, ordered on its branch through the GitHub App's compare with force-pushed commits abandoned, name on each job the revision it works on, and list them on the flake's page
 - test: raise the coverage floor to 86% of branches
 - feat(github): hand every flake job that reaches GitHub a token of the server's GitHub App on its run's stdin, so nix fetches with it, the update pushes over HTTPS and opens its pull request with it, and the per-flake token file, App and deploy key are needed only where the App is not installed
 - feat(flakes): watch every followed branch through the GitHub App with one GraphQL query every X_NIX_HEAD_POLL, reading a flake whose branch moved at once, updating only the watched inputs that moved, and updating the others together every update_every, with anonymous git ls-remote for repositories GitHub refuses

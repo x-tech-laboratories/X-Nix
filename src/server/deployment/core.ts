@@ -4,6 +4,7 @@
 
 import type { AgentPool } from "../agents/agent.ts";
 import type { Cache } from "../cache.ts";
+import type { FlakeRevisions } from "../flake.ts";
 import type { DeploymentSettings } from "../config.ts";
 import type { Host } from "../host.ts";
 import { eval_operation, fixed_at_commit, type EvaluatedSystem } from "../nixos/commands.ts";
@@ -30,6 +31,8 @@ export interface CoreOptions {
   read_flake?: (flake_id: string) => void;
   // Every deployment of the server, among which those evaluating the same flake on the same host share one pass.
   siblings?: () => DeploymentCore[];
+  // Keeps the revision each evaluation of a declared flake reads; absent keeps none.
+  revisions?: FlakeRevisions;
 }
 
 const empty_evaluation: Evaluation = {
@@ -53,6 +56,7 @@ export abstract class DeploymentCore {
   readonly check_cache: (cache: Cache) => void;
   readonly read_flake: (flake_id: string) => void;
   readonly siblings: () => DeploymentCore[];
+  readonly revisions: FlakeRevisions | null;
   // Set when a job ends or the running closure changes, so the next cycle evaluates at once.
   force_eval = false;
   // The job whose end asked for the next evaluation, such as a flake update, which that evaluation names as its parent.
@@ -82,6 +86,7 @@ export abstract class DeploymentCore {
     this.check_cache = options.check_cache ?? (() => {});
     this.read_flake = options.read_flake ?? (() => {});
     this.siblings = options.siblings ?? (() => []);
+    this.revisions = options.revisions ?? null;
   }
 
   // Why an automatic switch to this revision waits on other deployments, such as earlier fleet stages, or null when it need not.
@@ -188,6 +193,14 @@ export abstract class DeploymentCore {
     if (revision === null || !/^[0-9a-f]{40}$/.test(revision) || local_path(settings.flake) !== null) return settings;
     const flake = pinned_flake(settings.flake, revision);
     return flake === null ? settings : { ...settings, flake };
+  }
+
+  // The kept revision of the declared flake that builds and switches are fixed at, the commit last evaluated, or null when
+  // the flake is not declared, is a local checkout, or the revision was never recorded.
+  evaluated_revision_id(): number | null {
+    const revision = this.evaluation().flake_revision;
+    if (this.settings.flake_id === null || revision === null || !fixed_at_commit(this.evaluated_settings().flake)) return null;
+    return this.store.revision_by_commit(this.settings.flake_id, revision)?.id ?? null;
   }
 
   // The system the last evaluation named, with its derivation when the evaluating host named one, while that evaluation

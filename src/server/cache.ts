@@ -26,10 +26,12 @@ import {
 } from "./nixos/attic.ts";
 import { command_marker_token, innermost, operation_of, type Operation } from "../shared/operations.ts";
 import { parse_metadata, short_revision } from "./nixos/flake.ts";
+import type { FlakeRevisions } from "./flake.ts";
+import { sighting_of } from "./revisions.ts";
 import { fleet_frozen } from "./fleet_freeze.ts";
 import { due_slot } from "./schedule.ts";
 import { build_translation, tend_build } from "./live_builds.ts";
-import { note_kept, stop_superseded, Supersessions } from "./supersede.ts";
+import { job_commit, note_kept, stop_superseded, Supersessions } from "./supersede.ts";
 import { follow_job, launch_job, type Launched } from "./runs.ts";
 import { clip, last_output_line } from "../shared/text.ts";
 import type { Job, JobKind, JobWithOutput, Store } from "./store.ts";
@@ -54,6 +56,8 @@ export interface CacheOptions {
   now?: () => number;
   // How the cache server's endpoints are fetched, which tests set.
   fetch?: Fetcher;
+  // Keeps the revision of a declared flake each check reads; absent keeps none.
+  revisions?: FlakeRevisions;
 }
 
 const cache_job_kinds: JobKind[] = ["check", "build-target", "build-all", "push", "collect"];
@@ -82,6 +86,7 @@ export class Cache {
   private readonly agents: AgentPool;
   private readonly now: () => number;
   private readonly fetcher: Fetcher;
+  private readonly revisions: FlakeRevisions | null;
   // Cycles and actions run one at a time.
   private queue: Promise<unknown> = Promise.resolve();
   private readonly supersessions = new Supersessions();
@@ -94,6 +99,7 @@ export class Cache {
     this.agents = options.agents;
     this.now = options.now ?? (() => Math.floor(Date.now() / 1000));
     this.fetcher = options.fetch ?? fetch;
+    this.revisions = options.revisions ?? null;
   }
 
   get id(): string {
@@ -274,6 +280,7 @@ export class Cache {
       }
       const rows = targets(this.settings).map(([name]) => target_row(this.settings, name, report.targets.get(name), job.agent));
       const metadata = report.metadata === null ? null : parse_metadata(report.metadata);
+      if (metadata !== null) await this.record_revision(metadata, job.id);
       const extra: Message[] = finished.error === null ? [] : [{ level: "warning", text: `The check ended badly: ${finished.error}` }];
       const flake = metadata === null ? this.reading()?.flake ?? null : {
         last_modified_epoch: metadata.last_modified_epoch, oldest_input: metadata.oldest_input, inputs_last_modified_epoch: metadata.inputs_last_modified_epoch,
@@ -299,6 +306,23 @@ export class Cache {
     if (name === undefined || previous === null) return;
     const rows = previous.rows.map((row) => (report.targets.has(row.name) ? target_row(this.settings, row.name, report.targets.get(row.name), job.agent) : row));
     this.save_rows(rows, previous.revision, [], previous.build_all ?? null, previous.flake ?? null, job.id);
+  }
+
+  // Keeps the revision of the declared flake the check read, and names it as the check's. It is not placed on the branch,
+  // as a check that started before the branch moved reads an older commit; the flake's own reads place it.
+  private async record_revision(metadata: NonNullable<ReturnType<typeof parse_metadata>>, job_id: number): Promise<void> {
+    const sighting = this.settings.flake_id === null ? null : sighting_of(this.settings.flake_id, metadata, "read", job_id, false);
+    if (sighting === null || this.revisions === null) return;
+    this.store.set_job_revision(job_id, (await this.revisions.record(sighting)).id);
+  }
+
+  // The kept revision the cache's last check read, which a build or push it starts works on, or null when none is known.
+  // A build follows the branch's head rather than being fixed at that commit, so it builds a newer one when the branch
+  // moved since the check; superseding then stops it, as it did before revisions were kept.
+  private checked_revision_id(): number | null {
+    const revision = this.reading()?.revision ?? null;
+    if (this.settings.flake_id === null || revision === null) return null;
+    return this.store.revision_by_commit(this.settings.flake_id, revision)?.id ?? null;
   }
 
   // Pushes the first target built here that the cache still lacks paths of, where it was built, as a child of the check.
@@ -454,7 +478,7 @@ export class Cache {
       const job = this.running_job();
       // A push or a collection changes the cache, which a newer revision does not undo.
       if (job === null || job.kind === "push" || job.kind === "collect") return;
-      const verdict = this.supersessions.verdict(job, revision, this.settings.max_supersede_delay, this.now());
+      const verdict = this.supersessions.verdict(job, revision, this.settings.max_supersede_delay, this.now(), job_commit(this.store, job));
       if (verdict === "limit") note_kept(this.store, job, this.now(), format_duration(this.settings.max_supersede_delay));
       if (verdict !== "stop" || !(await stop_superseded(this.store, this.agents, job, revision, this.now))) return;
       this.supersessions.stopped(job, this.now());
@@ -482,7 +506,9 @@ export class Cache {
     const wake = kind !== "check";
     const agent = chosen !== undefined ? chosen : this.host(wake);
     const noun = kind === "collect" ? "garbage collection" : kind;
-    return launch_job(this.store, this.agents, this.now, { owner: this.id, kind, noun, agent, operation, trigger, wake, parent_job_id });
+    // A check names the revision it reads once it has read it; a collection works on no revision.
+    const revision_id = kind === "check" || kind === "collect" ? null : this.checked_revision_id();
+    return launch_job(this.store, this.agents, this.now, { owner: this.id, kind, noun, agent, operation, trigger, wake, parent_job_id, revision_id });
   }
 }
 

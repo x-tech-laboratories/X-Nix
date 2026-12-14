@@ -24,10 +24,10 @@ import { is_build_product } from "../shared/facts.ts";
 import { array_of } from "../shared/guards.ts";
 import {
   event_levels, job_kinds, job_states, type EventLevel, type JobKind, type JobState, type Job, type JobWithOutput, type JobWithOutputFrom, type BuildRecord, type Metric,
-  type Sample, type EventRow, type ProvisionedAgent, type FleetFreeze,
+  type Sample, type EventRow, type ProvisionedAgent, type FleetFreeze, revision_sources, type RevisionSource, type FlakeRevision, type FlakeRevisionView,
 } from "../shared/api_types.ts";
 import { flag, integer, json, nullable, one_of, parse_json, real, row_decoder, stored_document, text as words } from "./rows.ts";
-export type { EventLevel, JobKind, JobState, Job, JobWithOutput, JobWithOutputFrom, BuildRecord, Metric, Sample, EventRow, ProvisionedAgent } from "../shared/api_types.ts";
+export type { EventLevel, JobKind, JobState, Job, JobWithOutput, JobWithOutputFrom, BuildRecord, Metric, Sample, EventRow, ProvisionedAgent, FlakeRevision, FlakeRevisionView, RevisionSource } from "../shared/api_types.ts";
 
 export interface SampleFilter {
   // Every owner's when left out.
@@ -73,6 +73,7 @@ export interface PruneLimits {
 
 export interface PruneCounts {
   jobs: number;
+  revisions: number;
   builds: number;
   events: number;
   fleet_runs: number;
@@ -209,13 +210,35 @@ const migrations: MigrationStep[] = [
   // The job whose end started this one, such as the update whose new revision a check evaluates; null for one a person,
   // a schedule or a push started, and for every job kept before it was recorded.
   ["ALTER TABLE jobs ADD COLUMN parent_job_id INTEGER", "CREATE INDEX IF NOT EXISTS jobs_by_parent ON jobs (parent_job_id) WHERE parent_job_id IS NOT NULL"],
+  // Every revision of a declared flake X-Nix has seen, one per commit (or narHash, for a flake with no commit), ordered
+  // by where it sits on the branch the flake follows.
+  [
+    `CREATE TABLE IF NOT EXISTS flake_revisions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      flake_id TEXT NOT NULL,
+      "commit" TEXT NOT NULL,
+      nar_hash TEXT,
+      last_modified_epoch INTEGER,
+      committed_epoch INTEGER,
+      position INTEGER,
+      parent_commit TEXT,
+      seen_epoch INTEGER NOT NULL,
+      seen_by TEXT NOT NULL,
+      seen_by_job_id INTEGER,
+      abandoned INTEGER NOT NULL DEFAULT 0,
+      UNIQUE (flake_id, "commit")
+    )`,
+    "CREATE INDEX IF NOT EXISTS flake_revisions_by_position ON flake_revisions (flake_id, abandoned, position)",
+  ],
+  // The revision each job works on, null for a job kept before revisions were recorded and for one no revision names.
+  ["ALTER TABLE jobs ADD COLUMN revision_id INTEGER", "CREATE INDEX IF NOT EXISTS jobs_by_revision ON jobs (revision_id) WHERE revision_id IS NOT NULL"],
 ];
 
 // How a guarded switch that rolled itself back, or failed to, starts its job's error, which the metrics count.
 export const rolled_back_error = "Rolled back to the previous system:";
 export const rollback_failed_error = "The rollback failed:";
 
-const job_columns = "id, deployment_id, kind, command, agent, run_id, state, exit_code, error, progress, live, output_offset, output_length, output_cuts, trigger, started_epoch, finished_epoch, frozen_by, parent_job_id";
+const job_columns = "id, deployment_id, kind, command, agent, run_id, state, exit_code, error, progress, live, output_offset, output_length, output_cuts, trigger, started_epoch, finished_epoch, frozen_by, parent_job_id, revision_id";
 
 // ── Rows ─────────────────────────────────────────────────────────────────────
 
@@ -223,7 +246,22 @@ const job_row = row_decoder<Job>("jobs", {
   id: integer, deployment_id: words, kind: one_of(job_kinds), command: words, agent: nullable(words), run_id: nullable(words), state: one_of(job_states),
   exit_code: nullable(integer), error: nullable(words), progress: nullable(words), live: nullable(words), output_offset: integer, output_length: integer,
   output_cuts: integer, trigger: words, started_epoch: integer, finished_epoch: nullable(integer), frozen_by: nullable(integer),
-  parent_job_id: nullable(integer),
+  parent_job_id: nullable(integer), revision_id: nullable(integer),
+});
+
+const revision_columns = 'id, flake_id, "commit", nar_hash, last_modified_epoch, committed_epoch, position, parent_commit, seen_epoch, seen_by, seen_by_job_id, abandoned';
+
+const revision_row = row_decoder<FlakeRevision>("flake_revisions", {
+  id: integer, flake_id: words, commit: words, nar_hash: nullable(words), last_modified_epoch: nullable(integer), committed_epoch: nullable(integer),
+  position: nullable(integer), parent_commit: nullable(words), seen_epoch: integer, seen_by: one_of(revision_sources), seen_by_job_id: nullable(integer), abandoned: flag,
+});
+
+const position_row = row_decoder<{ value: number | null }>("flake_revisions", { value: nullable(integer) });
+
+const revision_view_row = row_decoder<FlakeRevisionView>("flake_revisions", {
+  id: integer, flake_id: words, commit: words, nar_hash: nullable(words), last_modified_epoch: nullable(integer), committed_epoch: nullable(integer),
+  position: nullable(integer), parent_commit: nullable(words), seen_epoch: integer, seen_by: one_of(revision_sources), seen_by_job_id: nullable(integer), abandoned: flag,
+  job_count: integer,
 });
 
 const build_row = row_decoder<BuildRecord>("builds", {
@@ -256,7 +294,21 @@ export interface JobFilter {
   include_evaluations?: boolean;
   // Only jobs started at or after this time.
   since_epoch?: number;
+  // Only the jobs of this revision (FlakeRevision.id), evaluations and checks among them.
+  revision_id?: number;
   limit?: number;
+}
+
+// A revision as a writer saw it, which upsert_revision keeps; the fields it may not know are null.
+export interface SeenRevision {
+  flake_id: string;
+  commit: string;
+  nar_hash: string | null;
+  last_modified_epoch: number | null;
+  committed_epoch: number | null;
+  parent_commit: string | null;
+  seen_by: RevisionSource;
+  seen_by_job_id: number | null;
 }
 
 export class Store {
@@ -383,9 +435,11 @@ export class Store {
   // ── Jobs ─────────────────────────────────────────────────────────────────
 
   // Keeps a new running job, answering its id; parent_job_id names the job whose end started it, when one did.
-  create_job(job: Pick<Job, "deployment_id" | "kind" | "command" | "agent" | "run_id" | "trigger" | "started_epoch"> & { parent_job_id?: number | null }): number {
-    const result = this.run(`INSERT INTO jobs (deployment_id, kind, command, agent, run_id, state, trigger, started_epoch, parent_job_id)
-      VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?)`, job.deployment_id, job.kind, job.command, job.agent, job.run_id, job.trigger, job.started_epoch, job.parent_job_id ?? null);
+  // revision_id names the flake revision it works on, when one is known.
+  create_job(job: Pick<Job, "deployment_id" | "kind" | "command" | "agent" | "run_id" | "trigger" | "started_epoch"> & { parent_job_id?: number | null; revision_id?: number | null }): number {
+    const result = this.run(`INSERT INTO jobs (deployment_id, kind, command, agent, run_id, state, trigger, started_epoch, parent_job_id, revision_id)
+      VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)`, job.deployment_id, job.kind, job.command, job.agent, job.run_id, job.trigger, job.started_epoch, job.parent_job_id ?? null,
+    job.revision_id ?? null);
     for (const listener of this.job_listeners) listener(job.deployment_id);
     return Number(result.lastInsertRowid);
   }
@@ -434,6 +488,11 @@ export class Store {
     this.run("UPDATE jobs SET run_id = ? WHERE id = ?", run_id, job_id);
   }
 
+  // For a job whose revision is known only once it has read it, such as an evaluation, or produced it, such as an update.
+  set_job_revision(job_id: number, revision_id: number | null): void {
+    this.run("UPDATE jobs SET revision_id = ? WHERE id = ? AND revision_id IS NOT ?", revision_id, job_id, revision_id);
+  }
+
   set_frozen_by(job_id: number, by: number | null): void {
     this.run("UPDATE jobs SET frozen_by = ? WHERE id = ?", by, job_id);
   }
@@ -469,7 +528,8 @@ export class Store {
     const children = this.child_jobs(job_id).map(({ id, deployment_id, kind, state, trigger, started_epoch, finished_epoch }) => ({
       id, deployment_id, kind, state, trigger, started_epoch, finished_epoch,
     }));
-    return { ...row, output: this.output_from(job_id, output_from), output_from, children };
+    const revision = row.revision_id === null ? null : this.revision(row.revision_id);
+    return { ...row, output: this.output_from(job_id, output_from), output_from, children, revision };
   }
 
   // The jobs this one started, oldest first.
@@ -561,14 +621,73 @@ export class Store {
     if (filter.kind !== undefined) {
       conditions.push("kind = ?");
       values.push(filter.kind);
-    } else if (!filter.include_evaluations) conditions.push("kind NOT IN ('eval', 'check')");
+    } else if (!filter.include_evaluations && filter.revision_id === undefined) conditions.push("kind NOT IN ('eval', 'check')");
     if (filter.since_epoch !== undefined) {
       conditions.push("started_epoch >= ?");
       values.push(filter.since_epoch);
     }
+    if (filter.revision_id !== undefined) {
+      conditions.push("revision_id = ?");
+      values.push(filter.revision_id);
+    }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const rows = this.statement(`SELECT ${job_columns} FROM jobs ${where} ORDER BY id DESC LIMIT ${Math.trunc(filter.limit ?? 100)}`).all(...values);
     return job_row.all(rows);
+  }
+
+  // ── Flake revisions ──────────────────────────────────────────────────────
+
+  revision(id: number): FlakeRevision | null {
+    return revision_row.one(this.statement(`SELECT ${revision_columns} FROM flake_revisions WHERE id = ?`).get(id));
+  }
+
+  revision_by_commit(flake_id: string, commit: string): FlakeRevision | null {
+    return revision_row.one(this.statement(`SELECT ${revision_columns} FROM flake_revisions WHERE flake_id = ? AND "commit" = ?`).get(flake_id, commit));
+  }
+
+  // The newest revision still on the flake's branch: the one at the largest position that is not abandoned, or null
+  // before the first is placed.
+  latest_revision(flake_id: string): FlakeRevision | null {
+    return revision_row.one(this.statement(`SELECT ${revision_columns} FROM flake_revisions WHERE flake_id = ? AND abandoned = 0 AND position IS NOT NULL
+      ORDER BY position DESC, id DESC LIMIT 1`).get(flake_id));
+  }
+
+  // The largest position any of the flake's revisions holds, abandoned or not, or null before the first is placed.
+  highest_position(flake_id: string): number | null {
+    return position_row.one(this.statement("SELECT MAX(position) AS value FROM flake_revisions WHERE flake_id = ?").get(flake_id))?.value ?? null;
+  }
+
+  // The flake's revisions newest first, those placed on the branch by position and then those not placed by when they
+  // were seen, each with how many kept jobs work on it.
+  revisions(flake_id: string, limit = 50): FlakeRevisionView[] {
+    return revision_view_row.all(this.statement(`SELECT ${revision_columns.split(", ").map((column) => `r.${column}`).join(", ")},
+      (SELECT COUNT(*) FROM jobs WHERE jobs.revision_id = r.id) AS job_count
+      FROM flake_revisions r WHERE r.flake_id = ? ORDER BY r.position IS NULL, r.position DESC, r.id DESC LIMIT ?`).all(flake_id, Math.trunc(limit)));
+  }
+
+  // Keeps a revision seen, once per flake and commit: a revision seen again only fills in what was not known of it, and
+  // keeps who saw it first. Answers the revision as kept.
+  upsert_revision(seen: SeenRevision, seen_epoch: number): FlakeRevision {
+    this.run(`INSERT INTO flake_revisions (flake_id, "commit", nar_hash, last_modified_epoch, committed_epoch, parent_commit, seen_epoch, seen_by, seen_by_job_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (flake_id, "commit") DO UPDATE SET nar_hash = COALESCE(nar_hash, excluded.nar_hash),
+        last_modified_epoch = COALESCE(last_modified_epoch, excluded.last_modified_epoch), committed_epoch = COALESCE(committed_epoch, excluded.committed_epoch),
+        parent_commit = COALESCE(parent_commit, excluded.parent_commit)
+      WHERE (nar_hash IS NULL AND excluded.nar_hash IS NOT NULL) OR (last_modified_epoch IS NULL AND excluded.last_modified_epoch IS NOT NULL)
+        OR (committed_epoch IS NULL AND excluded.committed_epoch IS NOT NULL) OR (parent_commit IS NULL AND excluded.parent_commit IS NOT NULL)`,
+    seen.flake_id, seen.commit, seen.nar_hash, seen.last_modified_epoch, seen.committed_epoch, seen.parent_commit, seen_epoch, seen.seen_by, seen.seen_by_job_id);
+    return this.revision_by_commit(seen.flake_id, seen.commit)!;
+  }
+
+  // Places a revision on its branch, taking it back onto the branch if it was abandoned.
+  place_revision(id: number, position: number): void {
+    this.run("UPDATE flake_revisions SET position = ?, abandoned = 0 WHERE id = ? AND (position IS NOT ? OR abandoned != 0)", position, id, position);
+  }
+
+  // Marks every revision of the flake still on its branch past a position as abandoned, as a force push or a reset took
+  // them off it, answering how many.
+  abandon_revisions_after(flake_id: string, position: number): number {
+    return Number(this.run("UPDATE flake_revisions SET abandoned = 1 WHERE flake_id = ? AND abandoned = 0 AND position > ?", flake_id, position).changes);
   }
 
   // ── Provisioned agents ───────────────────────────────────────────────────
@@ -741,9 +860,19 @@ export class Store {
     limits.before_epoch, ...limits.lasting_kinds, limits.kept_per_kind, JSON.stringify([...kept_ids])).changes);
     if (pruned > 0) {
       this.statement("DELETE FROM job_output WHERE job_id NOT IN (SELECT id FROM jobs)").run();
-      // A job whose parent went names no parent rather than one that is gone.
+      // A job whose parent went names no parent rather than one that is gone, and a revision whose finder went names none.
       this.statement("UPDATE jobs SET parent_job_id = NULL WHERE parent_job_id IS NOT NULL AND parent_job_id NOT IN (SELECT id FROM jobs)").run();
+      this.statement("UPDATE flake_revisions SET seen_by_job_id = NULL WHERE seen_by_job_id IS NOT NULL AND seen_by_job_id NOT IN (SELECT id FROM jobs)").run();
     }
+    return pruned;
+  }
+
+  // Deletes the abandoned revisions seen before the limit that no kept job works on, answering how many went; every
+  // revision still on its branch is kept, as each is one small row. A job naming a revision that is gone names none.
+  prune_revisions(limits: PruneLimits): number {
+    const pruned = Number(this.run(`DELETE FROM flake_revisions WHERE abandoned = 1 AND seen_epoch < ?
+      AND id NOT IN (SELECT revision_id FROM jobs WHERE revision_id IS NOT NULL)`, limits.before_epoch).changes);
+    this.statement("UPDATE jobs SET revision_id = NULL WHERE revision_id IS NOT NULL AND revision_id NOT IN (SELECT id FROM flake_revisions)").run();
     return pruned;
   }
 

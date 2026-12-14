@@ -1,7 +1,7 @@
 // Answers of the server's API as the web views read them, each a whole object with overrides, for the web view tests.
 
 import type {
-  ActionView, Cache, ClosureDiff, Deployment, Evaluation, Flake, Host, Job, Provisioning, Reading, StoreReading,
+  ActionView, Cache, ClosureDiff, Deployment, Evaluation, Flake, FlakeRevisionView, Host, Job, Provisioning, Reading, StoreReading,
 } from "../../src/web/api.ts";
 
 // A moment well in the past, so ages read as such and nothing counts as overdue by accident of the clock.
@@ -11,7 +11,14 @@ export function job(id: number, values: Partial<Job> = {}): Job {
   return {
     id, deployment_id: "orbit", kind: "build", command: "nixos-rebuild build", agent: null, run_id: null, state: "succeeded", exit_code: 0, error: null,
     progress: null, live: null, output_offset: 0, output_length: 0, output_cuts: 0, trigger: "person", started_epoch: now - 600, finished_epoch: now - 300,
-    frozen_by: null, parent_job_id: null, ...values,
+    frozen_by: null, parent_job_id: null, revision_id: null, ...values,
+  };
+}
+
+export function revision(id: number, commit: string, values: Partial<FlakeRevisionView> = {}): FlakeRevisionView {
+  return {
+    id, flake_id: "infra", commit, nar_hash: null, last_modified_epoch: null, committed_epoch: null, position: id, parent_commit: null, seen_epoch: now - 600,
+    seen_by: "read", seen_by_job_id: null, abandoned: false, job_count: 0, ...values,
   };
 }
 

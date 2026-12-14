@@ -13,6 +13,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { GithubAppView, GithubInstallation, PublicRead } from "../shared/api_types.ts";
+import type { Comparison } from "./revisions.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -217,6 +218,18 @@ export class GithubApp {
     const chosen = own ?? (nix ? (installations[0]?.id ?? null) : null);
     if (chosen === null) return null;
     return { token: await this.installation_token(chosen, lasting), repository: own !== null, nix };
+  }
+
+  // How a head commit of a repository follows a base commit, as GitHub's compare says, or null when the server holds no
+  // App or none of its tokens reaches the repository. Only the counts are read: one commit is asked for, so GitHub
+  // sends back as little of the comparison as it can.
+  async compare(repository: string, base: string, head: string): Promise<Comparison | null> {
+    const token = await this.job_token(repository);
+    if (token === null) return null;
+    const path = `/repos/${repository.split("/").map(encodeURIComponent).join("/")}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}?per_page=1`;
+    const answer = await this.call<{ status: string; ahead_by: number; behind_by: number }>(path, { bearer: token.token });
+    if (!["ahead", "behind", "identical", "diverged"].includes(answer.status)) throw new GithubAppError(`GitHub answered an unknown comparison status ${answer.status}`);
+    return { status: answer.status as Comparison["status"], ahead_by: answer.ahead_by, behind_by: answer.behind_by };
   }
 
   // The App's installation on a repository, such as "x-tech-laboratories/X-Nix", or null when it is not installed there.

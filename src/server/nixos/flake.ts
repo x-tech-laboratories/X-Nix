@@ -144,6 +144,8 @@ export function short_revision(revision: string | null | undefined): string {
 
 export interface FlakeMetadata {
   revision: string | null;
+  // The hash of the flake's source, which names a revision of a flake with no commit, such as a path: flake.
+  nar_hash: string | null;
   last_modified_epoch: number | null;
   oldest_input: string | null;
   inputs_last_modified_epoch: number | null;
@@ -159,6 +161,7 @@ export function parse_metadata(raw: string): FlakeMetadata | null {
   return {
     // An uncommitted local checkout has no `rev`, only a `dirtyRev`.
     revision: text(data.revision) ?? text(locked.rev) ?? text(locked.dirtyRev),
+    nar_hash: text(locked.narHash) ?? text(data.narHash),
     last_modified_epoch: finite_number(data.lastModified) ?? finite_number(locked.lastModified),
     oldest_input: oldest.name,
     inputs_last_modified_epoch: oldest.epoch,

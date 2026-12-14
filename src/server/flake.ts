@@ -32,7 +32,8 @@ import {
 } from "./nixos/commands.ts";
 import { github_repository, parse_metadata, resolve_ref, short_revision, type LockedInput } from "./nixos/flake.ts";
 import { follow_job, launch_job, record_failed_job, type LaunchRequest, type Launched } from "./runs.ts";
-import type { Job, Store } from "./store.ts";
+import { sighting_of, type Sighting } from "./revisions.ts";
+import type { FlakeRevision, Job, RevisionSource, Store } from "./store.ts";
 import type { FlakeReading, InputHead, InputHeadView, UpdateOutcome, Message } from "../shared/api_types.ts";
 import { array_of, is_number, is_string, record_of, shape } from "../shared/guards.ts";
 export type { FlakeReading, UpdateOutcome } from "../shared/api_types.ts";
@@ -92,11 +93,25 @@ export interface FlakeOptions {
   auto_switched_by?: (flake: Flake) => string[];
   // The server's GitHub App, which hands each job reaching GitHub a token of its own; absent leaves every flake to its own settings.
   github?: FlakeGithub;
+  // Keeps each revision the flake's reads, updates and head watch find; absent keeps none.
+  revisions?: FlakeRevisions;
   // The time in seconds, which tests set.
   now?: () => number;
 }
 
-// What a flake asks of the server's GitHub App: whether it holds one, and a token for one run.
+// What a flake asks of the revision recorder (revisions.ts).
+export interface FlakeRevisions {
+  record(sighting: Sighting): Promise<FlakeRevision>;
+}
+
+// What a read of the flake found: whether it changed since the last good read, and the revision it found, when it
+// found one and revisions are kept.
+interface ReadOutcome {
+  changed: boolean;
+  revision: FlakeRevision | null;
+}
+
+// What the server's GitHub App: whether it holds one, and a token for one run.
 export interface FlakeGithub {
   connected(): boolean;
   job_token(repository: string | null, lasting?: number): Promise<JobToken | null>;
@@ -135,7 +150,10 @@ export class Flake {
   private readonly checked_attributes: (flake: Flake) => string[];
   private readonly auto_switched_by: (flake: Flake) => string[];
   private readonly github: FlakeGithub | null;
+  private readonly revisions: FlakeRevisions | null;
   private readonly now: () => number;
+  // Set when a push webhook asked for the next read, so the revision it finds is recorded as the push's.
+  private pushed = false;
   // How the update last launched reached GitHub, so one that could not start is kept as it was asked for.
   private launch_access: AppAccess | null = null;
   // Cycles and actions run one at a time.
@@ -152,6 +170,7 @@ export class Flake {
     this.checked_attributes = options.checked_attributes ?? (() => []);
     this.auto_switched_by = options.auto_switched_by ?? (() => []);
     this.github = options.github ?? null;
+    this.revisions = options.revisions ?? null;
     this.now = options.now ?? (() => Math.floor(Date.now() / 1000));
   }
 
@@ -229,7 +248,11 @@ export class Flake {
       const slot = this.update_due();
       if (slot !== null) return this.launch_scheduled(slot);
       if (this.retry_due()) return this.retry_update();
-      if ((options.force_eval || this.read_due()) && (await this.read())) this.on_updated(this, null);
+      if (options.force_eval || this.read_due()) {
+        const by: RevisionSource = this.pushed ? "push" : "read";
+        this.pushed = false;
+        if ((await this.read(by)).changed) this.on_updated(this, null);
+      }
       if (this.inputs_update_due()) return this.update_moved_inputs();
       // A frozen fleet asks no remote, so an input that moved meanwhile starts its update once the fleet thaws.
       if (fleet_frozen(this.store) === null) await this.check_inputs();
@@ -277,9 +300,14 @@ export class Flake {
     return next;
   }
 
-  // Reads the metadata and lock, keeping the last good values when the read fails, and answers whether the flake changed
-  // since the last good read.
-  private async read(): Promise<boolean> {
+  // Has the next read record the revision it finds as one a push announced; the webhook then has the flake read.
+  note_push(): void {
+    this.pushed = true;
+  }
+
+  // Reads the metadata and lock, keeping the last good values when the read fails and recording the revision found as
+  // the branch's head, seen by `by` and the job named; answers whether the flake changed since the last good read.
+  private async read(by: RevisionSource = "read", job_id: number | null = null): Promise<ReadOutcome> {
     const token = await this.run_token();
     const result = await this.agents.get(this.settings.host).run(metadata_operation(this.settings, token), {
       timeout_in_seconds: this.settings.timeout, stdin: token?.nix === true ? token.token : null,
@@ -300,8 +328,11 @@ export class Flake {
       metadata_error: error,
       host: this.settings.host,
     });
-    return metadata !== null && previous !== null
+    const sighting = metadata === null ? null : sighting_of(this.id, metadata, by, job_id, true);
+    const revision = sighting === null || this.revisions === null ? null : await this.revisions.record(sighting);
+    const changed = metadata !== null && previous !== null
       && (metadata.revision !== previous.revision || metadata.last_modified_epoch !== previous.last_modified_epoch);
+    return { changed, revision };
   }
 
   // Judges the reading's status and messages from its facts and the last update, then saves it.
@@ -440,7 +471,8 @@ export class Flake {
       if (own !== null && this.running_job() === null && own.revision !== this.reading()?.revision && own.revision !== state.branch_head_read) {
         this.store.save_evaluation(this.id, { ...state, branch_head_read: own.revision });
         this.store.add_event(this.id, this.now(), "info", `The flake's branch moved to ${short_revision(own.revision)}; reading the flake`);
-        if (await this.read()) this.on_updated(this, null);
+        await this.revisions?.record({ flake_id: this.id, commit: own.revision, committed_epoch: own.committed_epoch, seen_by: "head_watch", head: true });
+        if ((await this.read("head_watch")).changed) this.on_updated(this, null);
       }
       await this.take_input_heads([...heads.inputs].map(([name, head]) => ({ name, ...head, via: "graphql" })));
     });
@@ -548,7 +580,11 @@ export class Flake {
   private async read_merged(pull: string, update_job_id: number | null): Promise<void> {
     this.store.save_evaluation(this.id, { ...this.state(), watched_pull_request: null });
     this.store.add_event(this.id, this.now(), "info", `${capitalise(pull)} merged; reading the flake`);
-    if (await this.read()) this.on_updated(this, update_job_id);
+    const read = await this.read("update", update_job_id);
+    if (!read.changed) return;
+    // The merged pull request landed the revision its update made.
+    if (update_job_id !== null && read.revision !== null) this.store.set_job_revision(update_job_id, read.revision.id);
+    this.on_updated(this, update_job_id);
   }
 
   private retry_due(): boolean {
@@ -664,8 +700,10 @@ export class Flake {
     const watching = opened === undefined ? {} : { watched_pull_request: { number: opened, update_job_id: job.id } };
     this.store.save_evaluation(this.id, { ...this.state(), last_update: { job_id: job.id, succeeded, finished_epoch: this.now(), summary }, ...watching });
     this.store.add_event(this.id, this.now(), succeeded ? "info" : "error", succeeded ? `Update finished: ${summary}` : `Update failed: ${summary}`);
-    const changed = await this.read();
-    if (succeeded || changed) this.on_updated(this, job.id);
+    const read = await this.read(succeeded ? "update" : "read", succeeded ? job.id : null);
+    // An update that moved the flake made the revision the read finds.
+    if (succeeded && read.changed && read.revision !== null) this.store.set_job_revision(job.id, read.revision.id);
+    if (succeeded || read.changed) this.on_updated(this, job.id);
   }
 }
 

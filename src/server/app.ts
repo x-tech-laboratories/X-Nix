@@ -26,7 +26,7 @@ import { collect_command } from "./nixos/garbage.ts";
 import { agent_snippet, parse_install_request } from "./nixos/provision.ts";
 import { metric_families, readiness, type Readiness } from "./metrics.ts";
 import { clear_history } from "./retention.ts";
-import { metric_names, sample_retention_in_seconds, type EventRow, type Job, type JobKind, type Metric, type Sample, type Store } from "./store.ts";
+import { metric_names, sample_retention_in_seconds, type EventRow, type FlakeRevisionView, type Job, type JobKind, type Metric, type Sample, type Store } from "./store.ts";
 import { agent_runs, forget_agent_run, stop_agent_run, stop_job, type AgentRunView } from "./runs.ts";
 import type { NixWorld } from "./services.ts";
 import { coverage_entry, drift_entry, type CoverageEntry, type DriftEntry } from "./summaries.ts";
@@ -404,6 +404,12 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
   });
 
+  // The flake's revisions newest first, each with how many kept jobs work on it.
+  serve(app, "list_flake_revisions", async (request, reply): Promise<FlakeRevisionView[] | FastifyReply> => {
+    const flake = find_flake(request.params.id, reply);
+    return flake === null ? reply : store.revisions(flake.id, Math.min(500, request.query.limit ?? 50));
+  });
+
   serve(app, "list_flake_events", async (request, reply): Promise<EventRow[] | FastifyReply> => {
     const flake = find_flake(request.params.id, reply);
     return flake === null ? reply : store.events(flake.id);
@@ -737,6 +743,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
       kind: (request.query.kind as JobKind | undefined) || undefined,
       include_evaluations: request.query.evaluations === "1",
       since_epoch: since,
+      revision_id: request.query.revision,
       limit: Math.min(since === undefined ? 500 : 5000, request.query.limit ?? 100),
     });
   });

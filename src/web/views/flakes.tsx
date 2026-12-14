@@ -9,10 +9,11 @@ import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 import { age, duration, stamp, until } from "@x-tech-laboratories/x-app/web/format";
 import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { link } from "@x-tech-laboratories/x-app/web/router";
-import { api, type EventRow, type Flake, type HeadWatch, type InputHead, type Job, type LockedInput, type Status } from "../api.ts";
+import { Badge } from "@x-tech-laboratories/x-app/web/react/badges";
+import { api, type EventRow, type Flake, type FlakeRevisionView, type HeadWatch, type InputHead, type Job, type LockedInput, type RevisionSource, type Status } from "../api.ts";
 import { Age, use_now } from "@x-tech-laboratories/x-app/web/react/time";
 import { StatusBadge } from "../ui.tsx";
-import { JobsTable, MessagesList, live, short_revision, run_action } from "./shared.tsx";
+import { JobsTable, MessagesList, live, revision_label, short_revision, run_action } from "./shared.tsx";
 
 const status_tones: Record<Status, string> = { online: "good", info: "good", unavailable: "warn", warning: "warn", failed: "bad" };
 
@@ -57,17 +58,19 @@ interface FlakePage {
   flake: Flake;
   jobs: Job[];
   events: EventRow[];
+  revisions: FlakeRevisionView[];
 }
 
 export function FlakeView({ id }: { id: string }) {
   const path = `/api/flakes/${encodeURIComponent(id)}`;
   const page = use_resource(async (): Promise<FlakePage> => {
-    const [flake, jobs, events] = await Promise.all([
+    const [flake, jobs, events, revisions] = await Promise.all([
       api<Flake>(path),
       api<Job[]>(`/api/jobs?deployment=${encodeURIComponent(id)}&limit=10`),
       api<EventRow[]>(`${path}/events`),
+      api<FlakeRevisionView[]>(`${path}/revisions?limit=20`),
     ]);
-    return { flake, jobs, events };
+    return { flake, jobs, events, revisions };
   }, [id], live);
   const flake = page.data?.flake ?? null;
 
@@ -104,10 +107,13 @@ export function FlakeView({ id }: { id: string }) {
       />
       <Stack>
         <Loaded resource={page}>
-          {({ flake: found, jobs, events }) => <>
+          {({ flake: found, jobs, events, revisions }) => <>
             <FlakeTiles flake={found} />
             <Section title="Findings"><MessagesList messages={found.reading?.messages ?? []} /></Section>
             <Section title="Details"><Details flake={found} /></Section>
+            <Section title="Revisions">{revisions.length === 0
+              ? <Empty title="No revisions recorded yet." hint="Each commit a read, an update, the branch-head watch or a push finds is kept here once the flake is read." />
+              : <RevisionsTable revisions={revisions} />}</Section>
             <Section title="Used by"><UsedBy flake={found} /></Section>
             <Section title="Jobs">{jobs.length === 0 ? <Empty title="No updates yet." /> : <JobsTable jobs={jobs} show_deployment={false} />}</Section>
             <Section title="Events">{events.length === 0 ? <Empty title="No events yet." /> : <EventsList events={events} />}</Section>
@@ -204,6 +210,28 @@ function head_watch_words(watch: HeadWatch): string {
   const refused = watch.refused.length === 0 ? "" : `; ${watch.refused.join(", ")} asked with git ls-remote`;
   if (watch.state === "backing_off") return `backing off, last answered ${polled}: ${watch.detail ?? ""}`;
   return `every ${duration(watch.interval ?? 0)} through the GitHub App, last ${polled}${refused}${watch.detail === null ? "" : `; ${watch.detail}`}`;
+}
+
+const seen_by_words: Record<RevisionSource, string> = { read: "a read", update: "an update", head_watch: "the head watch", push: "a push" };
+
+// The revisions X-Nix has seen, newest on the branch first, each with how many jobs work on it.
+export function RevisionsTable({ revisions }: { revisions: FlakeRevisionView[] }) {
+  return (
+    <DataTable<FlakeRevisionView> caption="Revisions" rows={revisions} row_key={(revision) => String(revision.id)} columns={[
+      { label: "Commit", cell: (revision) => <>
+        <code title={revision.commit}>{revision_label(revision.commit)}</code>
+        {revision.abandoned && <> <Badge tone="warn" title="A force push or a reset took this commit off the branch, so it is never newer than one still on it">Abandoned</Badge></>}
+      </>, text: (revision) => revision.commit },
+      { label: "Position", cell: (revision) => (revision.position === null ? <span className="muted" title="Not placed on the branch yet, such as a commit only an evaluation read">—</span> : String(revision.position)),
+        sort: (revision) => revision.position ?? -Infinity },
+      { label: "Committed", cell: (revision) => <Age epoch={revision.committed_epoch} />, sort: (revision) => revision.committed_epoch ?? 0 },
+      { label: "Seen", cell: (revision) => <Age epoch={revision.seen_epoch} />, sort: (revision) => revision.seen_epoch },
+      { label: "Seen by", cell: (revision) => (revision.seen_by_job_id === null ? seen_by_words[revision.seen_by]
+        : <a href={link(["jobs", String(revision.seen_by_job_id)])}>{seen_by_words[revision.seen_by]}</a>), text: (revision) => seen_by_words[revision.seen_by] },
+      { label: "Jobs", cell: (revision) => (revision.job_count === 0 ? <span className="muted">none</span>
+        : <a href={link(["jobs"], { revision: String(revision.id) })}>{revision.job_count === 1 ? "1 job" : `${revision.job_count} jobs`}</a>), sort: (revision) => revision.job_count },
+    ]} />
+  );
 }
 
 interface UsedEntry {

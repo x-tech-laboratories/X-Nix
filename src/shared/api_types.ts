@@ -59,6 +59,10 @@ export interface Job {
   // The job whose end started it, such as the update a check evaluates or the check a Build all builds after; null when
   // a person, a schedule or a push started it, or its parent was pruned.
   parent_job_id: number | null;
+  // The flake revision the job works on (FlakeRevision.id): the one an evaluation or check read, the one a build or
+  // switch is fixed at, the one an update produced; null when none is known, as for a reboot or a job kept before
+  // revisions were recorded.
+  revision_id: number | null;
 }
 
 // A job another started, as the job it came from lists it.
@@ -74,6 +78,41 @@ export interface JobWithOutputFrom extends JobWithOutput {
   output_from: number;
   // The jobs it started, oldest first.
   children: JobLink[];
+  // The revision its revision_id names, or null.
+  revision: FlakeRevision | null;
+}
+
+// How X-Nix learnt of a revision first: a read of the flake's metadata (or an evaluation's or a check's), an update's
+// end, the head watcher seeing the flake's branch move, or a push webhook.
+export const revision_sources = ["read", "update", "head_watch", "push"] as const;
+export type RevisionSource = (typeof revision_sources)[number];
+
+// One revision of a declared flake: a commit of the branch it follows, or for a flake with no commit, such as a path:
+// flake, its narHash.
+export interface FlakeRevision {
+  id: number;
+  flake_id: string;
+  // The locked git commit, or the narHash of a flake that has none.
+  commit: string;
+  nar_hash: string | null;
+  last_modified_epoch: number | null;
+  // When the commit was made, as GitHub says, or the flake's lastModified for a git flake; null when not known.
+  committed_epoch: number | null;
+  // Its order on the followed branch, larger being newer; null for a revision not placed on the branch, such as a
+  // commit only a pinned deployment evaluated.
+  position: number | null;
+  parent_commit: string | null;
+  seen_epoch: number;
+  seen_by: RevisionSource;
+  // The job whose end or read found it, such as the update that produced it, or null.
+  seen_by_job_id: number | null;
+  // Set once a force push or a reset took it off the branch; it is then never newer than any revision still on it.
+  abandoned: boolean;
+}
+
+// A revision as the flake's page lists it, with how many kept jobs work on it.
+export interface FlakeRevisionView extends FlakeRevision {
+  job_count: number;
 }
 
 // One target a build job built, or tried to.

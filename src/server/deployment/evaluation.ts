@@ -7,6 +7,7 @@ import type { Cache } from "../cache.ts";
 import type { FlakeReading } from "../flake.ts";
 import { eval_operation, split_eval_output } from "../nixos/commands.ts";
 import { local_path, parse_metadata } from "../nixos/flake.ts";
+import { sighting_of } from "../revisions.ts";
 import type { Job } from "../store.ts";
 import type { Evaluation } from "../../shared/api_types.ts";
 import { command_marker_token, is_derivation } from "../../shared/operations.ts";
@@ -163,7 +164,21 @@ export async function poll_evaluation(d: DeploymentCore, job: Job): Promise<Eval
   if (followed.outcome === "running") return null;
   const finished = d.store.job(job.id)!;
   const parts = split_eval_output(finished.output, `The evaluation ended before reporting: ${finished.error ?? "no output"}`, command_marker_token(finished.command));
+  await record_revision(d, parts.metadata, job.id);
   return fold_evaluation(d, parts.eval, parts.metadata, job.agent, parts.drv, job.id);
+}
+
+// Keeps the revision of a declared flake the evaluation read, and names it as the evaluation's. It is not placed on
+// the branch here: an evaluation that started before the branch moved reads an older commit than the flake's own read
+// may already have found, which would read as a reset, so only the flake's reads, updates, head watch and pushes place
+// revisions, and a commit an evaluation found first is placed once the flake reads it.
+async function record_revision(d: DeploymentCore, metadata_result: RunResult, job_id: number): Promise<void> {
+  const metadata = metadata_result.exit_code === 0 ? parse_metadata(metadata_result.stdout) : null;
+  if (d.revisions === null || d.settings.flake_id === null || metadata === null) return;
+  const sighting = sighting_of(d.settings.flake_id, metadata, "read", job_id, false);
+  if (sighting === null) return;
+  const revision = await d.revisions.record(sighting);
+  d.store.set_job_revision(job_id, revision.id);
 }
 
 // Folds an evaluation and the flake metadata into the stored state, keeping the last good values of a half that failed.

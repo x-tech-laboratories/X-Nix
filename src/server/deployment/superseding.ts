@@ -8,7 +8,7 @@ import { format_duration } from "@x-tech-laboratories/x-app/durations";
 
 import { short_revision } from "../nixos/flake.ts";
 import type { Job } from "../store.ts";
-import { note_kept, stop_superseded, superseded_reason } from "../supersede.ts";
+import { job_commit, note_kept, stop_superseded, superseded_reason } from "../supersede.ts";
 import type { SwitchWait } from "../../shared/api_types.ts";
 import type { DeploymentCore } from "./core.ts";
 import { sync_pending } from "./evaluation.ts";
@@ -50,7 +50,7 @@ async function supersede_wait(d: DeploymentCore, waiting: SwitchWait, revision: 
 }
 
 async function stop_if_superseded(d: DeploymentCore, job: Job, revision: string): Promise<boolean> {
-  const verdict = d.supersessions.verdict(job, revision, d.settings.max_supersede_delay, d.now());
+  const verdict = d.supersessions.verdict(job, revision, d.settings.max_supersede_delay, d.now(), job_commit(d.store, job));
   if (verdict === "limit") note_kept(d.store, job, d.now(), format_duration(d.settings.max_supersede_delay));
   if (verdict !== "stop" || !(await stop_superseded(d.store, d.agents, job, revision, d.now))) return false;
   d.supersessions.stopped(job, d.now());

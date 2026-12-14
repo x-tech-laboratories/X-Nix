@@ -11,7 +11,7 @@ import { Flake } from "../src/server/flake.ts";
 import type { Host } from "../src/server/host.ts";
 import { Poller } from "../src/server/poller.ts";
 import { stop_overdue_rollbacks, type AgentRunView } from "../src/server/runs.ts";
-import { Store } from "../src/server/store.ts";
+import { Store, type FlakeRevisionView, type Job } from "../src/server/store.ts";
 import { switch_mark } from "../src/shared/operations.ts";
 import { job_loader } from "../src/web/views/jobs.tsx";
 import { clock, collect, current_closure, FakeAgent, generations_result, make_deployment, metadata, result, target_closure, type Harness } from "./fake_agent.ts";
@@ -121,6 +121,27 @@ describe("/api/flakes", () => {
     expect(refreshed.pushes_to).toBe("git@github.com:owner/config.git");
     expect(refreshed.running_job?.kind).toBe("update");
     expect((await inject("GET", "/api/flakes/missing")).statusCode).toBe(404);
+  });
+  it("lists a flake's revisions newest first with their jobs, which the jobs list filters by and a job names", async () => {
+    const harness = make_deployment();
+    const { inject } = await start_app(harness, [], [make_flake(harness)]);
+    const seen = (letter: string, position: number) => {
+      const revision = harness.store.upsert_revision({
+        flake_id: "config", commit: letter.repeat(40), nar_hash: null, last_modified_epoch: null, committed_epoch: null, parent_commit: null, seen_by: "read", seen_by_job_id: null,
+      }, clock.now);
+      harness.store.place_revision(revision.id, position);
+      return revision.id;
+    };
+    const older = seen("a", 1);
+    seen("b", 2);
+    const job_id = harness.store.create_job({ deployment_id: "host-deploy", kind: "eval", command: "{}", agent: null, run_id: null, trigger: "schedule", started_epoch: clock.now, revision_id: older });
+
+    const listed = (await inject("GET", "/api/flakes/config/revisions")).json<FlakeRevisionView[]>();
+    expect(listed.map((revision) => [revision.commit[0], revision.position, revision.job_count])).toEqual([["b", 2, 0], ["a", 1, 1]]);
+    expect((await inject("GET", "/api/flakes/config/revisions?limit=1")).json<FlakeRevisionView[]>()).toHaveLength(1);
+    expect((await inject("GET", `/api/jobs?revision=${older}`)).json<Job[]>().map((job) => job.id)).toEqual([job_id]);
+    expect((await inject("GET", `/api/jobs/${job_id}`)).json()).toMatchObject({ revision_id: older, revision: { commit: "a".repeat(40) } });
+    expect((await inject("GET", "/api/flakes/missing/revisions")).statusCode).toBe(404);
   });
 });
 

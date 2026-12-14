@@ -292,6 +292,8 @@ export interface LaunchRequest {
   run_id?: string;
   // The job whose end started this one, as an update starts a check; none for a person, a schedule or a push.
   parent_job_id?: number | null;
+  // The flake revision the job works on, when known at its launch, such as the evaluated revision a build is fixed at.
+  revision_id?: number | null;
 }
 
 // A run id of its own for a job of this kind, unique across the agent's runs.
@@ -313,6 +315,7 @@ export async function launch_job(store: Store, agents: AgentPool, now: () => num
   }
   const job_id = store.create_job({
     deployment_id: owner, kind, command: JSON.stringify(operation), agent, run_id, trigger, started_epoch: now(), parent_job_id: request.parent_job_id ?? null,
+    revision_id: request.revision_id ?? null,
   });
   if (waking !== null) {
     track_wake(store, job_id, agent ?? agents.own_host, waking, now, (error) => store.add_event(owner, now(), "error", `Could not start the ${request.noun}: ${error}`));
@@ -324,7 +327,7 @@ export async function launch_job(store: Store, agents: AgentPool, now: () => num
 export function record_failed_job(store: Store, now: () => number, request: Omit<LaunchRequest, "stdin" | "wake" | "run_id">, error: string): number {
   const job_id = store.create_job({
     deployment_id: request.owner, kind: request.kind, command: JSON.stringify(request.operation), agent: request.agent, run_id: null, trigger: request.trigger, started_epoch: now(),
-    parent_job_id: request.parent_job_id ?? null,
+    parent_job_id: request.parent_job_id ?? null, revision_id: request.revision_id ?? null,
   });
   fail_unstarted(store, now, request.owner, job_id, request.noun, error);
   return job_id;
