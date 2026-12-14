@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { build, cache_holds, evaluate, github_update, https_token_env, local_update, tend_pull_request } from "../src/agent/operations/deploy.ts";
-import { perform } from "../src/agent/operations/index.ts";
+import { is_github_token, perform } from "../src/agent/operations/index.ts";
 import { announce_marker_token, type ProgramResult } from "../src/agent/programs.ts";
 import { ConfigError, deployment_settings, flake_settings, parse_config } from "../src/server/config.ts";
 import {
@@ -1015,6 +1015,24 @@ describe("the server's GitHub App token", () => {
       expect(await perform({ ...without.context, stdin: "access-tokens = github.com=x\nextra" }, tokenless)).toBe(1);
       expect(without.output()).toContain("The server handed this run no GitHub token on its stdin");
       expect(without.ran).toEqual([["true"]]);
+    });
+
+    it("takes an installation token in GitHub's stateless format, an app id and a JWT of about 520 characters", async () => {
+      const part = (length: number) => "eyJ" + "a1B2-c3_D".repeat(Math.ceil(length / 9)).slice(0, length);
+      const stateless = `ghs_1234567_${part(36)}.${part(300)}.${part(170)}`;
+      expect(stateless.length).toBeGreaterThan(500);
+      expect(is_github_token(stateless)).toBe(true);
+      expect(is_github_token(token)).toBe(true);
+      expect(is_github_token("ghs_abc def")).toBe(false);
+      expect(is_github_token("access-tokens=github.com")).toBe(false);
+
+      const environments: (string | undefined)[] = [];
+      const { context } = fake_context((_argv, options) => {
+        environments.push(options.env?.NIX_CONFIG);
+        return {};
+      });
+      expect(await perform({ ...context, stdin: `${stateless}\n` }, metadata_operation(flake(github), both))).toBe(0);
+      expect(environments[0]).toBe(`access-tokens = github.com=${stateless}`);
     });
 
     it("clones and pushes over HTTPS with the token in a header from the environment, never in an argument or the output", async () => {
