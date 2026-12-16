@@ -273,6 +273,14 @@ if [ -n "$extra" ]; then cp -a "$extra" "${directory}/copied"; fi
     const unreadable = await run_install(install_operation(settings({ ssh_key: join(folder, "absent") }), request, null), "", fake_nixos_anywhere(mkdtempSync(join(folder, "key-"))));
     expect(unreadable.status).toBe(2);
     expect(unreadable.stdout).toContain("Cannot read the SSH key");
+
+    const directory = mkdtempSync(join(folder, "traversal-"));
+    const ssh_key = join(directory, "ssh_key");
+    writeFileSync(ssh_key, "not a real key", { mode: 0o600 });
+    const bad_key_path = { ...install_operation(settings({ ssh_key }), request, "ssh-ed25519 AAAA"), agent_key_path: "/etc/../../tmp/escaped" };
+    const refused = await run_install(bad_key_path, "secret-key", fake_nixos_anywhere(directory));
+    expect(refused.status).toBe(2);
+    expect(refused.stdout).toContain("agent key path");
   });
 });
 

@@ -11,7 +11,7 @@
 
 import { accessSync, chmodSync, constants, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { hardware_mark, media_mark, missing_tool_exit_code, type InstallOperation, type MediaOperation } from "../../shared/operations.ts";
 import { marker, on_path, type Context } from "../programs.ts";
@@ -73,11 +73,16 @@ export async function install(context: Context, operation: InstallOperation): Pr
       "--ssh-port", String(record.port), "-i", operation.ssh_key,
     ];
     if (operation.agent_key_path !== null) {
+      const segments = operation.agent_key_path.split("/");
+      if (!/^(\/[A-Za-z0-9._-]+){2,}$/.test(operation.agent_key_path) || segments.includes("..") || segments.includes(".")) {
+        say("The agent key path must be an absolute path below a folder, with no . or ..");
+        return 2;
+      }
       // The copied folder becomes the new system's root, so it and every folder in it keep the modes those folders need.
       const extra = join(scratch, "extra");
       make_folder(extra, 0o755);
       for (const folder of key_folders(operation.agent_key_path)) make_folder(join(extra, folder.path), folder.mode);
-      const key_file = join(extra, operation.agent_key_path.replace(/^\/+/, ""));
+      const key_file = resolve(extra, operation.agent_key_path.replace(/^\/+/, ""));
       writeFileSync(key_file, context.stdin ?? "", { mode: 0o600 });
       if (statSync(key_file).size === 0) {
         say("The new host's agent key did not arrive");

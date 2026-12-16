@@ -9,8 +9,9 @@ import { hostname } from "node:os";
 import { basename, resolve } from "node:path";
 
 import { boot_parts, generation_of, type BuildProduct, type GcFields, type Generation, type ProbeFields, type Profile } from "../../shared/facts.ts";
-import type {
-  CacheStorageFacts, CacheStorageOperation, LocateOperation, PieceOperation, ProductsOperation, RemoteHeads, RemoteHeadsOperation, StoreProbeOperation, UnitRun,
+import {
+  is_store_path,
+  type CacheStorageFacts, type CacheStorageOperation, type LocateOperation, type PieceOperation, type ProductsOperation, type RemoteHeads, type RemoteHeadsOperation, type StoreProbeOperation, type UnitRun,
 } from "../../shared/operations.ts";
 import type { Context } from "../programs.ts";
 
@@ -290,6 +291,21 @@ export async function generations(context: Context): Promise<number> {
 
 // ── Products ─────────────────────────────────────────────────────────────────
 
+const default_store_dir = "/nix/store";
+export const max_piece_length = 16 * 1024 * 1024;
+
+// The resolved Nix store root that product reads must stay inside.
+function store_root(context: Context): string {
+  const configured = context.store_dir ?? default_store_dir;
+  return real(configured) ?? configured;
+}
+
+// Whether a store_path argument names a valid store entry under the store root.
+function allowed_store_path(context: Context, store_path: string): boolean {
+  if (context.store_dir === undefined) return is_store_path(store_path);
+  return resolve(store_path).startsWith(`${store_root(context)}/`);
+}
+
 // A path's size when it is a regular file inside the store path, else null.
 function size_inside(store_path: string, path: string): number | null {
   const resolved = real(path);
@@ -299,6 +315,7 @@ function size_inside(store_path: string, path: string): number | null {
 }
 
 export async function products(context: Context, operation: ProductsOperation): Promise<number> {
+  if (!allowed_store_path(context, operation.store_path)) return fail(context, "It is not a store path", 3);
   const list = read_trimmed(`${operation.store_path}/nix-support/hydra-build-products`) ?? "";
   const found: BuildProduct[] = [];
   for (const line of list.split("\n")) {
@@ -311,9 +328,13 @@ export async function products(context: Context, operation: ProductsOperation): 
 }
 
 export async function locate(context: Context, operation: LocateOperation): Promise<number> {
+  if (!allowed_store_path(context, operation.store_path)) return fail(context, "It is not a store path", 3);
+  const resolved_store = real(operation.store_path);
   const resolved = real(operation.path);
-  if (resolved === null) return fail(context, "It is no longer in the store", 2);
-  if (!resolved.startsWith(`${operation.store_path}/`)) return fail(context, "It is not inside the build's store path", 3);
+  if (resolved_store === null || resolved === null) return fail(context, "It is no longer in the store", 2);
+  if (!resolved.startsWith(`${resolved_store}/`) || !resolved.startsWith(`${store_root(context)}/`)) {
+    return fail(context, "It is not inside the build's store path", 3);
+  }
   const stats = statSync(resolved);
   if (!stats.isFile()) return fail(context, "It is not a regular file", 4);
   return print(context, { path: resolved, size: stats.size });
@@ -321,7 +342,18 @@ export async function locate(context: Context, operation: LocateOperation): Prom
 
 // Reads a piece of a file the server located, as base64 so it travels as text.
 export async function piece(context: Context, operation: PieceOperation): Promise<number> {
-  const handle = await open(operation.path, "r");
+  if (!Number.isInteger(operation.length) || operation.length < 1 || operation.length > max_piece_length) {
+    return fail(context, `Piece length must be between 1 and ${max_piece_length} bytes`, 5);
+  }
+  if (!Number.isInteger(operation.offset) || operation.offset < 0) {
+    return fail(context, "Piece offset must be a non-negative integer", 5);
+  }
+  const resolved = real(operation.path);
+  if (resolved === null) return fail(context, "It is no longer in the store", 2);
+  if (!resolved.startsWith(`${store_root(context)}/`)) return fail(context, "It is not inside the Nix store", 3);
+  const stats = statSync(resolved);
+  if (!stats.isFile()) return fail(context, "It is not a regular file", 4);
+  const handle = await open(resolved, "r");
   try {
     const buffer = Buffer.alloc(operation.length);
     const { bytesRead } = await handle.read(buffer, 0, operation.length, operation.offset);
