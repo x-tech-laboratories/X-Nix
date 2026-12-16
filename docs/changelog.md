@@ -10,6 +10,10 @@ version.
 
 ## Unreleased
 
+### 2026-12-16
+
+- feat(web): add unified Revision Rollout tracker on Overview and Flake revision rows
+
 ### 2026-12-15
 
 - perf(deployments): pre-fetch cached closures onto waiting target hosts while held by soak, maintenance windows or auto_switch_after

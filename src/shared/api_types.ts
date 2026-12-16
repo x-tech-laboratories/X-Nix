@@ -133,13 +133,49 @@ export interface FlakeRevision {
   abandoned: boolean;
 }
 
-// A revision as the flake's page lists it, with how many kept jobs work on it and how its deployments' evaluations of
-// it stand.
+// One stage of a revision's rollout across its flake's deployments and caches.
+export const rollout_stage_states = ["done", "running", "blocked", "failed", "waiting", "skipped"] as const;
+export type RolloutStageState = (typeof rollout_stage_states)[number];
+
+export interface RolloutStage {
+  done: number;
+  total: number;
+  running: number;
+  failed: number;
+  held: number;
+  state: RolloutStageState;
+  note: string;
+  // Direct click-through to the running, failed or blocked job, host, cache or flake.
+  job_id: number | null;
+  href_kind: "job" | "host" | "cache" | "flake" | null;
+  href_id: string | null;
+}
+
+// Live progress of a single flake revision from being recorded through evaluation, build, cache and switch.
+export interface RevisionRollout {
+  recorded: RolloutStage;
+  evaluated: RolloutStage;
+  built: RolloutStage;
+  cached: RolloutStage;
+  switched: RolloutStage;
+}
+
+// The latest revision rollout of one flake, as the Overview dashboard and /api/rollouts list it.
+export interface FlakeRollout {
+  flake_id: string;
+  flake_name: string;
+  revision: FlakeRevision;
+  rollout: RevisionRollout;
+}
+
+// A revision as the flake's page lists it, with how many kept jobs work on it, how its deployments' evaluations of
+// it stand, and its rollout progress across evaluation, build, cache and switch.
 export interface FlakeRevisionView extends FlakeRevision {
   job_count: number;
   evaluations_succeeded: number;
   evaluations_failed: number;
   evaluations_running: number;
+  rollout?: RevisionRollout;
 }
 
 export const evaluation_states = ["running", "succeeded", "failed"] as const;

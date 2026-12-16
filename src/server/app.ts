@@ -27,11 +27,12 @@ import { collect_command } from "./nixos/garbage.ts";
 import { agent_snippet, parse_install_request } from "./nixos/provision.ts";
 import { metric_families, readiness, type Readiness } from "./metrics.ts";
 import { clear_history } from "./retention.ts";
+import { deployment_targets, flake_rollouts, revision_rollout } from "./rollouts.ts";
 import { metric_names, sample_retention_in_seconds, type EventRow, type FlakeRevisionView, type JobKind, type Metric, type Sample, type Store } from "./store.ts";
 import { agent_runs, forget_agent_run, stop_agent_run, stop_job, type AgentRunView } from "./runs.ts";
 import type { NixWorld } from "./services.ts";
 import { coverage_entry, drift_entry, type CoverageEntry, type DriftEntry } from "./summaries.ts";
-import type { ListedJob, ProvisioningView, BuildsAnswer, HealthAnswer, FlakeView, HeadWatchView, HostView, DeploymentView, FleetView, CacheView, DeploymentEvaluations, DeploymentTarget, CacheEntryView, HostDeploymentView } from "../shared/api_types.ts";
+import type { ListedJob, ProvisioningView, BuildsAnswer, HealthAnswer, FlakeView, FlakeRollout, HeadWatchView, HostView, DeploymentView, FleetView, CacheView, DeploymentEvaluations, DeploymentTarget, CacheEntryView, HostDeploymentView } from "../shared/api_types.ts";
 export type { ProvisioningView, BuildsAnswer, HealthAnswer, ActionView, FlakeUser, FlakeView, GcView, HostView, DeploymentView, FleetView, CacheView } from "../shared/api_types.ts";
 
 // ── Settings ─────────────────────────────────────────────────────────────────
@@ -405,11 +406,18 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     return reply.code(outcome.ok ? 200 : 409).send(outcome);
   });
 
-  // The flake's revisions newest first, each with how many kept jobs work on it.
+  // The flake's revisions newest first, each with how many kept jobs work on it and its rollout progress.
   serve(app, "list_flake_revisions", async (request, reply): Promise<FlakeRevisionView[] | FastifyReply> => {
     const flake = find_flake(request.params.id, reply);
-    return flake === null ? reply : store.revisions(flake.id, Math.min(500, request.query.limit ?? 50));
+    if (flake === null) return reply;
+    const rows = store.revisions(flake.id, Math.min(500, request.query.limit ?? 50));
+    const deployments = [...poller.deployments.values()].filter((d) => d.settings.flake_id === flake.id);
+    const target_map = deployment_targets(deployments);
+    return rows.map((row) => ({ ...row, rollout: revision_rollout(row, deployments, store, target_map) }));
   });
+
+  // The latest revision rollout of every flake that has at least one recorded revision.
+  serve(app, "list_rollouts", async (): Promise<FlakeRollout[]> => flake_rollouts(poller, store));
 
   serve(app, "list_flake_events", async (request, reply): Promise<EventRow[] | FastifyReply> => {
     const flake = find_flake(request.params.id, reply);

@@ -20,7 +20,7 @@ export type {
   HostReading, InstallRecord, InstallView, Job, JobFor, JobKind, JobLink, JobState, LockedInput, MediaView, Message, Metric, PackageChange, ProvisionedAgentView as ProvisionedAgent,
   HeadWatchView as HeadWatch, InputHeadView as InputHead, Reading, Sample, Status, StoreReading, TargetRow, UpdateOutcome,
   AgentRunView as AgentRun, CacheView as Cache, DeploymentView as Deployment, FlakeView as Flake, HealthAnswer as Health, HostView as Host,
-  JobWithOutputFrom as JobWithOutput, ProvisioningView as Provisioning, FlakeRevision, FlakeRevisionView, RevisionSource, DeploymentEvaluations, RevisionEvaluationView, DeploymentTarget, SystemBuild, CacheEntry, CacheEntryView,
+  JobWithOutputFrom as JobWithOutput, ProvisioningView as Provisioning, FlakeRevision, FlakeRevisionView, FlakeRollout, RevisionRollout, RolloutStage, RolloutStageState, RevisionSource, DeploymentEvaluations, RevisionEvaluationView, DeploymentTarget, SystemBuild, CacheEntry, CacheEntryView,
   HostDeploymentView, HostPlaceView, ListedJob, SwitchAttemptsView,
 } from "../shared/api_types.ts";
 

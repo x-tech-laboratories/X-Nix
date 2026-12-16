@@ -8,3 +8,16 @@
 .path { overflow-wrap: anywhere; }
 .store-used { display: flex; gap: var(--space-4); align-items: center; min-width: 220px; }
 .store-used .meters { flex: 1; min-width: 120px; }
+.rollouts-list { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-4); }
+.rollout-row { display: grid; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
+.rollout-row:last-child { padding-bottom: 0; border-bottom: none; }
+.rollout-head { display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; }
+.rollout-flake { font-weight: 600; }
+.rollout-jobs-link { margin-left: auto; font-size: var(--text-control); }
+.rollout-track { list-style: none; padding: 0; margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); }
+.rollout-track-compact { gap: 2px; }
+.rollout-step { display: inline-flex; align-items: center; gap: var(--space-1); }
+.rollout-arrow { color: var(--text-tertiary); font-size: var(--text-control); user-select: none; }
+.rollout-link { text-decoration: none; display: inline-flex; }
+.rollout-link:hover .badge { filter: brightness(1.08); }
+.rollout-note { font-size: var(--text-control); overflow-wrap: anywhere; }

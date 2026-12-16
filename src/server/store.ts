@@ -357,7 +357,7 @@ const revision_row = row_decoder<FlakeRevision>("flake_revisions", {
 
 const position_row = row_decoder<{ value: number | null }>("flake_revisions", { value: nullable(integer) });
 
-const revision_view_row = row_decoder<FlakeRevisionView>("flake_revisions", {
+const revision_view_row = row_decoder<Omit<FlakeRevisionView, "rollout">>("flake_revisions", {
   id: integer, flake_id: words, commit: words, nar_hash: nullable(words), last_modified_epoch: nullable(integer), committed_epoch: nullable(integer),
   position: nullable(integer), parent_commit: nullable(words), seen_epoch: integer, seen_by: one_of(revision_sources), seen_by_job_id: nullable(integer), abandoned: flag,
   job_count: integer, evaluations_succeeded: integer, evaluations_failed: integer, evaluations_running: integer,
@@ -950,6 +950,11 @@ export class Store {
     return evaluation_row.one(this.statement(`SELECT ${evaluation_columns} FROM evaluations WHERE job_id = ? ORDER BY id DESC LIMIT 1`).get(job_id));
   }
 
+  // Every deployment's evaluation of a revision, the latest started first.
+  evaluations_for_revision(revision_id: number): RevisionEvaluation[] {
+    return evaluation_row.all(this.statement(`SELECT ${evaluation_columns} FROM evaluations WHERE revision_id = ? ORDER BY started_epoch DESC, id DESC`).all(revision_id));
+  }
+
   // The deployment's evaluations, the latest started first, each with its revision's commit.
   revision_evaluations(deployment_id: string, limit = 20): RevisionEvaluationView[] {
     return evaluation_view_row.all(this.statement(`SELECT ${evaluation_columns.split(", ").map((column) => `e.${column}`).join(", ")}, r."commit" AS "commit"
@@ -1085,6 +1090,11 @@ export class Store {
 
   host_deployment(id: number): HostDeployment | null {
     return host_deployment_row.one(this.statement(`SELECT ${host_deployment_columns} FROM host_deployments WHERE id = ?`).get(id));
+  }
+
+  // Every host deployment recorded for a revision, the latest first.
+  host_deployments_for_revision(revision_id: number): HostDeployment[] {
+    return host_deployment_row.all(this.statement(`SELECT ${host_deployment_columns} FROM host_deployments WHERE revision_id = ? ORDER BY id DESC`).all(revision_id));
   }
 
   // The deployment's host deployments, the latest first, each with its revision's commit and position.
