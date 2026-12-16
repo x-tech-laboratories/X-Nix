@@ -5,7 +5,7 @@ sidebar:
 ---
 
 What to change when you move to a newer X-Nix, newest first. Each item is a change that needs something of you; the
-[changelog](/changelog/) lists every change. Update the server and every agent together: they share one protocol.
+[releases page](https://github.com/x-tech-laboratories/X-Nix/releases) lists every change. Update the server and every agent together: they share one protocol.
 
 ## Updates land once they evaluate (2026-12-14)
 

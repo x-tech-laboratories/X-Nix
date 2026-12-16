@@ -9,4 +9,4 @@ Planned work and open bugs are tracked in
 across X-apps are tracked in [X-App Issues](https://github.com/x-tech-laboratories/X-App/issues).
 
 What X-Nix does today is in the [user guide](/user/) and the [architecture](/developer/architecture/), and what
-changed when is in the [changelog](/changelog/).
+each release changed is on the [releases page](https://github.com/x-tech-laboratories/X-Nix/releases).

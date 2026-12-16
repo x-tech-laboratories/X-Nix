@@ -102,7 +102,7 @@ else waits for a person to merge it, the agent's `src/agent` and the documentati
 UTC, or when started by hand): it updates `nix/flake.lock` through `DeterminateSystems/update-flake-lock`, opens or
 updates a `nix-lock-update` pull request as the org's automation GitHub App (whose id is the `X_APPS_BOT_ID` variable
 and key the `X_APPS_BOT_KEY` secret), and merges it once CI and the nix build pass, which starts `nix-cache` on `main`.
-Like Dependabot's, these commits add no changelog line. Dependabot's auto-merge runs as the same app, so its merges start
+Dependabot's auto-merge runs as the same app, so its merges start
 `main`'s push workflows too.
 
 `.github/workflows/pages.yml` builds this documentation site from `docs/` with the X-Libs site framework and publishes
