@@ -856,7 +856,7 @@ export class Store {
       values.push(filter.revision_id);
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-    const rows = this.statement(`SELECT ${job_columns} FROM jobs ${where} ORDER BY id DESC LIMIT ${Math.trunc(filter.limit ?? 100)}`).all(...values);
+    const rows = this.statement(`SELECT ${job_columns} FROM jobs ${where} ORDER BY id DESC LIMIT ?`).all(...values, Math.trunc(filter.limit ?? 100));
     return job_row.all(rows);
   }
 
@@ -1204,7 +1204,7 @@ export class Store {
       values.push(filter.target);
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-    const rows = this.statement(`SELECT * FROM builds ${where} ORDER BY id DESC LIMIT ${Math.trunc(filter.limit ?? 100)}`).all(...values);
+    const rows = this.statement(`SELECT * FROM builds ${where} ORDER BY id DESC LIMIT ?`).all(...values, Math.trunc(filter.limit ?? 100));
     return build_row.all(rows);
   }
 
@@ -1241,7 +1241,7 @@ export class Store {
   fleet_runs<Shape>(options: { state?: string; limit?: number } = {}): Shape[] {
     const where = options.state === undefined ? "" : "WHERE state = ?";
     const values = options.state === undefined ? [] : [options.state];
-    const rows = value_row.all(this.statement(`SELECT run AS value FROM fleet_runs ${where} ORDER BY id DESC LIMIT ${Math.trunc(options.limit ?? 50)}`).all(...values));
+    const rows = value_row.all(this.statement(`SELECT run AS value FROM fleet_runs ${where} ORDER BY id DESC LIMIT ?`).all(...values, Math.trunc(options.limit ?? 50)));
     // A run whose document cannot be read is left out of the list.
     return rows.flatMap((row) => stored_document<Shape>(row.value) ?? []);
   }
@@ -1287,7 +1287,7 @@ export class Store {
     }
     if (parts.length === 0) return [];
     const limit = filter.limit === undefined ? -1 : Math.trunc(filter.limit);
-    const rows = sample_row.all(this.statement(`${parts.join(" UNION ALL ")} ORDER BY epoch DESC LIMIT ${limit}`).all(...values));
+    const rows = sample_row.all(this.statement(`${parts.join(" UNION ALL ")} ORDER BY epoch DESC LIMIT ?`).all(...values, limit));
     return rows.reverse();
   }
 

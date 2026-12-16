@@ -304,4 +304,22 @@ describe("stored rows", () => {
     expect(() => store.job(id)).toThrow(`The kind of jobs row ${id} is the text "teleport", not one of eval,`);
     store.close();
   });
+
+  it("reuses prepared statements across varying LIMIT values", () => {
+    const store = new Store(":memory:");
+    const prepared = (store as unknown as { statements: Map<string, unknown> }).statements;
+    store.jobs({ limit: 1 });
+    store.builds({ limit: 1 });
+    store.fleet_runs({ limit: 1 });
+    store.samples({ metrics: ["store_used_bytes"], since_epoch: 0, limit: 1 });
+    const count = prepared.size;
+    for (let limit = 2; limit <= 10; limit++) {
+      store.jobs({ limit });
+      store.builds({ limit });
+      store.fleet_runs({ limit });
+      store.samples({ metrics: ["store_used_bytes"], since_epoch: 0, limit });
+    }
+    expect(prepared.size).toBe(count);
+    store.close();
+  });
 });
