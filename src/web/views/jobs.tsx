@@ -159,6 +159,7 @@ export function JobView({ id }: { id: number }) {
               <JobDetails job={found} owner={<JobOwner job={found} />}
                 facts={[
                   ["Runs on", found.agent ?? "this server"],
+                  ...(waiting ? [["Waiting", <WaitingFact progress={found.progress ?? ""} />] as Fact] : []),
                   ...(found.parent_job_id === null ? [] : [["Started after", <a href={link(["jobs", String(found.parent_job_id)])}>job {found.parent_job_id}</a>] as Fact]),
                   ...(found.revision === null ? [] : [["Revision", <RevisionFact revision={found.revision} />] as Fact]),
                   ...(found.superseded_by == null ? [] : [["Superseded by", <RevisionFact revision={found.superseded_by} />] as Fact]),
@@ -174,6 +175,15 @@ export function JobView({ id }: { id: number }) {
       </Stack>
     </div>
   );
+}
+
+// Why a job has not started yet, as its progress says, with the job it waits for linked.
+function WaitingFact({ progress }: { progress: string }) {
+  const blocking = /job #(\d+)/.exec(progress);
+  if (blocking === null) return <span>{progress}</span>;
+  const [label, id = ""] = blocking;
+  const at = blocking.index;
+  return <span>{progress.slice(0, at)}<a href={link(["jobs", id])}>{label}</a>{progress.slice(at + label.length)}</span>;
 }
 
 // The flake revision a job works on: its commit, linking to the flake, and to the revision's other jobs.
