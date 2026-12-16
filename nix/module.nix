@@ -92,6 +92,7 @@ let
           provisioning
           fleet
           notifications
+          tokens
           ;
       }
     );
@@ -500,6 +501,7 @@ in
       name = "x-nix";
       home = "/var/lib/x-nix";
       description = "X-Nix";
+      journal = cfg.localAgent;
     };
 
     services.x-nix = {
@@ -513,7 +515,7 @@ in
     # X-App's module runs the server; X-Nix adds its runtime, its own settings and secrets, and the sandbox's extras.
     systemd.services.x-nix = {
       inherit (runtime.online) wants after;
-      path = runtime.path ++ cfg.path;
+      path = lib.optionals cfg.localAgent runtime.path ++ cfg.path;
       environment = {
         HOME = state_directory;
         X_NIX_WEBHOOK_DEBOUNCE = cfg.webhookDebounce;

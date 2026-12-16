@@ -35,7 +35,7 @@ in
     };
 
     tokenFile = mkOption {
-      type = types.path;
+      type = types.str;
       example = "/run/secrets/attic-push-token";
       description = "A file holding an Attic token allowed to push to the cache; read through systemd credentials, never put in the store.";
     };
@@ -53,6 +53,10 @@ in
         assertion = lib.hasPrefix "https://" cfg.endpoint;
         message = "services.x-nix-watch-store.endpoint must be an https:// address.";
       }
+      {
+        assertion = lib.hasPrefix "/" cfg.tokenFile && !lib.hasPrefix builtins.storeDir cfg.tokenFile;
+        message = "services.x-nix-watch-store.tokenFile must be an absolute path outside the Nix store.";
+      }
     ];
 
     systemd.services.x-nix-watch-store = {
@@ -63,12 +67,16 @@ in
       path = [ cfg.package ];
       # The client's config, token included, lives only in the unit's private runtime directory.
       environment.XDG_CONFIG_HOME = "/run/x-nix-watch-store";
-      script = ''
+      script = let
+        escaped_endpoint = builtins.replaceStrings [ "\\" "\"" "\n" "\r" ] [ "\\\\" "\\\"" "" "" ] cfg.endpoint;
+      in ''
         umask 077
         mkdir -p "$XDG_CONFIG_HOME/attic"
-        token=$(< "$CREDENTIALS_DIRECTORY/token")
+        token=$(tr -d '\r\n' < "$CREDENTIALS_DIRECTORY/token")
+        token=''${token//\\/\\\\}
+        token=''${token//\"/\\\"}
         printf 'default-server = "x-nix"\n\n[servers.x-nix]\nendpoint = "%s"\ntoken = "%s"\n' \
-          ${lib.escapeShellArg cfg.endpoint} "$token" > "$XDG_CONFIG_HOME/attic/config.toml"
+          ${lib.escapeShellArg escaped_endpoint} "$token" > "$XDG_CONFIG_HOME/attic/config.toml"
         exec attic watch-store --jobs ${toString cfg.jobs} ${lib.escapeShellArg "x-nix:${cfg.cache}"}
       '';
       serviceConfig = {

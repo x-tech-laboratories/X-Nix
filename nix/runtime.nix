@@ -25,13 +25,14 @@ in
       name,
       home,
       description,
+      journal ? true,
     }:
     {
       users.${name} = {
         isSystemUser = true;
         group = name;
-        # Reads the last garbage collection's outcome from the system journal.
-        extraGroups = [ "systemd-journal" ];
+        # Reads the last garbage collection's outcome from the system journal when running an agent on this host.
+        extraGroups = lib.optional journal "systemd-journal";
         inherit home description;
       };
       groups.${name} = { };
