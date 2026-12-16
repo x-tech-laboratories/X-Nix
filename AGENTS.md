@@ -11,9 +11,8 @@
 - A feature another app could use belongs in X-App, or Halon for styling, with tests and a README row. If that is out
   of reach, open an issue for it in X-App.
 
-## Roadmap and changelog
+## Roadmap and release notes
 
-- Every commit adds its own line to `docs/changelog.md` under **Unreleased**, beneath a heading for the day it was
-  made: the commit's subject line.
+- Release notes come from the Conventional Commit titles, so there is no changelog to edit.
 - Planned work is tracked in [GitHub Issues](https://github.com/x-tech-laboratories/X-Nix/issues) (`docs/roadmap.md`
   points there). When an item ships, close its issue and describe it in the user or developer guide.
