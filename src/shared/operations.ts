@@ -236,6 +236,8 @@ export interface BuildOperation extends NixSettings {
   // again; absent from servers that do not send them, and either may be null when unknown.
   target?: string | null;
   drv?: string | null;
+  // When set, pushes the built store path to the cache immediately before exiting so no separate push job is needed.
+  push_command?: string | null;
 }
 
 // What the watchdog and the guarded switch need to know to roll a switch back.
@@ -492,11 +494,12 @@ export interface CacheCheckOperation {
   eval_workers?: number;
 }
 
-// Builds one target, pushes it, then checks it.
+// Builds one target, pushes it, then checks it; with `drv`, builds the evaluated derivation directly when it is in the store.
 export interface CacheBuildOperation {
   kind: "cache_build";
   cache: CacheSettings;
   target: CacheTarget;
+  drv?: string | null;
 }
 
 // Pushes one target's store path, then checks it.

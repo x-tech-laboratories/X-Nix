@@ -56,6 +56,8 @@ export interface EventOptions {
   server_name: string;
   // The deployments of later fleet stages whose automatic switches wait on this one; none without the fleet.
   later_stages?: (deployment: Deployment) => Iterable<Deployment>;
+  // Moves any running fleet runs along as soon as a deployment's job ends rather than waiting for Fleet's timer.
+  advance_fleet?: () => unknown;
 }
 
 // ── Events ───────────────────────────────────────────────────────────────────
@@ -172,6 +174,7 @@ export class Events {
     if (is_switch_kind(job.kind) || job.kind === "rollback") {
       for (const host of this.options.hosts()) if (host.name === this.host_of(deployment.settings.host)) this.poller.soon(host);
     }
+    this.options.advance_fleet?.();
   }
 
   private cache_job_ended(cache: Cache, job: Job): void {

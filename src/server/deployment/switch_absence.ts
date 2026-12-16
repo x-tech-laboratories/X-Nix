@@ -30,6 +30,7 @@
 import { format_age, format_duration } from "@x-tech-laboratories/x-app/durations";
 
 import { fleet_frozen } from "../fleet_freeze.ts";
+import { prefetch_operation } from "../nixos/commands.ts";
 import { short_revision } from "../nixos/flake.ts";
 import { window_wait } from "../windows.ts";
 import type { FlakeRevision, HostDeployment } from "../store.ts";
@@ -249,12 +250,42 @@ export async function launch_auto_switch(d: DeploymentCore, absence: SwitchAbsen
       d.store.add_event(d.id, d.now(), "warning", `Could not start the automatic switch: ${launched.error}`);
       return;
     }
-    if (launched.job_id === null) record_failed_launch(d, "switch", operation, "automatic", launched.error, absence.parent);
+  if (launched.job_id === null) record_failed_launch(d, "switch", operation, "automatic", launched.error, absence.parent);
     else {
       if (known !== null) d.store.append_output(launched.job_id, known_target_note(known));
       d.store.add_event(d.id, d.now(), "info", "Automatic switch started");
     }
   });
+}
+
+// Pre-fetches a cached target closure onto a waiting target host while it is held by auto_switch_after, a maintenance
+// window, or an earlier fleet stage, so switching is near-instant once the hold clears.
+export async function prefetch_held_switch(d: DeploymentCore): Promise<boolean> {
+  if (!d.settings.auto_switch || d.settings.cache_url === null || d.settings.target_host !== null) return false;
+  if (d.running_job() !== null || d.host?.collection_refusal() != null || absent_agent(d) !== null) return false;
+  if (fleet_frozen(d.store) !== null) return false;
+  const evaluation = d.evaluation();
+  const target = switch_target(d, evaluation);
+  if (target === null || evaluation.prefetched_system === target.out_path) return false;
+  const current = d.reading()?.current ?? null;
+  if (current === null || current === target.out_path) return false;
+  const switch_host = d.host_name(d.agent_for("switch"));
+  if (d.store.system_build(target.out_path, switch_host)?.state === "succeeded") return false;
+  if (held_by_cache(d, target.out_path) === null) return false;
+  const now = d.now();
+  const row = d.store.waiting_host_deployment(d.id);
+  const waited = now - (row?.available_epoch ?? now);
+  const held_for_timing = waited < d.settings.auto_switch_after
+    || window_wait(d.settings.auto_switch_windows, now, d.settings.time_zone) !== null
+    || d.auto_switch_hold(evaluation.flake_revision) !== null;
+  if (!held_for_timing) return false;
+  const agent = d.agents.get(d.agent_for("switch"))!;
+  const result = await agent.run(prefetch_operation(d.evaluated_settings(), target.out_path), { timeout_in_seconds: 600 });
+  if (result.exit_code !== 0) return false;
+  evaluation.prefetched_system = target.out_path;
+  d.store.save_evaluation(d.id, evaluation);
+  d.store.add_event(d.id, d.now(), "info", `Pre-fetched ${target.out_path} from the cache while waiting to switch`);
+  return true;
 }
 
 // ── View ─────────────────────────────────────────────────────────────────────

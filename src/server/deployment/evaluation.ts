@@ -68,7 +68,7 @@ export function fold_cache_check(d: DeploymentCore, cache: Cache, name: string):
   const reading = cache.reading();
   const row = reading?.rows.find((candidate) => candidate.name === name);
   if (reading == null || row === undefined || reading.evaluated_epoch == null) return evaluation;
-  if (evaluation.evaluated_epoch !== reading.evaluated_epoch) keep_cache_row(d, reading.checked_by ?? null, row.target, row.eval_error ?? null, reading.evaluated_epoch);
+  if (evaluation.evaluated_epoch !== reading.evaluated_epoch) keep_cache_row(d, reading.checked_by ?? null, row.target, row.drv ?? null, row.eval_error ?? null, reading.evaluated_epoch);
   evaluation.evaluated_epoch = reading.evaluated_epoch;
   // A row saved before the cache's check evaluated deployments has no eval_error at all.
   const eval_error = row.eval_error ?? null;
@@ -76,11 +76,10 @@ export function fold_cache_check(d: DeploymentCore, cache: Cache, name: string):
     evaluation.eval_error = `${cache.settings.name} cache: ${eval_error}`;
     evaluation.eval_unreachable = false;
   } else if (row.target !== null) {
-    if (row.target !== evaluation.target) {
-      evaluation.target_drv = null;
-      evaluation.target_found_by = reading.checked_by ?? null;
-    }
+    if (row.target !== evaluation.target) evaluation.target_found_by = reading.checked_by ?? null;
+    evaluation.target_drv = row.drv ?? (row.target === evaluation.target ? evaluation.target_drv : null);
     evaluation.target = row.target;
+    evaluation.evaluated_operation = JSON.stringify(eval_operation(d.effective_settings(), d.attribute()));
     evaluation.eval_error = null;
     evaluation.eval_unreachable = false;
   }
@@ -95,13 +94,13 @@ export function fold_cache_check(d: DeploymentCore, cache: Cache, name: string):
 
 // Keeps what a cache's check found for this deployment as its evaluation of the revision the check read, under the
 // operation the deployment evaluates with, as the check evaluates the same attribute of the same flake in its place.
-function keep_cache_row(d: DeploymentCore, check_id: number | null, target: string | null, error: string | null, epoch: number): void {
+function keep_cache_row(d: DeploymentCore, check_id: number | null, target: string | null, drv: string | null, error: string | null, epoch: number): void {
   const revision_id = check_id === null ? null : d.store.job(check_id)?.revision_id ?? null;
   if (revision_id === null || (target === null && error === null)) return;
   const key: EvaluationKey = { revision_id, deployment_id: d.id, operation_hash: operation_hash(evaluated_operation(d)) };
   const started_epoch = d.store.job(check_id!)?.started_epoch ?? epoch;
   d.store.finish_revision_evaluation(key, error === null
-    ? { state: "succeeded", out_path: target, job_id: check_id, counted: false, started_epoch, finished_epoch: epoch }
+    ? { state: "succeeded", out_path: target, drv_path: drv !== null && is_derivation(drv) ? drv : null, job_id: check_id, counted: false, started_epoch, finished_epoch: epoch }
     : { state: "failed", error: clip(error, 400), job_id: check_id, counted: true, started_epoch, finished_epoch: epoch });
 }
 

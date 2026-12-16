@@ -233,7 +233,9 @@ function progress(settings: Pick<DeploymentSettings, "build_progress">): string[
 
 // Realises the host's closure without activating it, so a later switch substitutes instead of building; given the system
 // the last evaluation named, the agent builds its derivation rather than evaluating the flake again.
-export function build_operation(settings: DeploymentSettings, attribute: string | null, evaluated: EvaluatedSystem | null = null): BuildOperation {
+export function build_operation(
+  settings: DeploymentSettings, attribute: string | null, evaluated: EvaluatedSystem | null = null, push_command: string | null = null,
+): BuildOperation {
   return {
     kind: "build",
     nix: nix(settings),
@@ -245,6 +247,7 @@ export function build_operation(settings: DeploymentSettings, attribute: string 
     root_link: settings.build_root_dir === null ? null : `${settings.build_root_dir.replace(/\/+$/, "")}/${settings.id}`,
     cache_url: settings.cache_url,
     ...(evaluated === null ? {} : { target: evaluated.target, drv: evaluated.drv }),
+    ...(push_command === null ? {} : { push_command }),
   };
 }
 
@@ -314,6 +317,11 @@ export function cache_fetch_steps(settings: DeploymentSettings, store_path: stri
 export function post_switch_argv(settings: DeploymentSettings): Argv | null {
   if (settings.post_switch === null) return null;
   return settings.require_sudo ? ["sudo", "-n", "/bin/sh", "-c", settings.post_switch] : ["/bin/sh", "-c", settings.post_switch];
+}
+
+// Fetches a cached closure onto the target host ahead of its switch, changing nothing the host runs.
+export function prefetch_operation(settings: DeploymentSettings, store_path: string): Operation {
+  return { kind: "programs", note: `Pre-fetching ${store_path} from the cache`, steps: cache_fetch_steps(settings, store_path) };
 }
 
 // Whether the cache holds the evaluated closure and the host can fetch all of it.

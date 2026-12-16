@@ -12,10 +12,10 @@
 
 import { worse, type CacheSettings, type Status } from "../config.ts";
 import {
-  accepted_prefix, flake_report_name, nix_string, report_mark, type CacheBuildOperation, type CacheCheckOperation, type CachePushOperation,
+  accepted_prefix, flake_report_name, is_derivation, nix_string, report_mark, type CacheBuildOperation, type CacheCheckOperation, type CachePushOperation,
   type CacheTarget, type CacheSettings as CacheSpec, type Operation, type TimedOperation,
 } from "../../shared/operations.ts";
-import { is_store_path, progress_args, timed } from "./commands.ts";
+import { fixed_at_commit, is_store_path, progress_args, timed } from "./commands.ts";
 import { local_path } from "./flake.ts";
 
 export { report_mark } from "../../shared/operations.ts";
@@ -27,6 +27,7 @@ export type { TargetRow } from "../../shared/api_types.ts";
 // What an operation reported about one target, by key.
 export interface TargetFacts {
   target?: string;
+  drv?: string;
   built?: string;
   local?: string;
   own?: string;
@@ -89,8 +90,8 @@ function spec(settings: CacheSettings): CacheSpec {
     flake: settings.flake,
     cache_url: settings.cache_url,
     upstream_keys: settings.upstream_keys,
-    // A remote ref is only seen freshly with --refresh.
-    refresh: local_path(settings.flake) === null,
+    // A remote ref is only seen freshly with --refresh; one fixed at a commit never changes.
+    refresh: local_path(settings.flake) === null && !fixed_at_commit(settings.flake),
     build_root_dir: settings.build_root_dir,
     build_args: settings.build_args,
     push_command: settings.push_command,
@@ -107,10 +108,13 @@ export function check_operation(settings: CacheSettings): Operation {
   return timed(settings.timeout, check);
 }
 
-// Builds one target from the flake's latest revision, pushes what it built when there is a push_command, then checks it,
-// stopped once it runs past `build_timeout`.
-export function build_operation(settings: CacheSettings, name: string): TimedOperation {
-  const build: CacheBuildOperation = { kind: "cache_build", cache: building_spec(settings), target: target_of(settings, name) };
+// Builds one target from the flake's latest revision (or its evaluated derivation when known), pushes what it built
+// when there is a push_command, then checks it, stopped once it runs past `build_timeout`.
+export function build_operation(settings: CacheSettings, name: string, drv: string | null = null): TimedOperation {
+  const build: CacheBuildOperation = {
+    kind: "cache_build", cache: building_spec(settings), target: target_of(settings, name),
+    ...(drv !== null && is_derivation(drv) ? { drv } : {}),
+  };
   return timed(settings.build_timeout, build);
 }
 
@@ -141,6 +145,7 @@ export function parse_report(output: string, token: string | null): Report {
   }
   // A target that is not a store path names nothing that can be fetched or activated, so it is dropped and the row fails.
   for (const facts of report.targets.values()) {
+    if (facts.drv !== undefined && !is_derivation(facts.drv)) delete facts.drv;
     if (facts.target === undefined || is_store_path(facts.target)) continue;
     if (facts.target.trim() !== "") facts.error ??= `Reported ${JSON.stringify(facts.target.slice(0, 200))} as its store path, which is not one`;
     delete facts.target;
@@ -163,7 +168,7 @@ export function target_row(settings: CacheSettings, name: string, facts: TargetF
   const built = facts.built === "1" || built_elsewhere;
   const own = /^\d+$/.test(facts.own ?? "") ? Number(facts.own) : 0;
   Object.assign(row, {
-    target: facts.target ?? null, built, local: facts.local !== "0" && !built_elsewhere, own,
+    target: facts.target ?? null, ...(facts.drv === undefined ? {} : { drv: facts.drv }), built, local: facts.local !== "0" && !built_elsewhere, own,
     missing_count: missing.length, missing: missing.slice(0, settings.missing_limit),
   });
   if (facts.cache_error !== undefined) return { ...row, pushed: "Unknown", summary: `Could not query the cache: ${facts.cache_error.trim()}` };

@@ -17,10 +17,10 @@ import { spawn } from "node:child_process";
 import { whole_lines } from "@x-tech-laboratories/x-app-agent/programs";
 
 import {
-  flake_report_name, fresh_lookup, missing_tool_exit_code, nix_string, pushed_folder_variable, report_mark, type CacheBuildAllOperation, type CacheBuildOperation, type CacheCheckOperation,
+  flake_report_name, fresh_lookup, is_derivation, missing_tool_exit_code, nix_string, pushed_folder_variable, report_mark, type CacheBuildAllOperation, type CacheBuildOperation, type CacheCheckOperation,
   type CachePushOperation, type CacheSettings, type CacheTarget,
 } from "../../shared/operations.ts";
-import { flake_refusal, policy_refused_exit_code } from "../policy.ts";
+import { checked_derivation, flake_refusal, is_active, no_policy, policy_refused_exit_code, record_system } from "../policy.ts";
 import { marker, on_path, person_command, type Context } from "../programs.ts";
 import { evaluate_toplevel, locked_url, nix_store_of } from "./deploy.ts";
 
@@ -37,20 +37,26 @@ function tail(text: string, length = 400): string {
 
 // ── Checking ─────────────────────────────────────────────────────────────────
 
-// Evaluates a target, answering its store path, or null after reporting why it could not.
+// Evaluates a target, answering its store path (and derivation for a system toplevel), or null after reporting why it could not.
 // A system's toplevel is evaluated as a deployment's is, answered from nix's evaluation cache for a revision checked
 // before; any other installable with `nix eval`, whose outPath names its first output.
-async function evaluate_target(context: Context, cache: CacheSettings, target: CacheTarget, refresh: boolean): Promise<string | null> {
+async function evaluate_target(context: Context, cache: CacheSettings, target: CacheTarget, refresh: boolean): Promise<{ out: string; drv: string | null } | null> {
   const args = refresh ? ["--refresh"] : [];
   // nix's stderr reaches the run's output as it evaluates, and is kept for the error report.
-  const result = is_toplevel(target.attribute)
-    ? await evaluate_toplevel(context, cache.nix, target.installable, args, "both")
-    : await context.program(context, [...cache.nix, "eval", "--raw", "--no-write-lock-file", ...args, target.installable], { stdout: "keep", stderr: "both" });
+  if (is_toplevel(target.attribute)) {
+    const result = await evaluate_toplevel(context, cache.nix, target.installable, args, "both");
+    if (result.exit_code !== 0) {
+      report(context, target.name, "error", tail(result.stderr));
+      return null;
+    }
+    return { out: result.stdout.trim(), drv: result.drv };
+  }
+  const result = await context.program(context, [...cache.nix, "eval", "--raw", "--no-write-lock-file", ...args, target.installable], { stdout: "keep", stderr: "both" });
   if (result.exit_code !== 0) {
     report(context, target.name, "error", tail(result.stderr));
     return null;
   }
-  return result.stdout.trim();
+  return { out: result.stdout.trim(), drv: null };
 }
 
 // ── Memory of what the cache holds ───────────────────────────────────────────
@@ -175,10 +181,15 @@ function is_toplevel(attribute: string): boolean {
 }
 
 async function check_target(context: Context, cache: CacheSettings, target: CacheTarget, refresh: boolean): Promise<boolean> {
-  const out = await evaluate_target(context, cache, target, refresh);
-  if (out === null) return false;
-  report(context, target.name, "target", out);
-  await inspect(context, cache, target, out);
+  const evaluated = await evaluate_target(context, cache, target, refresh);
+  if (evaluated === null) return false;
+  if (evaluated.drv !== null) {
+    const policy = context.policy ?? no_policy;
+    record_system(policy, evaluated.out, evaluated.drv, cache.flake, policy.require_signed_commits);
+    report(context, target.name, "drv", evaluated.drv);
+  }
+  report(context, target.name, "target", evaluated.out);
+  await inspect(context, cache, target, evaluated.out);
   return true;
 }
 
@@ -219,12 +230,22 @@ async function read_flake(context: Context, cache: CacheSettings, stderr: "drop"
 
 // ── Build ────────────────────────────────────────────────────────────────────
 
-// Builds one target from the flake's latest revision, pushes what it built when there is a push_command, then checks it.
+// Builds one target from the flake's latest revision (or its evaluated derivation when present in the store), pushes
+// what it built when there is a push_command, then checks it.
 export async function cache_build(context: Context, operation: CacheBuildOperation): Promise<number> {
   const { cache, target } = operation;
+  const policy = context.policy ?? no_policy;
+  const checked = (path: string) => !is_active(policy) || checked_derivation(policy, path);
+  let drv: string | null = null;
+  if (operation.drv != null && is_derivation(operation.drv) && checked(operation.drv)) {
+    const present = await context.program(context, [...cache.nix, "path-info", operation.drv], { stdout: "drop", stderr: "drop" });
+    if (present.exit_code === 0) drv = operation.drv;
+  }
+  if (drv !== null) context.out.write(`Building ${drv}, the derivation the evaluation named, without evaluating the flake again\n`);
   const link = target.link === null ? ["--no-link"] : ["--out-link", target.link];
   if (cache.build_root_dir !== null) mkdirSync(cache.build_root_dir, { recursive: true });
-  const argv = [...cache.nix, "build", "--print-out-paths", ...link, ...cache.build_args, ...(cache.refresh ? ["--refresh"] : []), target.installable];
+  const build_target = drv === null ? [...(cache.refresh ? ["--refresh"] : []), target.installable] : [`${drv}^*`];
+  const argv = [...cache.nix, "build", "--print-out-paths", ...link, ...cache.build_args, ...build_target];
   const built = await context.program(context, argv, { echo: true, stdout: "keep" });
   let status = built.exit_code;
   const out = lines(built.stdout).pop() ?? "";

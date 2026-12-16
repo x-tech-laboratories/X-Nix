@@ -13,7 +13,7 @@ import {
   diff_mark, eval_mark, fresh_lookup, input_names, is_derivation, is_store_path, show_argv, toplevel, unfetchable_exit_code, type BuildOperation, type CacheHoldsOperation,
   type ClosureDiffOperation, type EvaluateOperation, type GithubLandOperation, type GithubUpdateOperation, type GithubApp, type LocalUpdateOperation, type MergeMethod, type TendedPullRequest, type TendPullRequestOperation, type UpdateCandidate, type UpdateCheck, type UpdatePullRequest,
 } from "../../shared/operations.ts";
-import { marker, on_path, type Context } from "../programs.ts";
+import { marker, on_path, person_command, type Context } from "../programs.ts";
 import { checked_derivation, flake_refusal, is_active, no_policy, policy_refused_exit_code, record_system, signature_refusal } from "../policy.ts";
 import { read_text } from "./reads.ts";
 
@@ -136,7 +136,11 @@ export async function build(context: Context, operation: BuildOperation): Promis
   if (operation.root_link !== null) mkdirSync(dirname(operation.root_link), { recursive: true });
   const link = operation.root_link === null ? ["--no-link"] : ["--out-link", operation.root_link];
   const argv = [...operation.nix, "build", ...link, "--print-out-paths", ...operation.args, ...(drv === null ? [...refresh, target] : [`${drv}^*`])];
-  return (await context.program(context, argv, { echo: true })).exit_code;
+  const built = await context.program(context, argv, { echo: true, stdout: "both" });
+  if (built.exit_code !== 0 || operation.push_command == null) return built.exit_code;
+  const out = built.stdout.trim().split("\n").reverse().find((line) => is_store_path(line.trim()))?.trim() ?? "";
+  if (out === "") return 0;
+  return (await context.program(context, person_command(`${operation.push_command} "$1"`).concat(["x-nix-push", out]), { echo: true })).exit_code;
 }
 
 // Whether a store holds the path: this host's own, or the one named.

@@ -953,13 +953,13 @@ export class Flake {
   private async start_builds(parent: Job, memory: UpdateBuildsMemory, builders: Map<string, CandidateBuilder>): Promise<void> {
     const children = this.store.child_jobs(parent.id);
     const started = new Set(children.flatMap((child) => (child.kind === "build" && child.target !== null ? [child.target] : [])));
-    const busy = new Set<string>();
+    const unreachable_hosts = new Set<string>();
     for (const id of memory.deployments) {
       const builder = builders.get(id);
       if (builder === undefined || started.has(id)) continue;
       const agent = builder.agent();
       const host = builder.host_name(agent);
-      if (busy.has(host) || build_host_gate.blocker(this.store, host, this.agents.own_host) !== null) continue;
+      if (unreachable_hosts.has(host) || build_host_gate.blocker(this.store, host, this.agents.own_host) !== null) continue;
       const operation = builder.operation(memory.commit);
       const request = { owner: this.id, kind: "build" as const, noun: `build of ${id}`, agent, trigger: parent.trigger, parent_job_id: parent.id, target: id };
       if (operation === null) {
@@ -967,10 +967,12 @@ export class Flake {
         this.store.append_output(parent.id, `${id}: its flake cannot be fixed at the candidate commit\n`);
         continue;
       }
-      busy.add(host);
       const launched = await build_host_gate.hold(host, () => launch_job(this.store, this.agents, this.now, { ...request, operation }));
       // A host that never answered started nothing, so a later step tries again.
-      if (launched.unreachable) continue;
+      if (launched.unreachable) {
+        unreachable_hosts.add(host);
+        continue;
+      }
       if (launched.job_id === null) {
         record_failed_job(this.store, this.now, { ...request, operation }, launched.error);
         this.store.append_output(parent.id, `${id}: could not start its Build: ${launched.error}\n`);
