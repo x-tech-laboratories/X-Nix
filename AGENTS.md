@@ -15,5 +15,5 @@
 
 - Every commit adds its own line to `docs/changelog.md` under **Unreleased**, beneath a heading for the day it was
   made: the commit's subject line.
-- `docs/roadmap.md` lists what is not built yet. When an item ships, the same commit removes it from the roadmap and
-  describes it in the user or developer guide.
+- Planned work is tracked in [GitHub Issues](https://github.com/x-tech-laboratories/X-Nix/issues) (`docs/roadmap.md`
+  points there). When an item ships, close its issue and describe it in the user or developer guide.
