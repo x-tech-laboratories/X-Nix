@@ -9,12 +9,11 @@ import { AccountStore } from "@x-tech-laboratories/x-app/server/account_store";
 import { EventStream } from "@x-tech-laboratories/x-app/server/events";
 
 import { app as nix_app } from "../src/app.ts";
-import { roles } from "../src/server/auth.ts";
 import { route_schema, serve } from "../src/server/route_schema.ts";
 import { nix_routes } from "../src/server/routes.ts";
 import { Poller } from "../src/server/poller.ts";
 import { nix_api } from "../src/shared/nix_api.ts";
-import { build_app, hash_password } from "./helpers/nix_app.ts";
+import { build_app, hash_password, owner_password_of } from "./helpers/nix_app.ts";
 import { make_deployment } from "./fake_agent.ts";
 
 const password = "correct horse battery staple";
@@ -34,7 +33,7 @@ async function starting_server(): Promise<{ app: FastifyInstance; services: Host
   const services: HostServices = { own: undefined, stop: () => undefined };
   server = await build_server(nix_app, {
     database: () => database, web_folder: "/nonexistent", changes: new EventStream(), services: () => services, routes: nix_routes,
-    accounts: new AccountStore({ database: new DatabaseSync(":memory:"), app_name: "X-Nix", roles: [...roles], token_prefix: "xn", declared: accounts }),
+    accounts: new AccountStore({ database: new DatabaseSync(":memory:"), app_name: "X-Nix", token_prefix: "xn", owner_password: owner_password_of(accounts) }),
     backup_methods: {
       list_backups: async () => [], restore_backup: async () => undefined, remove_backup: async () => undefined,
       create_backup: async () => ({ name: "x", taken_at: "2026-01-01T00:00:00Z", is_automatic: false, size_bytes: 0 }),

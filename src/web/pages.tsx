@@ -121,9 +121,4 @@ export const nix_pages: AppPages & { app: App } = {
   // A frozen fleet shows above every page, so no one wonders why nothing switches by itself.
   use_chrome: () => ({ around: (view) => <><FrozenBanner />{view}</> }),
   general_settings: general_sections,
-  role_text: {
-    viewer: "Reads everything; changes nothing.",
-    operator: "Also updates flakes, builds, switches, rolls back, reboots and wakes hosts.",
-    admin: "Also provisions, pins, freezes the fleet, downloads and manages users and settings.",
-  },
 };

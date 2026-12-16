@@ -38,7 +38,7 @@ function route_table<const Table extends Record<string, RouteToolSpec>>(table: T
 
 export const nix_api = route_table({
   get_health: { route: "GET /api/health", description: "Shows the X-Nix version, the server's name and when it started.", params: [] },
-  get_me: { route: "GET /api/me", description: "Shows who the caller is signed in as and their role.", params: [] },
+  get_me: { route: "GET /api/me", description: "Shows how the caller is signed in: with a session or a token, and whether it only reads.", params: [] },
   list_agents: { route: "GET /api/agents", description: "Lists each host with an agent key and whether its agent is connected now.", params: [] },
 
   list_hosts: { route: "GET /api/hosts", description: "Lists the watched hosts with their status, Nix store usage and boot entries.", params: [] },

@@ -18,21 +18,19 @@ afterEach(async () => {
   app = null;
 });
 
-async function sign_in(name: string, given: string): Promise<string> {
-  const login = await app!.inject({ method: "POST", url: "/api/login", payload: { name, password: given } });
+async function sign_in(given: string): Promise<string> {
+  const login = await app!.inject({ method: "POST", url: "/api/login", payload: { password: given } });
   return String(login.headers["set-cookie"]).split(";")[0]!;
 }
 
-// The app with an admin and a viewer, and a cookie for each.
+// The app with its one owner's cookie, and a read-only token of theirs.
 async function start_app() {
   const harness = make_deployment();
   app = await build_app({ serve_web: false, logger: false, accounts: new Map([["admin", hash_password(password)]]), store: harness.store, poller: new Poller([harness.deployment]) });
-  const admin = await sign_in("admin", password);
-  await app.inject({ method: "POST", url: "/api/users", headers: { cookie: admin }, payload: { name: "vera", role: "viewer", access: null, password: "a long viewer password" } });
-  const viewer = await sign_in("vera", "a long viewer password");
-  const made = await app.inject({ method: "POST", url: "/api/account/tokens", headers: { cookie: admin }, payload: { name: "assistant", read_only: true } });
+  const owner = await sign_in(password);
+  const made = await app.inject({ method: "POST", url: "/api/account/tokens", headers: { cookie: owner }, payload: { name: "assistant", read_only: true } });
   const reader = `Bearer ${made.json<{ token: string }>().token}`;
-  return { admin: { cookie: admin }, viewer: { cookie: viewer }, reader: { authorization: reader }, id: harness.deployment.id };
+  return { owner: { cookie: owner }, reader: { authorization: reader }, id: harness.deployment.id };
 }
 
 // Sends one JSON-RPC request with the credential and reads the answer out of the event stream or the JSON body.
@@ -52,41 +50,31 @@ async function rpc(credential: Record<string, string>, method: string, params: u
 
 describe("/api/mcp", () => {
   it("offers the routes as tools, marking the ones that only read", async () => {
-    const { viewer } = await start_app();
+    const { reader } = await start_app();
 
-    const { tools } = (await rpc(viewer, "tools/list")) as { tools: { name: string; annotations: { readOnlyHint: boolean } }[] };
+    const { tools } = (await rpc(reader, "tools/list")) as { tools: { name: string; annotations: { readOnlyHint: boolean } }[] };
     const read_only = Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations.readOnlyHint]));
     expect(read_only).toMatchObject({ list_deployments: true, get_job: true, stop_job: false, list_host_runs: true, run_host_run_action: false, run_deployment_action: false, update_flake: false });
-    // The backups are the base app's: an admin lists, makes and reads their schedule over MCP, and restores at the page.
+    // The backups are the base app's: the owner lists, makes and reads their schedule over MCP, and restores at the page.
     expect(read_only).toMatchObject({ get_health: true, list_backups: true, create_backup: false, get_backup_schedule: true });
     expect(read_only).not.toHaveProperty("restore_backup");
   });
 
   it("answers the server's own calls, such as who the caller is", async () => {
-    const { viewer } = await start_app();
+    const { reader } = await start_app();
 
-    const me = await rpc(viewer, "tools/call", { name: "get_me", arguments: {} });
-    expect(JSON.parse((me.content as { text: string }[])[0]!.text)).toMatchObject({ name: "vera", role: "viewer" });
+    const me = await rpc(reader, "tools/call", { name: "get_me", arguments: {} });
+    expect(JSON.parse((me.content as { text: string }[])[0]!.text)).toMatchObject({ via: "token", read_only: true });
   });
 
-  it("lets a viewer read, and answers an action with the operator role it needs", async () => {
-    const { viewer, id } = await start_app();
+  it("runs the owner's action and answers in the route's own words", async () => {
+    const { owner } = await start_app();
 
-    const shown = await rpc(viewer, "tools/call", { name: "get_deployment", arguments: { id } });
-    expect(JSON.parse((shown.content as { text: string }[])[0]!.text)).toMatchObject({ id });
-
-    const refused = await rpc(viewer, "tools/call", { name: "run_deployment_action", arguments: { id, action: "build" } });
-    expect(refused).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("operator role") }] });
-  });
-
-  it("runs an admin's action and answers in the route's own words", async () => {
-    const { admin } = await start_app();
-
-    const missing = await rpc(admin, "tools/call", { name: "refresh_deployment", arguments: { id: "nowhere" } });
+    const missing = await rpc(owner, "tools/call", { name: "refresh_deployment", arguments: { id: "nowhere" } });
     expect(missing).toEqual({ isError: true, content: [{ type: "text", text: "No deployment named 'nowhere'" }] });
   });
 
-  it("lets a read-only token read and nothing more, even an admin's", async () => {
+  it("lets a read-only token read and nothing more, even the owner's", async () => {
     const { reader, id } = await start_app();
 
     const shown = await rpc(reader, "tools/call", { name: "get_deployment", arguments: { id } });
@@ -101,10 +89,10 @@ describe("/api/mcp", () => {
 
 describe("/api/openapi.json", () => {
   it("describes every route the tools run, to a signed-in caller only", async () => {
-    const { viewer } = await start_app();
+    const { reader } = await start_app();
 
     expect((await app!.inject({ method: "GET", url: "/api/openapi.json" })).statusCode).toBe(401);
-    const reply = await app!.inject({ method: "GET", url: "/api/openapi.json", headers: viewer });
+    const reply = await app!.inject({ method: "GET", url: "/api/openapi.json", headers: reader });
     const document = reply.json<{ openapi: string; info: { title: string }; paths: Record<string, Record<string, { operationId: string }>> }>();
     expect(document).toMatchObject({ openapi: "3.1.0", info: { title: "X-Nix" } });
     const operations = Object.values(document.paths).flatMap((verbs) => Object.values(verbs).map((operation) => operation.operationId));

@@ -9,7 +9,7 @@ import { register_webhook_route as register_forge_route } from "@x-tech-laborato
 import { metrics_content_type, render_metrics } from "@x-tech-laboratories/x-app/server/prometheus";
 
 import { agent_gone_epoch, agent_statuses, server_key_view, type Hub } from "./agents/hub.ts";
-import { started_by } from "./auth.ts";
+import { read_only_download_text, refuses_download, started_by } from "./auth.ts";
 import { with_job_for } from "./job_for.ts";
 import { download_refusal, locate_product, product_stream } from "./builds.ts";
 import type { Cache } from "./cache.ts";
@@ -755,6 +755,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
 
     // Sends one file of a built medium, only ever from inside its store path.
     app.get<{ Params: { id: string }; Querystring: { path?: string } }>("/api/provisioning/media/:id/download", async (request, reply) => {
+      if (refuses_download(request.viewer)) return reply.code(403).send({ error: read_only_download_text });
       const found = provisioner.media_download(Number(request.params.id), request.query.path ?? "");
       if ("error" in found) return reply.code(404).send({ error: found.error });
       reply.header("content-type", "application/octet-stream");
@@ -855,6 +856,7 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
 
   // Sends a build product that is a regular file inside its build's store path, read through the agent that built it.
   app.get<{ Params: { id: string; index: string } }>("/api/builds/:id/products/:index", async (request, reply) => {
+    if (refuses_download(request.viewer)) return reply.code(403).send({ error: read_only_download_text });
     const build = store.build(Number(request.params.id));
     if (build === null) return reply.code(404).send({ error: "No such build" });
     const product = build.products[Number(request.params.index)];
