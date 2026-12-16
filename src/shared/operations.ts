@@ -6,6 +6,8 @@
 
 import { randomBytes } from "node:crypto";
 
+import type { MediaFormat } from "./action_ids.ts";
+
 // ── Programs ─────────────────────────────────────────────────────────────────
 
 // A program and its arguments.
@@ -756,3 +758,29 @@ export const missing_tool_exit_code = 127;
 
 // The exit status a cache_holds gives when the cache holds the store path but the host cannot fetch all of its closure.
 export const unfetchable_exit_code = 3;
+
+// The Nix expression for one medium: the configuration's own build when it has one, else it extended with the installer.
+export function media_expression(flake: string, configuration: string, format: MediaFormat): string {
+  const lines = [
+    "let",
+    `  system = (builtins.getFlake ${nix_string(flake)}).nixosConfigurations.${nix_string(configuration)};`,
+    "  own = system.config.system.build;",
+    "  with_module = path: system.extendModules { modules = [ ({ modulesPath, ... }: { imports = [ (modulesPath + path) ]; }) ]; };",
+    '  netboot = if own ? netbootRamdisk then system else with_module "/installer/netboot/netboot-minimal.nix";',
+    "  parts = netboot.config.system.build;",
+    "  kernel_file = netboot.config.system.boot.loader.kernelFile;",
+    "in",
+  ];
+  if (format === "iso") {
+    lines.push('if own ? isoImage then own.isoImage else (with_module "/installer/cd-dvd/installation-cd-minimal.nix").config.system.build.isoImage');
+  } else if (format === "netboot") {
+    lines.push('system.pkgs.linkFarm "netboot" [',
+      '  { name = kernel_file; path = "${parts.kernel}/${kernel_file}"; }',
+      '  { name = "initrd"; path = "${parts.netbootRamdisk}/initrd"; }',
+      '  { name = "netboot.ipxe"; path = "${parts.netbootIpxeScript}/netboot.ipxe"; }',
+      "]");
+  } else {
+    lines.push("if own ? kexecTarball then own.kexecTarball else if own ? kexec_tarball then own.kexec_tarball else parts.kexecTarball or parts.kexecTree");
+  }
+  return lines.join("\n");
+}

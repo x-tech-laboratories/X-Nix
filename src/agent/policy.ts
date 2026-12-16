@@ -79,15 +79,18 @@ const same_repository_parameters = new Set(["rev", "ref", "narHash", "lastModifi
 export function flake_refusal(reference: string, policy: Policy): string | null {
   if (policy.allowed_flakes.length === 0) return null;
   const base = before(reference, "#");
-  const [path = "", query = ""] = base.split("?", 2);
   const refuse = () => `This host only evaluates, builds and switches the flakes its X-Nix agent's allowedFlakes lists, and ${reference} is not one of them`;
+  if (base.split("?").length > 2) return refuse();
+  const [path = "", query = ""] = base.split("?", 2);
   if (/(^|\/)\.\.?(\/|$)/.test(path.replace(/^[a-z+]+:(\/\/)?/, ""))) return refuse();
+  const params = new URLSearchParams(query);
+  const keys = [...params.keys()];
+  if (new Set(keys).size !== keys.length) return refuse();
   for (const prefix of policy.allowed_flakes) {
     if (base !== prefix && !base.startsWith(prefix)) continue;
     const rest = base.slice(prefix.length);
     if (rest !== "" && !/[/:?]$/.test(prefix) && !/^[/?]/.test(rest)) continue;
-    const params = new URLSearchParams(query);
-    const added = [...params.keys()].filter((key) => !same_repository_parameters.has(key) && !prefix.includes(`${key}=`));
+    const added = keys.filter((key) => !same_repository_parameters.has(key) && !prefix.includes(`${key}=`));
     if (added.length === 0) return null;
   }
   return refuse();
@@ -97,7 +100,7 @@ export function flake_refusal(reference: string, policy: Policy): string | null 
 export function revision_of(reference: string): string | null {
   const base = before(reference, "#");
   const [path = "", query = ""] = base.split("?", 2);
-  const rev = new URLSearchParams(query).get("rev");
+  const rev = new URLSearchParams(query).getAll("rev").at(-1) ?? null;
   if (rev !== null && /^[0-9a-f]{40}$/.test(rev)) return rev;
   return /^(github|gitlab|sourcehut):[^/]+\/[^/]+\/([0-9a-f]{40})$/.exec(path)?.[2] ?? null;
 }
@@ -106,7 +109,7 @@ export function revision_of(reference: string): string | null {
 export function git_url_of(reference: string): string | null {
   const base = before(reference, "#");
   const [path = "", query = ""] = base.split("?", 2);
-  const host = new URLSearchParams(query).get("host");
+  const host = new URLSearchParams(query).getAll("host").at(-1) || null;
   const forge = /^(github|gitlab|sourcehut):([^/]+)\/([^/]+)/.exec(path);
   if (forge !== null) {
     const [, kind, owner, repository] = forge;
@@ -165,8 +168,9 @@ function write_records(policy: Policy, change: (records: Records) => void): void
 export function record_system(policy: Policy, out: string, drv: string | null, flake: string, signed: boolean): void {
   if (!is_active(policy) || !is_store_path(out)) return;
   write_records(policy, (records) => {
+    const was_signed = records.systems[out]?.signed ?? false;
     delete records.systems[out];
-    records.systems[out] = { drv, flake, signed: signed || (records.systems[out]?.signed ?? false) };
+    records.systems[out] = { drv, flake, signed: signed || was_signed };
   });
 }
 
@@ -219,14 +223,35 @@ function last_line(result: { stdout: string; stderr: string; exit_code: number }
 
 
 // Options that evaluate something other than the flake named, or swap its inputs.
-const substituting_options = new Set(["--override-input", "--override-flake", "--inputs-from", "--expr", "--file", "-f", "-E"]);
+const substituting_long_options = ["--override-input", "--override-flake", "--inputs-from", "--expr", "--file"];
+const safe_nix_options = new Set(["narinfo-cache-negative-ttl", "tarball-ttl"]);
+const flake_subcommands = new Set(["metadata", "archive", "show", "check", "info", "prefetch", "lock", "update"]);
 
-// The flakes a program evaluates, builds or switches from: what follows `--flake`, and every installable with a `#`.
+// The first option in argv that could substitute a flake, input or Nix setting, or null when none does.
+function substituting_option_in(argv: Argv): string | null {
+  for (const [index, arg] of argv.entries()) {
+    if (substituting_long_options.some((flag) => arg === flag || arg.startsWith(`${flag}=`))) return arg;
+    if (arg === "-f" || arg.startsWith("-f") || arg === "-E" || arg.startsWith("-E")) return arg;
+    if (arg.startsWith("--option=")) return arg;
+    if (arg === "--option" && !safe_nix_options.has(argv[index + 1] ?? "")) return arg;
+  }
+  return null;
+}
+
+// The flakes a program evaluates, builds or switches from: what follows `--flake`, `--flake=...`, bare flake arguments
+// to `nix flake <subcommand>`, and every installable with a `#`.
 export function flakes_in(argv: Argv): string[] {
   const flakes: string[] = [];
+  const flake_index = argv.indexOf("flake");
+  const is_flake_command = flake_index !== -1 && flake_subcommands.has(argv[flake_index + 1] ?? "");
   for (const [index, arg] of argv.entries()) {
     if (argv[index - 1] === "--flake") flakes.push(arg);
+    else if (arg.startsWith("--flake=")) flakes.push(arg.slice("--flake=".length));
     else if (!arg.startsWith("-") && arg.includes("#") && !is_store_path(before(arg, "#")) && !arg.startsWith("/nix/store/")) flakes.push(arg);
+    else if (
+      is_flake_command && index > flake_index + 1 && !arg.startsWith("-") &&
+      !argv[index - 1]?.startsWith("-") && !is_store_path(arg) && !arg.startsWith("/nix/store/")
+    ) flakes.push(arg);
   }
   return flakes;
 }
@@ -236,10 +261,15 @@ export function flakes_in(argv: Argv): string[] {
 export function activated_systems(argv: Argv): string[] {
   const systems: string[] = [];
   for (const [index, arg] of argv.entries()) {
-    const activation = /^(\/nix\/store\/[^/]+)\/bin\/switch-to-configuration$/.exec(arg);
+    const normalized = arg.replace(/\/+/g, "/");
+    const activation = /^(\/nix\/store\/[^/]+)\/bin\/switch-to-configuration$/.exec(normalized);
     if (activation !== null) systems.push(group(activation, 1));
-    const next = argv[index + 1];
+    const next = argv[index + 1]?.replace(/\/+/g, "/");
     if (arg === "--set" && next?.startsWith("/nix/store/")) systems.push(next);
+    if (arg.startsWith("--set=")) {
+      const target = arg.slice("--set=".length).replace(/\/+/g, "/");
+      if (target.startsWith("/nix/store/")) systems.push(target);
+    }
   }
   return systems;
 }
@@ -272,8 +302,8 @@ export function program_refusal(argv: Argv, policy: Policy, own: () => Set<strin
   const names = argv.map((arg) => arg.split("/").pop() ?? "");
   // nix, and nixos-rebuild in any of its forms, such as nixos-rebuild-ng.
   if (names.some((name) => name === "nix" || name.startsWith("nixos-rebuild"))) {
-    const option = argv.find((arg) => substituting_options.has(arg));
-    if (option !== undefined) return `This host's X-Nix agent policy refuses ${option}, which evaluates something other than the flake named`;
+    const option = substituting_option_in(argv);
+    if (option !== null) return `This host's X-Nix agent policy refuses ${option}, which evaluates something other than the flake named`;
     for (const flake of flakes_in(argv)) {
       const refusal = flake_refusal(flake, policy);
       if (refusal !== null) return refusal;

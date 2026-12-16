@@ -20,6 +20,7 @@ import {
   flake_report_name, fresh_lookup, missing_tool_exit_code, nix_string, pushed_folder_variable, report_mark, type CacheBuildAllOperation, type CacheBuildOperation, type CacheCheckOperation,
   type CachePushOperation, type CacheSettings, type CacheTarget,
 } from "../../shared/operations.ts";
+import { flake_refusal, policy_refused_exit_code } from "../policy.ts";
 import { marker, on_path, person_command, type Context } from "../programs.ts";
 import { evaluate_toplevel, locked_url, nix_store_of } from "./deploy.ts";
 
@@ -265,8 +266,17 @@ interface EvaluatedJob {
   outputs?: Record<string, string>;
 }
 
+const attribute_segment = `(?:[A-Za-z_][A-Za-z0-9_'-]*|"[^"\\\\$\\n\\r\\0]+")`;
+const valid_attribute_path = new RegExp(`^${attribute_segment}(?:\\.${attribute_segment})*$`);
+
 export async function cache_build_all(context: Context, operation: CacheBuildAllOperation): Promise<number> {
   const { cache, targets } = operation;
+  for (const target of targets) {
+    if (!valid_attribute_path.test(target.attribute)) {
+      context.err.write(`Invalid cache target attribute ${target.attribute}\n`);
+      return 2;
+    }
+  }
   if ((await on_path(operation.eval_jobs)) === null) {
     context.err.write(`${operation.eval_jobs} is not installed on this host; Build all needs it on the PATH of services.x-nix or services.x-nix-agent\n`);
     return missing_tool_exit_code;
@@ -294,7 +304,15 @@ export async function cache_build_all(context: Context, operation: CacheBuildAll
 
     // Every worker evaluates the one revision fetched here, with its inputs already in the store.
     const flake = await fetch_flake(context, cache);
-    const expression = flake === cache.flake ? operation.expression : operation.expression.replace(`builtins.getFlake ${nix_string(cache.flake)}`, `builtins.getFlake ${nix_string(flake)}`);
+    if (context.policy !== undefined) {
+      const refusal = flake_refusal(flake, context.policy);
+      if (refusal !== null) {
+        context.err.write(`${refusal}\n`);
+        return policy_refused_exit_code;
+      }
+    }
+    const entries = targets.map((target, index) => `t${index} = flake.${target.attribute};`).join(" ");
+    const expression = `let flake = builtins.getFlake ${nix_string(flake)}; in { ${entries} }`;
     // A remote flake left unlocked is fetched afresh, as every other job does with --refresh.
     const fresh = cache.refresh && flake === cache.flake ? ["--option", "tarball-ttl", "0"] : [];
     const args = ["--impure", "--workers", String(operation.eval_workers), "--gc-roots-dir", join(scratch, "roots"), ...fresh, "--expr", expression];

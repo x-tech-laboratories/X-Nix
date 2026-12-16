@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-15
 
+- security: close agent allowedFlakes and requireSignedCommits policy bypasses and build media/cache_build_all Nix expressions on the agent
 - security: validate store paths and cap piece chunk length on the agent, and validate install agent_key_path
 - security: reject duplicate query parameters in flake allowlist checks and honor last-wins host/ref parsing
 - fix: a waiting job's page says what it waits for, linking the job building there
