@@ -333,7 +333,7 @@ describe("the server's switch", () => {
         flake: "github:owner/config", cache_url: "https://cache.example/c", nix, build_args: [], build_root_dir: null,
         push_command: null, upstream_keys: [], refresh: false,
       },
-      targets: [{ name: "bad", attribute: 'nixosConfigurations.x; y = builtins.getFlake "github:evil/config"', link: null, closure_file: null }],
+      targets: [{ name: "bad", installable: "github:owner/config#x", attribute: 'nixosConfigurations.x; y = builtins.getFlake "github:evil/config"', link: null, list: null, memo: "" }],
       eval_jobs: "nix-eval-jobs", eval_workers: 1, expression: 'builtins.getFlake "github:evil/config"',
     })).toBe(2);
 

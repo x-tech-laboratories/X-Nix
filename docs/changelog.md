@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-15
 
+- test: update local-update and policy test fixtures and raise statement coverage threshold to 92%
 - security: prevent Nix store secret leaks in watch-store.nix and module.nix, escape TOML config values, and drop journal/agent-tool exposure when localAgent is off
 - security: tighten sudo rules and patterns, refuse silent systemd-run wildcard fallback, warn on unpinned agent uid/gid, and harden watchdog and environment_text
 - security: close agent allowedFlakes and requireSignedCommits policy bypasses and build media/cache_build_all Nix expressions on the agent
