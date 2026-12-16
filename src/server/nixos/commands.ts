@@ -319,6 +319,11 @@ export function post_switch_argv(settings: DeploymentSettings): Argv | null {
   return settings.require_sudo ? ["sudo", "-n", "/bin/sh", "-c", settings.post_switch] : ["/bin/sh", "-c", settings.post_switch];
 }
 
+// Fetches a cached closure onto the target host ahead of its switch, changing nothing the host runs.
+export function prefetch_operation(settings: DeploymentSettings, store_path: string): Operation {
+  return { kind: "programs", note: `Pre-fetching ${store_path} from the cache`, steps: cache_fetch_steps(settings, store_path) };
+}
+
 // Whether the cache holds the evaluated closure and the host can fetch all of it.
 export function cache_holds_operation(settings: DeploymentSettings, store_path: string): CacheHoldsOperation {
   if (!is_store_path(store_path)) throw new Error(`'${store_path}' is not a store path`);

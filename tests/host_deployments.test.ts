@@ -482,4 +482,78 @@ describe("every switch as a host deployment", () => {
       ["agent pull", "failed", null, null], ["agent pull", "confirmed", target_closure, revision],
     ]);
   });
+
+  it("pre-fetches a cached target closure once while held by auto_switch_after", async () => {
+    const store = new Store(":memory:");
+    const agent = new FakeAgent();
+    const cache = new Cache(cache_settings({ id: "fleet", flake: "config", configurations: ["host"], cache_url: "https://cache.example/fleet/", info_url: false, host: "builder" }, 0, flakes), {
+      store, agents: new AgentPool("host", agent), now: () => clock.now,
+    });
+    const harness = declared({ auto_switch: true, auto_switch_after: "10m", cache_url: "https://cache.example/fleet/" }, { store, agent, caches: [cache] });
+    harness.agents.add("builder", new FakeAgent());
+    place(store, "a", 1);
+    store.set_cache_entry("fleet", target_closure, "present", null, clock.now);
+    await evaluate(harness, "a");
+    await cycle(harness);
+
+    expect(harness.deployment.evaluation().prefetched_system).toBe(target_closure);
+    const prefetches = agent.commands.filter((command) => command.includes("Pre-fetching"));
+    expect(prefetches).toHaveLength(1);
+    expect(prefetches[0]).toContain(target_closure);
+
+    // A second cycle while still held does not pre-fetch the same closure again.
+    await cycle(harness);
+    expect(agent.commands.filter((command) => command.includes("Pre-fetching"))).toHaveLength(1);
+
+    // Pre-fetch also runs when held by an earlier fleet stage, and is skipped when the fleet is frozen.
+    const staged_store = new Store(":memory:");
+    const staged_agent = new FakeAgent();
+    const staged_cache = new Cache(cache_settings({ id: "fleet", flake: "config", configurations: ["host"], cache_url: "https://cache.example/fleet/", info_url: false, host: "builder" }, 0, flakes), {
+      store: staged_store, agents: new AgentPool("host", staged_agent), now: () => clock.now,
+    });
+    const staged_harness = declared(
+      { auto_switch: true, cache_url: "https://cache.example/fleet/" },
+      { store: staged_store, agent: staged_agent, caches: [staged_cache], auto_switch_hold: () => ({ level: "info", text: "waiting for canary" }) },
+    );
+    staged_harness.agents.add("builder", new FakeAgent());
+    place(staged_store, "a", 1);
+    staged_store.set_cache_entry("fleet", target_closure, "present", null, clock.now);
+    staged_store.set_fleet_freeze({ reason: "maintenance", since_epoch: clock.now, by: "admin" });
+    await evaluate(staged_harness, "a");
+    await cycle(staged_harness);
+    expect(staged_harness.deployment.evaluation().prefetched_system).toBeUndefined();
+    staged_store.set_fleet_freeze(null);
+    await cycle(staged_harness);
+    expect(staged_harness.deployment.evaluation().prefetched_system).toBe(target_closure);
+
+    // A failed pre-fetch does not mark prefetched_system, so a later cycle can retry.
+    const failing = declared({ auto_switch: true, auto_switch_after: "10m", cache_url: "https://cache.example/fleet/" }, { store: new Store(":memory:"), agent: new FakeAgent(), caches: [] });
+    const failing_cache = new Cache(cache_settings({ id: "fleet", flake: "config", configurations: ["host"], cache_url: "https://cache.example/fleet/", info_url: false, host: "builder" }, 0, flakes), {
+      store: failing.store, agents: new AgentPool("host", failing.agent), now: () => clock.now,
+    });
+    const retry_harness = declared({ auto_switch: true, auto_switch_after: "10m", cache_url: "https://cache.example/fleet/" }, { store: failing.store, agent: failing.agent, caches: [failing_cache] });
+    retry_harness.agents.add("builder", new FakeAgent());
+    place(failing.store, "a", 1);
+    failing.store.set_cache_entry("fleet", target_closure, "present", null, clock.now);
+    failing.agent.answers.push(["Pre-fetching", result(1)]);
+    await evaluate(retry_harness, "a");
+    await cycle(retry_harness);
+    expect(retry_harness.deployment.evaluation().prefetched_system).toBeUndefined();
+
+    // Inline push_command on a deployment build (when building_cache() is null) marks matching serving cache entries present on success.
+    const store2 = new Store(":memory:");
+    const agent2 = new FakeAgent();
+    const cache2 = new Cache(cache_settings({ id: "fleet", flake: "config", configurations: ["host"], cache_url: "https://cache.example/fleet/", info_url: false, host: "host", push_command: "attic push fleet" }, 0, flakes), {
+      store: store2, agents: new AgentPool("host", agent2), now: () => clock.now,
+    });
+    const inline_harness = declared({ auto_switch: false, cache: "fleet" }, { store: store2, agent: agent2, caches: [cache2] });
+    inline_harness.deployment.settings.cache_url = null;
+    place(store2, "a", 1);
+    await evaluate(inline_harness, "a");
+    const build_job = inline_harness.deployment.running_job()!;
+    agent2.end(agent2.long_runs.find((run) => run.run_id === build_job.run_id)!, `${target_closure}\n`, 0);
+    await cycle(inline_harness);
+    expect(store2.system_build(target_closure, "host")?.state).toBe("succeeded");
+    expect(store2.cache_entry("fleet", target_closure)?.state).toBe("present");
+  });
 });

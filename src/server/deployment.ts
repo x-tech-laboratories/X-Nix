@@ -74,7 +74,7 @@ import { cache_check_unread, due_for_evaluation, shared_pass_for, sync_pending }
 import { force_start, thaw_once } from "./deployment/force_start.ts";
 import { hold_build, release_held_build } from "./deployment/held_build.ts";
 import { settle_host_deployments } from "./deployment/host_deployments.ts";
-import { host_view, launch_auto_switch } from "./deployment/switch_absence.ts";
+import { host_view, launch_auto_switch, prefetch_held_switch } from "./deployment/switch_absence.ts";
 import { clear_switch_attempts } from "./deployment/switch_retries.ts";
 import { capitalise, is_switch_kind, job_noun, launch_guarded, note_switch_end, operation_for, record_failed_launch } from "./deployment/jobs.ts";
 import * as reads from "./deployment/reads.ts";
@@ -252,8 +252,9 @@ export class Deployment extends DeploymentCore {
     const switching = await probe_cycle(this);
     // The target revision's system, once evaluated, is built where the deployment builds unless it is already.
     if (await resolve_build_absence(this)) return;
-    // A host behind its target revision switches once nothing holds it.
+    // A host behind its target revision switches once nothing holds it; while held for timing/staging, pre-fetch from cache.
     if (switching?.state === "due") await launch_auto_switch(this, switching);
+    else if (switching?.state === "held") await prefetch_held_switch(this);
   }
 
   // Whether the evaluation steps beside the running job: a Build, a switch still waiting on its build or push, or one

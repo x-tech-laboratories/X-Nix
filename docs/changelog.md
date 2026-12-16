@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-15
 
+- perf(deployments): pre-fetch cached closures onto waiting target hosts while held by soak, maintenance windows or auto_switch_after
 - perf(builds): push built store paths inline at the end of a Build operation when push_command is configured
 - perf(builds): add per-host max_concurrent_builds setting to allow parallel system builds on capable builders
 - perf(builds): reuse evaluated .drvPath for path: flakes and cache checks, and skip --refresh on commit-pinned cache builds

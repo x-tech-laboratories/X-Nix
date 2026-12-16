@@ -76,12 +76,8 @@ export function fold_cache_check(d: DeploymentCore, cache: Cache, name: string):
     evaluation.eval_error = `${cache.settings.name} cache: ${eval_error}`;
     evaluation.eval_unreachable = false;
   } else if (row.target !== null) {
-    if (row.target !== evaluation.target) {
-      evaluation.target_drv = row.drv ?? null;
-      evaluation.target_found_by = reading.checked_by ?? null;
-    } else if (row.drv !== undefined && row.drv !== null) {
-      evaluation.target_drv = row.drv;
-    }
+    if (row.target !== evaluation.target) evaluation.target_found_by = reading.checked_by ?? null;
+    evaluation.target_drv = row.drv ?? (row.target === evaluation.target ? evaluation.target_drv : null);
     evaluation.target = row.target;
     evaluation.evaluated_operation = JSON.stringify(eval_operation(d.effective_settings(), d.attribute()));
     evaluation.eval_error = null;

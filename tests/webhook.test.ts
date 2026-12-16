@@ -252,11 +252,17 @@ describe("/api/webhook", () => {
 
     expect(webhook.receive("127.0.0.1", { "x-github-event": "pull_request", "x-hub-signature-256": sign(opened) }, Buffer.from(opened))).toEqual({ status: 202, body: { message: "Not a merged pull request", matched: [] } });
     expect(webhook.receive("127.0.0.1", { "x-github-event": "pull_request", "x-hub-signature-256": sign(closed_unmerged) }, Buffer.from(closed_unmerged))).toEqual({ status: 202, body: { message: "Not a merged pull request", matched: [] } });
+    for (const bad of ["null", JSON.stringify({ action: "closed", pull_request: { merged: true, base: { ref: "" } } }), JSON.stringify({ action: "closed", pull_request: { merged: true, base: { ref: "main" } }, repository: {} })]) {
+      expect(webhook.receive("127.0.0.1", { "x-github-event": "pull_request", "x-hub-signature-256": sign(bad) }, Buffer.from(bad))).toEqual({ status: 202, body: { message: "Not a merged pull request", matched: [] } });
+    }
     const answer = webhook.receive("127.0.0.1", { "x-github-event": "pull_request", "x-hub-signature-256": sign(merged) }, Buffer.from(merged));
     expect(answer.status).toBe(202);
     expect(answer.body.matched).toEqual(["host-deploy"]);
     expect(evaluated).toEqual(["host-deploy"]);
     expect(read).toEqual(["config"]);
+
+    const merged_clone = JSON.stringify({ action: "closed", pull_request: { merged: true, base: { ref: "main" } }, repository: { clone_url: "https://github.com/owner/config.git" } });
+    expect(webhook.receive("127.0.0.1", { "x-github-event": "pull_request", "x-hub-signature-256": sign(merged_clone) }, Buffer.from(merged_clone)).status).toBe(202);
   });
 
   it("is not there without a secret", async () => {

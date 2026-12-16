@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { AgentPool } from "../src/server/agents/agent.ts";
 import { Cache } from "../src/server/cache.ts";
-import { cache_settings, flake_settings } from "../src/server/config.ts";
+import { cache_settings, flake_settings, host_settings } from "../src/server/config.ts";
 import type { Deployment } from "../src/server/deployment.ts";
 import { build_absence } from "../src/server/deployment/absences.ts";
 import { build_host_gate } from "../src/server/deployment/build_gate.ts";
@@ -294,10 +294,19 @@ describe("building the target revision's system", () => {
     try {
       const first = harness.store.create_job({ deployment_id: "other-1", kind: "build", command: "{}", agent: null, run_id: "r1", trigger: "t", started_epoch: clock.now });
       expect(build_host_gate.blocker(harness.store, "host", "host")).toBeNull();
-      harness.store.create_job({ deployment_id: "other-2", kind: "build", command: "{}", agent: null, run_id: "r2", trigger: "t", started_epoch: clock.now });
+      const second = harness.store.create_job({ deployment_id: "other-2", kind: "build", command: "{}", agent: null, run_id: "r2", trigger: "t", started_epoch: clock.now });
       expect(build_host_gate.blocker(harness.store, "host", "host")).toBe("2 of 2 builds are already running there");
       harness.store.finish_job(first, "succeeded", 0, null, clock.now);
       expect(build_host_gate.blocker(harness.store, "host", "host")).toBeNull();
+      harness.store.finish_job(second, "succeeded", 0, null, clock.now);
+      expect(() => host_settings({ id: "host", max_concurrent_builds: 0 })).toThrow(/max_concurrent_builds/);
+      expect(host_settings({ id: "host", max_concurrent_builds: 3 }).max_concurrent_builds).toBe(3);
+      await build_host_gate.hold("host", async () => {
+        expect(build_host_gate.blocker(harness.store, "host", "host")).toBeNull();
+        await build_host_gate.hold("host", async () => {
+          expect(build_host_gate.blocker(harness.store, "host", "host")).toBe("another build is starting there");
+        });
+      });
     } finally {
       build_host_gate.set_limits([]);
     }

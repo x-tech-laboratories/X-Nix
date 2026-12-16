@@ -422,6 +422,8 @@ export interface Evaluation {
   in_sync?: { revision: string | null; since_epoch: number };
   // The revision the last switch failed or rolled back at, and why; absent once a switch succeeds.
   switch_failure?: { revision: string | null; reason: string };
+  // The target store path already pre-fetched onto the switching host while waiting on a soak, window or auto_switch_after.
+  prefetched_system?: string | null;
   // The target an automatic switch was last noted as held for, so each hold is noted once.
   auto_switch_held?: string;
   // Where the automatic switch's attempts at a system are counted from: the host deployments after the row after_id, of
