@@ -477,6 +477,8 @@ describe("a requested flake", () => {
   it("is refused anywhere else, including the same repository on another host", () => {
     expect(source_refusal("github:stranger/fleet", "web", configured, [])).toContain("provisioning.allowed_flakes");
     expect(source_refusal("github:example/fleet?host=git.example", "web", configured, [])).toContain("allowed_flakes");
+    expect(source_refusal("github:example/fleet?host=github.com&host=attacker.example", "web", configured, [])).toContain("query");
+    expect(source_refusal("github:example/fleet?ref=main&ref=evil", "web", configured, [])).toContain("query");
     expect(source_refusal("/srv/other", "web", configured, [])).toContain("allowed_flakes");
     expect(source_refusal("https://example.org/fleet.tar.gz", "web", configured, [])).toContain("allowed_flakes");
   });

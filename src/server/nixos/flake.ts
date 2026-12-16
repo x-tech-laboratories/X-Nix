@@ -125,12 +125,14 @@ export function repository_of(flake: string): FlakeRepository | null {
   if (forge !== undefined) {
     const parts = base.slice(forge.length).split("/");
     if (parts.length < 2 || !parts[0] || !parts[1]) return null;
-    const host = params.get("host") ?? forge_hosts[forge];
-    return { repository: `${host}/${parts[0]}/${parts[1]}`.toLowerCase(), branch: branch_of(params.get("ref") ?? (parts.slice(2).join("/") || null)) };
+    // Nix's flake parser overrides earlier query keys with later ones, so read the last occurrence.
+    const host = params.getAll("host").at(-1) || forge_hosts[forge];
+    const ref = params.getAll("ref").at(-1) ?? (parts.slice(2).join("/") || null);
+    return { repository: `${host}/${parts[0]}/${parts[1]}`.toLowerCase(), branch: branch_of(ref) };
   }
   if (!base.startsWith("git+") || base.startsWith("git+file:")) return null;
   const repository = normalize_repository(base);
-  return repository === null ? null : { repository, branch: branch_of(params.get("ref")) };
+  return repository === null ? null : { repository, branch: branch_of(params.getAll("ref").at(-1) ?? null) };
 }
 
 // A flake revision cut to twelve characters, keeping the -dirty mark of a checkout with uncommitted changes.

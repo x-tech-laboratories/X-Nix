@@ -104,9 +104,11 @@ export function source_refusal(flake: string, configuration: string, configured:
   if (!configuration_pattern.test(configuration)) return "Name the nixosConfigurations attribute with letters, digits, _, . and -";
   if (configured.includes(flake) || allowed.includes(flake)) return null;
   const query = flake.includes("?") ? flake.slice(flake.indexOf("?") + 1) : "";
-  const unknown = [...new URLSearchParams(query).keys()].find((key) => !flake_query_keys.has(key));
-  if (flake.split("?").length > 2 || unknown !== undefined || flake.includes("..")) {
-    return `The flake may only carry ${[...flake_query_keys].join(", ")} in its query, and no ..`;
+  const keys = [...new URLSearchParams(query).keys()];
+  const unknown = keys.find((key) => !flake_query_keys.has(key));
+  const duplicate = new Set(keys).size !== keys.length;
+  if (flake.split("?").length > 2 || unknown !== undefined || duplicate || flake.includes("..")) {
+    return `The flake may only carry ${[...flake_query_keys].join(", ")} in its query once each, and no ..`;
   }
   const key = flake_key(flake);
   if (configured.some((entry) => flake_key(entry) === key)) return null;

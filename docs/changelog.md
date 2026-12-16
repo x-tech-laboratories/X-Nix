@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-15
 
+- security: reject duplicate query parameters in flake allowlist checks and honor last-wins host/ref parsing
 - fix: a waiting job's page says what it waits for, linking the job building there
 
 ### 2026-12-14
