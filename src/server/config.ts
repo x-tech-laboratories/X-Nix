@@ -74,6 +74,8 @@ export interface HostSettings {
   interval: number;
   job_poll: number;
   require_sudo: boolean;
+  // How many whole-system builds may run at once on this host; 1 by default so builds never run a small host out of memory.
+  max_concurrent_builds: number;
   // Null when the store is not watched.
   gc: GcSettings | null;
   // Whether the boot entries are read, and the next boot may be picked.
@@ -425,6 +427,10 @@ export function host_settings(entry: unknown, index = 0): HostSettings {
   const id = read.text("id");
   if (id === null || !/^[A-Za-z0-9_.-]+$/.test(id)) throw new ConfigError(`Host ${index + 1} needs an \`id\`, its agent's name, of letters, digits, ., - and _`);
   const wake = wake_settings(values.wake_on_lan, id);
+  const max_concurrent_builds = read.limit("max_concurrent_builds", 1) ?? 1;
+  if (!Number.isInteger(max_concurrent_builds) || max_concurrent_builds < 1) {
+    throw new ConfigError(`\`max_concurrent_builds\` of host '${id}' must be a whole number of at least 1`);
+  }
   return {
     id,
     name: read.text("name") ?? id,
@@ -434,6 +440,7 @@ export function host_settings(entry: unknown, index = 0): HostSettings {
     interval: read.duration("interval", "5m"),
     job_poll: read.duration("job_poll", "30s"),
     require_sudo: read.flag("require_sudo", true),
+    max_concurrent_builds,
     gc: gc_settings(values.gc, read.owner),
     boot: read.flag("boot", true),
   };

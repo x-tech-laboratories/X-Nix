@@ -22,6 +22,7 @@ type ServerKey = ReturnType<typeof read_server_key>;
 import { Cache } from "./cache.ts";
 import { host_lookups, parse_config, read_config_file, type Config } from "./config.ts";
 import { Deployment } from "./deployment.ts";
+import { build_host_gate } from "./deployment/build_gate.ts";
 import { Events } from "./events.ts";
 import type { UnknownSystem } from "./deployment/core.ts";
 import { candidate_builder } from "./deployment/jobs.ts";
@@ -197,6 +198,7 @@ export async function nix_services(
   const local_agent = settings.local_agent ? new LocalAgent(join(state_directory, "agent"), { runner: operation_runner }) : null;
   const agents = new AgentPool(server_name, local_agent);
   agents.set_wake(config.wake_on_lan, config.keep_awake);
+  build_host_gate.set_limits(config.hosts);
   // Every other host's agent dials in, and joins the pool once it proves its declared key.
   const hub = create_hub(agents, local_agent, {
     server_key,
@@ -331,6 +333,7 @@ export async function nix_services(
       flakes: flakes.map((flake) => flake.settings), deployments: deployments.map((deployment) => deployment.settings), caches: caches.map((cache) => cache.settings),
     };
     agents.set_wake(config.wake_on_lan, config.keep_awake);
+    build_host_gate.set_limits(config.hosts);
     accept_agent_keys(provisioner.agent_keys());
     for (const part of changed) poller.soon(part as unknown as Watched);
     for (const { level, message } of reload_notes(outcome)) log[level](message);

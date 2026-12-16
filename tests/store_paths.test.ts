@@ -288,6 +288,21 @@ describe("building the target revision's system", () => {
     running_build(harness);
   });
 
+  it("allows multiple concurrent builds on a host configured with max_concurrent_builds > 1", async () => {
+    const harness = declared();
+    build_host_gate.set_limits([{ id: "host", max_concurrent_builds: 2 }]);
+    try {
+      const first = harness.store.create_job({ deployment_id: "other-1", kind: "build", command: "{}", agent: null, run_id: "r1", trigger: "t", started_epoch: clock.now });
+      expect(build_host_gate.blocker(harness.store, "host", "host")).toBeNull();
+      harness.store.create_job({ deployment_id: "other-2", kind: "build", command: "{}", agent: null, run_id: "r2", trigger: "t", started_epoch: clock.now });
+      expect(build_host_gate.blocker(harness.store, "host", "host")).toBe("2 of 2 builds are already running there");
+      harness.store.finish_job(first, "succeeded", 0, null, clock.now);
+      expect(build_host_gate.blocker(harness.store, "host", "host")).toBeNull();
+    } finally {
+      build_host_gate.set_limits([]);
+    }
+  });
+
   it("builds nothing for a deployment that does not evaluate per revision", async () => {
     const harness = make_deployment({ flake: "github:owner/config", configuration: "host" });
     await cycle(harness);
