@@ -10,6 +10,10 @@ version.
 
 ## Unreleased
 
+### 2026-12-15
+
+- fix: a waiting job's page says what it waits for, linking the job building there
+
 ### 2026-12-14
 
 - fix(flakes): keep a watched input's move pending until an update carrying it lands, its push succeeding or its pull request merging, carry every pending move with each update that starts, and try a failed, held or closed one again after interval, doubling to a day, instead of counting it handled once an update started with it

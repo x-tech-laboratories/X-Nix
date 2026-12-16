@@ -250,6 +250,16 @@ describe("one job", () => {
     expect(buttons_of(await render_loaded(<JobView id={13} />))).toHaveProperty("Force start", false);
   });
 
+  it("says what a waiting job waits for, linking the job building there", async () => {
+    serve({ "/api/jobs/14": with_output(14, "", { state: "running", finished_epoch: null, progress: "Waiting to build on heimdall: job #5713 of thor is building there" }) });
+    const html = await render_loaded(<JobView id={14} />);
+    expect(text_of(html)).toContain("Waiting to build on heimdall: job #5713 of thor is building there");
+    expect(html).toContain("href=\"#/jobs/5713\"");
+
+    serve({ "/api/jobs/15": with_output(15, "", { state: "running", finished_epoch: null, progress: "Built 0; downloaded 0" }) });
+    expect(text_of(await render_loaded(<JobView id={15} />))).not.toContain("Waiting");
+  });
+
   it("shows a finished build's plan with paths never reached, and no Stop", async () => {
     serve({ "/api/jobs/14": with_output(14, "done\n", { kind: "build", state: "failed", live: JSON.stringify({ ...progress, activities: {} }), command: "nixos-rebuild build" }) });
     const html = await render_loaded(<JobView id={14} />);
