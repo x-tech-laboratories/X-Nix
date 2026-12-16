@@ -78,8 +78,9 @@ describe("the sudo rules", () => {
     expect(allowed("copy_checked_lock", ran.at(-1)!)).toBe(true);
     rmSync(checkout, { recursive: true });
 
-    expect(pattern("copy_checked_lock").test("-T /tmp/x-nix-update-abcdef/flake.lock /etc/shadow")).toBe(false);
-    expect(pattern("copy_checked_lock").test("-T /etc/shadow /tmp/flake.lock")).toBe(false);
+    expect(pattern("copy_checked_lock").test("--remove-destination -T /tmp/x-nix-update-abcdef/flake.lock /etc/shadow")).toBe(false);
+    expect(pattern("copy_checked_lock").test("--remove-destination -T /etc/shadow /tmp/flake.lock")).toBe(false);
+    expect(pattern("copy_checked_lock").test("-T /tmp/x-nix-update-abcdef/flake.lock /tmp/flake.lock")).toBe(false);
   });
 
   it("allow stopping lock holders by pid, but never PID 1, a process group or a signal of the agent's choosing", () => {
@@ -98,6 +99,8 @@ describe("the sudo rules", () => {
 
     expect(pattern("set_oneshot_entry").test("set-oneshot x --esp-path=/tmp")).toBe(false);
     expect(pattern("grub_reboot_entry").test("entry --boot-directory=/tmp")).toBe(false);
+    expect(pattern("grub_reboot_entry").test("entry -b /tmp/evil")).toBe(false);
+    expect(pattern("grub_reboot_entry").test("-b /tmp/evil")).toBe(false);
     expect(pattern("efi_boot_next").test("--bootnext 0003 --create")).toBe(false);
   });
 
@@ -166,6 +169,9 @@ describe("the sudo groups", () => {
     expect(sudo_group(["sudo", "-n", "kill", "-TERM", "1234"])).toBe("lockHolders");
     expect(sudo_group(["sudo", "-n", "kill", "-STOP", "1234"])).toBe("freezeRuns");
     expect(sudo_group(["sudo", "-n", "systemctl", "thaw", "x-nix-run-a.service"])).toBe("freezeRuns");
+    expect(sudo_group(["sudo", "-n", "systemd-run", "--unit=x-nix-run-a.service"])).toBe("runUnits");
+    expect(sudo_group(["sudo", "-n", "systemctl", "stop", "x-nix-run-a.service"])).toBe("runUnits");
+    expect(sudo_group(["sudo", "-n", "--preserve-env=NIX_CONFIG", "nix", "flake", "update", "--flake", "/f"])).toBe("flakeUpdates");
     expect(sudo_group(["sudo", "-n", "bootctl", "set-oneshot", "nixos-generation-42.conf"])).toBe("bootEntries");
     expect(sudo_group(["sudo", "-n", "bootctl", "list", "--json=short"])).toBeNull();
     expect(sudo_group(["sudo", "-n", "nix", "flake", "update", "--flake", "/etc/nixos"])).toBe("flakeUpdates");

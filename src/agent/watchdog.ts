@@ -13,7 +13,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { lock_holders, show_holders, type ProcessInfo } from "@x-tech-laboratories/x-app-agent/stalls";
 
-import { one_line, type SwitchWatch } from "../shared/operations.ts";
+import { is_store_path, one_line, type SwitchWatch } from "../shared/operations.ts";
 import { link_target, real } from "./operations/reads.ts";
 import { spawn_program, type Context } from "./programs.ts";
 import { switch_lock } from "./stalls.ts";
@@ -62,13 +62,14 @@ export async function watch_switch(
 
   const roll_back = async (reason: string): Promise<string> => {
     if (!changed()) return `unchanged ${reason}`;
-    // Without the previous system there is nothing to activate, and `/bin/switch-to-configuration` would be run instead.
-    if (!previous.startsWith("/")) return `rollback-failed ${reason}; the previous system was not known when the switch began, so nothing was rolled back`;
+    // Without a valid previous store path there is nothing to activate, and `/bin/switch-to-configuration` would be run instead.
+    if (!is_store_path(previous)) return `rollback-failed ${reason}; the previous system was not known when the switch began, so nothing was rolled back`;
     const blocking = switch_lock_holders();
     if (blocking.length > 0) return `rollback-failed ${reason}; nothing was rolled back, as the switch lock is still held by ${show_holders(blocking)}`;
     context.out.write(`Rolling back to ${previous}: ${reason}\n`);
     if (profile_link() !== previous_profile) {
       const generation = previous_profile.replace(/^system-/, "").replace(/-link$/, "");
+      if (!/^[1-9][0-9]*$/.test(generation)) return `rollback-failed ${reason}; the previous system profile generation was not valid`;
       const reset = await context.program(context, [...raise, "nix-env", "-p", system_profile, "--switch-generation", generation], { echo: true });
       if (reset.exit_code !== 0) return `rollback-failed ${reason}; the system profile could not be reset`;
     }
