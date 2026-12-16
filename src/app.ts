@@ -26,7 +26,7 @@ export const app = define_app({
   backup_prefix: "x-nix",
   // Its older backups were named so.
   backup_suffix: ".sqlite",
-  ports: { server: 7720, peer: 7721 },
+  ports: { server: 7720, peer: 27721 },
   server_example: "https://nix.example.org",
   features: [],
   roles: [...roles],
