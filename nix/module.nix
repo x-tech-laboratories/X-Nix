@@ -55,8 +55,8 @@ let
     remembered_seconds = seconds_of cfg.signIn.rememberedLifetime;
     token_days = if token_seconds == null then null else lib.max 1 (token_seconds / 86400);
   }
-  # An operator switches and reboots hosts as root through their agents too, so the second factor starts with them.
-  // lib.optionalAttrs cfg.signIn.adminSecondFactor { second_factor_from = "operator"; }
+  # The owner switches and reboots hosts as root through their agents, so they set up a second factor before acting.
+  // lib.optionalAttrs cfg.signIn.adminSecondFactor { second_factor_required = true; }
   // {
     hosts = lib.mapAttrsToList (id: settings: { inherit id; } // settings) cfg.hosts;
     flakes = lib.mapAttrsToList (id: settings: { inherit id; } // settings) cfg.flakes;
@@ -417,7 +417,7 @@ in
       adminSecondFactor = mkOption {
         type = types.bool;
         default = true;
-        description = "Have each admin and operator set up a second factor on their account page before they can change anything; until then they only read.";
+        description = "Have the install's owner set up a second factor on their account page before they can change anything; until then they only read.";
       };
     };
 

@@ -99,7 +99,7 @@ in
     def sign_in():
         server.succeed(
             "curl -sf -c /tmp/cookies -H 'content-type: application/json' "
-            + "-d '{\"name\": \"admin\", \"password\": \"${common.password}\"}' http://127.0.0.1:7720/api/login"
+            + "-d '{\"password\": \"${common.password}\"}' http://127.0.0.1:7720/api/login"
         )
 
     # A switch takes the evaluated system, building the derivation the evaluation named, only while no newer

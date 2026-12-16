@@ -34,7 +34,7 @@
         server.fail("curl -sf http://127.0.0.1:7720/api/agents")
         server.succeed(
             "curl -sf -c /tmp/cookies -H 'content-type: application/json' "
-            + "-d '{\"name\": \"admin\", \"password\": \"${common.password}\"}' http://127.0.0.1:7720/api/login"
+            + "-d '{\"password\": \"${common.password}\"}' http://127.0.0.1:7720/api/login"
         )
 
     with subtest("both agents dial in, the other host's over TLS with the server's signature"):
@@ -57,7 +57,7 @@
         server.wait_for_open_port(7720)
         server.succeed(
             "curl -sf -c /tmp/cookies -H 'content-type: application/json' "
-            + "-d '{\"name\": \"admin\", \"password\": \"${common.password}\"}' http://127.0.0.1:7720/api/login"
+            + "-d '{\"password\": \"${common.password}\"}' http://127.0.0.1:7720/api/login"
         )
         server.wait_until_succeeds("curl -sf -b /tmp/cookies http://127.0.0.1:7720/api/agents | grep -q '\"host\":\"agent\",\"status\":{'", timeout=120)
         assert invocation(agent, "x-nix-agent.service") == before, "the agent restarted"
