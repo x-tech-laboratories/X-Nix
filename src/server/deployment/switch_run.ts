@@ -8,7 +8,7 @@ import { job_host, learn_from_report } from "../store_paths.ts";
 import { confirm_operation, rollback_signal_operation, switch_verdict, watch_token } from "../nixos/switch.ts";
 import { tend_build } from "../live_builds.ts";
 import { rollback_failed_error, rolled_back_error, type EventLevel, type Job } from "../store.ts";
-import { command_marker_token, one_line } from "../../shared/operations.ts";
+import { command_marker_token, innermost, one_line, operation_of } from "../../shared/operations.ts";
 import { serving_caches } from "./absences.ts";
 import type { DeploymentCore } from "./core.ts";
 import { advance_held_build } from "./held_build.ts";
@@ -40,12 +40,22 @@ export async function poll_job(d: DeploymentCore, job: Job): Promise<void> {
   if (target_evaluation(d)?.state !== "succeeded") d.force_eval = true;
   if (job.kind === "build") {
     const target = d.attribute() ?? d.id;
-    await record_builds(d.store, d.agents, finished, [{ target, store_path: built_by(d, finished), succeeded: finished.state === "succeeded" }], d.now());
+    const store_path = built_by(d, finished);
+    await record_builds(d.store, d.agents, finished, [{ target, store_path, succeeded: finished.state === "succeeded" }], d.now());
     // A build of the cache's own kind checked the cache for what it built, which its entries keep.
     const building = d.building_cache();
     if (building !== null) {
       const report = parse_report(finished.output, command_marker_token(finished.command));
       learn_from_report(d.store, building.cache.settings, finished, job_host(finished, d.agents.own_host), report, d.now());
+    } else if (finished.state === "succeeded" && store_path !== null) {
+      const parsed = operation_of(finished.command);
+      const inner = parsed === null ? null : innermost(parsed);
+      const pushed_with = inner?.kind === "build" ? inner.push_command ?? null : null;
+      if (pushed_with !== null) {
+        for (const cache of serving_caches(d)) {
+          if (cache.settings.push_command === pushed_with) d.store.set_cache_entry(cache.id, store_path, "present", finished.id, d.now());
+        }
+      }
     }
     // The caches serving the deployment push what was built, now rather than on their next check.
     for (const cache of serving_caches(d)) void cache.reconcile();

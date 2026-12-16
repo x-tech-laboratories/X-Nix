@@ -340,6 +340,20 @@ describe("the build", () => {
     const collected = await run_build(operation, (argv) => (argv.includes("path-info") ? { exit_code: 1 } : {}));
     expect(collected.ran.at(-1)!.at(-1)).toBe('/etc/nixos#nixosConfigurations."host".config.system.build.toplevel');
   });
+
+  it("pushes the built store path inline when push_command is set, skipping push on build failure", async () => {
+    const operation = build_operation(settings({ build_progress: false }), "host", null, "attic push fleet");
+    const ok = await run_build(operation, (argv) => (argv.includes("build") ? { stdout: `${current_closure}\n` } : {}));
+    expect(ok.status).toBe(0);
+    expect(ok.ran).toContainEqual(["/bin/sh", "-c", 'attic push fleet "$1"', "x-nix-push", current_closure]);
+
+    const push_failed = await run_build(operation, (argv) => (argv[0] === "/bin/sh" ? { exit_code: 2 } : argv.includes("build") ? { stdout: `${current_closure}\n` } : {}));
+    expect(push_failed.status).toBe(2);
+
+    const build_failed = await run_build(operation, (argv) => (argv.includes("build") ? { exit_code: 1 } : {}));
+    expect(build_failed.status).toBe(1);
+    expect(build_failed.ran.some((argv) => argv[0] === "/bin/sh")).toBe(false);
+  });
 });
 
 // ── Update ───────────────────────────────────────────────────────────────────

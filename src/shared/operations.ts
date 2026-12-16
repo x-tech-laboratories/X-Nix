@@ -236,6 +236,8 @@ export interface BuildOperation extends NixSettings {
   // again; absent from servers that do not send them, and either may be null when unknown.
   target?: string | null;
   drv?: string | null;
+  // When set, pushes the built store path to the cache immediately before exiting so no separate push job is needed.
+  push_command?: string | null;
 }
 
 // What the watchdog and the guarded switch need to know to roll a switch back.

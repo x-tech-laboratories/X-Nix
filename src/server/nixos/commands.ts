@@ -233,7 +233,9 @@ function progress(settings: Pick<DeploymentSettings, "build_progress">): string[
 
 // Realises the host's closure without activating it, so a later switch substitutes instead of building; given the system
 // the last evaluation named, the agent builds its derivation rather than evaluating the flake again.
-export function build_operation(settings: DeploymentSettings, attribute: string | null, evaluated: EvaluatedSystem | null = null): BuildOperation {
+export function build_operation(
+  settings: DeploymentSettings, attribute: string | null, evaluated: EvaluatedSystem | null = null, push_command: string | null = null,
+): BuildOperation {
   return {
     kind: "build",
     nix: nix(settings),
@@ -245,6 +247,7 @@ export function build_operation(settings: DeploymentSettings, attribute: string 
     root_link: settings.build_root_dir === null ? null : `${settings.build_root_dir.replace(/\/+$/, "")}/${settings.id}`,
     cache_url: settings.cache_url,
     ...(evaluated === null ? {} : { target: evaluated.target, drv: evaluated.drv }),
+    ...(push_command === null ? {} : { push_command }),
   };
 }
 

@@ -103,12 +103,16 @@ export function operation_for(d: DeploymentCore, kind: JobAction): Operation {
 }
 
 // What a build runs: its cache's build, which pushes what it built, at the commit last evaluated, else at the deployment's pin.
+// When no building cache handles it directly, a serving cache with a push_command on the same build host pushes inline
+// at the end of the build run rather than waiting for a second push job.
 export function deployment_build_operation(d: DeploymentCore): Operation {
   const building = d.building_cache();
   const settings = d.evaluated_settings();
   const evaluated = d.evaluated_system();
-  if (building === null) return build_operation(settings, d.attribute(), evaluated);
-  return cache_build_operation({ ...building.cache.settings, flake: settings.flake }, building.name, evaluated?.drv ?? null);
+  if (building !== null) return cache_build_operation({ ...building.cache.settings, flake: settings.flake }, building.name, evaluated?.drv ?? null);
+  const host = d.host_name(d.agent_for("build"));
+  const inline_push = serving_caches(d).find((cache) => cache.settings.push_command !== null && cache.host_names().includes(host))?.settings.push_command ?? null;
+  return build_operation(settings, d.attribute(), evaluated, inline_push);
 }
 
 // ── An update's candidate ────────────────────────────────────────────────────
