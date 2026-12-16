@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-15
 
+- docs(roadmap): move planned work to GitHub Issues as the single source of truth
 - fix(store): bind LIMIT parameter instead of interpolating into cached SQL statements
 - test: update local-update and policy test fixtures and raise statement coverage threshold to 92%
 - security: prevent Nix store secret leaks in watch-store.nix and module.nix, escape TOML config values, and drop journal/agent-tool exposure when localAgent is off
