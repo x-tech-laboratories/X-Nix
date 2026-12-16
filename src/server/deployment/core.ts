@@ -224,17 +224,19 @@ export abstract class DeploymentCore {
   }
 
   // The system the last evaluation named, with its derivation when the evaluating host named one, while that evaluation
-  // fully succeeded, is of what the deployment evaluates now, and fixed a commit that builds and switches use: so they
-  // can take its store path or derivation rather than evaluate the flake again. Null for a local flake, whose working
-  // tree may have changed since.
+  // fully succeeded, is of what the deployment evaluates now, and either fixed a commit that builds and switches use or
+  // is a local path: flake whose derivation is known.
   evaluated_system(): EvaluatedSystem | null {
     const evaluation = this.evaluation();
     const target = evaluation.target;
     if (target === null || !is_store_path(target) || evaluation.eval_error !== null || evaluation.metadata_error !== null) return null;
-    if (!fixed_at_commit(this.evaluated_settings().flake)) return null;
     if (evaluation.evaluated_operation !== JSON.stringify(eval_operation(this.effective_settings(), this.attribute()))) return null;
     const drv = evaluation.target_drv ?? null;
-    return { target, drv: drv !== null && is_derivation(drv) ? drv : null };
+    const valid_drv = drv !== null && is_derivation(drv) ? drv : null;
+    if (!fixed_at_commit(this.evaluated_settings().flake)) {
+      return local_path(this.settings.flake) !== null && valid_drv !== null ? { target, drv: valid_drv } : null;
+    }
+    return { target, drv: valid_drv };
   }
 
   // ── Hosts ────────────────────────────────────────────────────────────────

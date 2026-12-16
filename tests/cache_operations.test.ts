@@ -103,7 +103,7 @@ describe("check", () => {
     await cache_check(ran.context, check_of({ installables: { Broken: "Broken" }, upstream_keys: ["cache.nixos.org-1"] }));
 
     const report = parse_report(ran.output(), null);
-    expect(report.targets.get("Alpha")).toEqual({ target: alpha, built: "1", own: "2", missing: [dep] });
+    expect(report.targets.get("Alpha")).toEqual({ target: alpha, drv: `${alpha}.drv`, built: "1", own: "2", missing: [dep] });
     expect(report.targets.get("Broken")?.error).toBe("error: no such attribute");
     expect(report.metadata).toBe('{"revision":"abc"}');
     expect(ran.errors()).toBe("error: no such attribute\n");
@@ -224,7 +224,7 @@ describe("kept only in the cache", () => {
 
   it("judges a dropped target by its list, and an older list counts for nothing", async () => {
     const dropped = await check_alpha(false, dep, null, `${alpha}\n${alpha}\n${dep}\n`);
-    expect(dropped.facts).toEqual({ target: alpha, built: "1", local: "0", own: "2", missing: [dep] });
+    expect(dropped.facts).toEqual({ target: alpha, drv: `${alpha}.drv`, built: "1", local: "0", own: "2", missing: [dep] });
 
     const older = await check_alpha(false, "", null, `${beta}\n${beta}\n`);
     expect(older.facts.built).toBe("0");
@@ -264,7 +264,7 @@ describe("remembered closures", () => {
     const again = await check_with(folder, alpha, [alpha, dep]);
     expect(again.asked).toBeNull();
     expect(again.calls.some((argv) => argv.includes("-r"))).toBe(false);
-    expect(again.facts).toEqual({ target: alpha, built: "1", own: "2", missing: [] });
+    expect(again.facts).toEqual({ target: alpha, drv: `${alpha}.drv`, built: "1", own: "2", missing: [] });
   });
 
   it("asks only about the paths a changed closure adds", async () => {
@@ -295,6 +295,17 @@ describe("build and push", () => {
     if (has(argv, "--print-invalid")) return { stdout: "" };
     if (has(argv, "-r")) return { stdout: alpha };
     return undefined;
+  });
+
+  it("builds the evaluated derivation directly when present in the store", async () => {
+    const drv = `${alpha}.drv`;
+    const ran = quiet({ stdout: `${alpha}\n` });
+    const op = build_operation(settings({ build_args: [] }), "Alpha", drv).operation as CacheBuildOperation;
+    expect(await cache_build(ran.context, op)).toBe(0);
+    const build_call = ran.calls.find((argv) => argv.includes("build"));
+    expect(build_call).toContain(`${drv}^*`);
+    expect(build_call).not.toContain("--refresh");
+    expect(ran.output()).toContain(`Building ${drv}, the derivation the evaluation named`);
   });
 
   it("report the built target, keeping a failed build's status", async () => {

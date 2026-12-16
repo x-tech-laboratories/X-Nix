@@ -12,6 +12,7 @@ version.
 
 ### 2026-12-15
 
+- perf(builds): reuse evaluated .drvPath for path: flakes and cache checks, and skip --refresh on commit-pinned cache builds
 - perf(server): handle merged pull_request webhooks and advance fleet runs on job-end events
 - docs(roadmap): move planned work to GitHub Issues as the single source of truth
 - fix(store): bind LIMIT parameter instead of interpolating into cached SQL statements

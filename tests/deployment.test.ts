@@ -457,16 +457,16 @@ describe("actions", () => {
     expect(harness.store.job(job.id)!.output).toContain(`Building ${target_drv}, the derivation the evaluation named`);
   });
 
-  it("hands a Build of a remote flake the evaluated system and its derivation, and a local checkout's none", async () => {
+  it("hands a Build of both a remote flake and a local checkout the evaluated system and its derivation", async () => {
     const remote = make_deployment({ flake: "github:owner/config/main", configuration: "laptop" });
     await collect(remote, { metadata: metadata({ revision: "a".repeat(40) }), drv: target_drv });
     await remote.deployment.act("build");
     expect(innermost(JSON.parse(remote.deployment.running_job()!.command))).toMatchObject({ kind: "build", target: target_closure, drv: target_drv });
 
-    const local = make_deployment();
+    const local = make_deployment({ configuration: "host" });
     await collect(local, { metadata: metadata({ revision: "a".repeat(40) }), drv: target_drv });
     await local.deployment.act("build");
-    expect(innermost(JSON.parse(local.deployment.running_job()!.command))).not.toHaveProperty("drv");
+    expect(innermost(JSON.parse(local.deployment.running_job()!.command))).toMatchObject({ kind: "build", target: target_closure, drv: target_drv });
   });
 
   it("activates the evaluated system from the cache when the host can fetch all of it", async () => {

@@ -666,6 +666,8 @@ export interface FleetOutcome {
 export interface TargetRow {
   name: string;
   target: string | null;
+  // The derivation that builds `target`, when the check evaluated a system toplevel.
+  drv?: string | null;
   // Null until checked.
   built: boolean | null;
   // False once the closure is kept only in the cache.

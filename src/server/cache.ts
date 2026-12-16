@@ -489,7 +489,8 @@ export class Cache {
       const failed = this.store.system_build(wanted.out_path, host);
       if (failed?.state === "failed" && !retry_due(failed.attempts, failed.finished_epoch ?? failed.started_epoch, push_retry_in_seconds, now)) continue;
       if (build_host_gate.blocker(this.store, host, this.agents.own_host) !== null) continue;
-      const launched = await build_host_gate.hold(host, () => this.launch("build-target", build_operation(this.settings, wanted.name), "revision", agent, parent ?? wanted.cause));
+      const row = this.reading()?.rows.find((candidate) => candidate.name === wanted.name);
+      const launched = await build_host_gate.hold(host, () => this.launch("build-target", build_operation(this.settings, wanted.name, row?.drv ?? null), "revision", agent, parent ?? wanted.cause));
       if (launched.unreachable) continue;
       if (launched.job_id === null) {
         this.store.finish_system_build(wanted.out_path, host, { state: "failed", job_id: null, error: launched.error, started_epoch: now, finished_epoch: now });
@@ -583,7 +584,8 @@ export class Cache {
       // A target not built here from the latest flake has nothing here to push, so it is built, and the build pushes it.
       const built = row?.built === true ? row.target : null;
       const runs: CacheActionId = action === "push" && built === null ? "build" : action;
-      const operation = runs === "push" && built !== null ? push_operation(this.settings, name, built) : build_operation(this.settings, name);
+      const drv = this.reading()?.rows.find((candidate) => candidate.name === name)?.drv ?? null;
+      const operation = runs === "push" && built !== null ? push_operation(this.settings, name, built) : build_operation(this.settings, name, drv);
       const what = `${action_words[runs]} of ${name}`;
       // A push runs where the target was built, which may not be the host the cache would pick now.
       const launched = await this.launch(action_kinds[runs], operation, trigger, runs === "push" ? row!.host : undefined);
@@ -781,7 +783,8 @@ export class Cache {
       if (children.some((child) => child.state === "running" && (child.agent ?? this.agents.own_host) === host)) continue;
       if (build_host_gate.blocker(this.store, host, this.agents.own_host) !== null) continue;
       const name = queue.shift()!;
-      const operation = build_operation(this.settings, name);
+      const drv = this.reading()?.rows.find((candidate) => candidate.name === name)?.drv ?? null;
+      const operation = build_operation(this.settings, name, drv);
       const launched = await build_host_gate.hold(host, () => this.launch("build-target", operation, parent.trigger, agent, parent.id));
       // A host that never answered started nothing, so a later step tries again.
       if (launched.unreachable) continue;

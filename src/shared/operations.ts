@@ -492,11 +492,12 @@ export interface CacheCheckOperation {
   eval_workers?: number;
 }
 
-// Builds one target, pushes it, then checks it.
+// Builds one target, pushes it, then checks it; with `drv`, builds the evaluated derivation directly when it is in the store.
 export interface CacheBuildOperation {
   kind: "cache_build";
   cache: CacheSettings;
   target: CacheTarget;
+  drv?: string | null;
 }
 
 // Pushes one target's store path, then checks it.
