@@ -69,6 +69,31 @@ export function read_push(payload: unknown): Push | null {
   return read_forge_push(payload, normalize_repository);
 }
 
+// The base branch a merged pull request landed on and the repository it belongs to, or null for any other pull request event.
+export function read_merged_pull_request(payload: unknown): Push | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const record = payload as Record<string, unknown>;
+  if (record.action !== "closed") return null;
+  const pr = typeof record.pull_request === "object" && record.pull_request !== null ? (record.pull_request as Record<string, unknown>) : null;
+  if (pr === null || pr.merged !== true) return null;
+  const base = typeof pr.base === "object" && pr.base !== null ? (pr.base as Record<string, unknown>) : null;
+  const branch = typeof base?.ref === "string" ? base.ref.trim() : "";
+  if (branch === "") return null;
+  const repository = typeof record.repository === "object" && record.repository !== null ? (record.repository as Record<string, unknown>) : null;
+  if (repository === null) return null;
+  const repositories = new Set<string>();
+  for (const field of ["clone_url", "html_url", "ssh_url", "url"]) {
+    const value = repository[field];
+    if (typeof value === "string") {
+      const normalized = normalize_repository(value);
+      if (normalized !== null) repositories.add(normalized);
+    }
+  }
+  if (repositories.size === 0) return null;
+  const default_branch = typeof repository.default_branch === "string" && repository.default_branch !== "" ? repository.default_branch : null;
+  return { repositories, branch, default_branch };
+}
+
 // Whether the push moved the branch the deployment's flake follows; a flake naming no branch follows the default one.
 export function push_matches(push: Push, deployment: Deployment): boolean {
   return deployment.pin() === null && follows_push(push, deployment.settings.flake);
@@ -115,18 +140,22 @@ export class Webhook {
     if (this.seen.is_replay(body)) return { status: 200, body: { message: "Already received this delivery" } };
     const event = event_of(headers);
     if (event === "ping") return { status: 200, body: { message: "Pong" } };
-    if (event !== "push" && event !== "push hook") return { status: 202, body: { message: `Ignored the ${event} event`, matched: [] } };
-    const push = read_push(parse_payload(body, headers["content-type"]));
-    if (push === null) return { status: 202, body: { message: "Not a push to a branch", matched: [] } };
+    const is_push = event === "push" || event === "push hook";
+    const is_pull_request = event === "pull_request";
+    if (!is_push && !is_pull_request) return { status: 202, body: { message: `Ignored the ${event} event`, matched: [] } };
+    const payload = parse_payload(body, headers["content-type"]);
+    const push = is_pull_request ? read_merged_pull_request(payload) : read_push(payload);
+    if (push === null) return { status: 202, body: { message: is_pull_request ? "Not a merged pull request" : "Not a push to a branch", matched: [] } };
+    const arrival = is_pull_request ? `Merged pull request on ${push.branch}` : `Push to ${push.branch}`;
     const matched = [...this.options.deployments.values()].filter((deployment) => push_matches(push, deployment));
     for (const deployment of matched) {
-      this.options.store.add_event(deployment.id, this.now(), "info", `Push to ${push.branch} received; evaluating the flake`);
+      this.options.store.add_event(deployment.id, this.now(), "info", `${arrival} received; evaluating the flake`);
       deployment.request_evaluation();
       this.debounce.schedule(deployment.id, () => this.options.evaluate(deployment));
     }
     const flakes = [...(this.options.flakes?.values() ?? [])].filter((flake) => follows_push(push, flake.settings.url));
     for (const flake of flakes) {
-      this.options.store.add_event(flake.id, this.now(), "info", `Push to ${push.branch} received; reading the flake again`);
+      this.options.store.add_event(flake.id, this.now(), "info", `${arrival} received; reading the flake again`);
       this.debounce.schedule(flake.id, () => this.options.read?.(flake));
     }
     const updating: string[] = [];

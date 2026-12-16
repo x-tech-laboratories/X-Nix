@@ -473,3 +473,26 @@ describe("an update's candidate", () => {
     expect([builder.id, builder.agent(), builder.host_name(null)]).toEqual(["host-deploy", null, "host"]);
   });
 });
+
+describe("fleet advancement on events", () => {
+  it("calls advance_fleet as soon as a deployment's job ends", async () => {
+    const harness = make_deployment({ flake: "github:owner/config" });
+    const poller = new Poller([harness.deployment], null);
+    let advanced = 0;
+    const events = new Events({
+      store: harness.store, poller, deployments: () => [harness.deployment], caches: () => [], flakes: () => [], hosts: () => [], server_name: "host",
+      advance_fleet: () => {
+        advanced++;
+      },
+    });
+    const stop = events.start();
+    try {
+      const job_id = harness.store.create_job({ deployment_id: harness.deployment.id, kind: "build", command: "{}", agent: null, run_id: null, trigger: "manual", started_epoch: 100 });
+      harness.store.finish_job(job_id, "succeeded", 0, null, 101);
+      await poller.refresh(harness.deployment);
+      expect(advanced).toBeGreaterThanOrEqual(1);
+    } finally {
+      stop();
+    }
+  });
+});

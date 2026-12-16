@@ -334,8 +334,16 @@ export class Fleet {
 
   // ── Advancing ────────────────────────────────────────────────────────────
 
+  private advancing = false;
+
   start_timer(): void {
-    this.timer = setInterval(() => void this.advance(), advance_interval_in_milliseconds);
+    this.timer = setInterval(() => {
+      if (this.advancing) return;
+      this.advancing = true;
+      void this.advance().catch(() => {}).finally(() => {
+        this.advancing = false;
+      });
+    }, advance_interval_in_milliseconds);
     this.timer.unref();
   }
 

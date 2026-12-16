@@ -267,6 +267,8 @@ export async function nix_services(
     store, poller, deployments: () => deployments, caches: () => caches, flakes: () => flakes, hosts: () => hosts.values(), server_name,
     // A later fleet stage's automatic switch is judged again as soon as an earlier stage it waits on moves.
     later_stages: (deployment) => fleet.later_stages(deployment),
+    // A running fleet run advances as soon as any deployment's job finishes, rather than waiting for Fleet's timer.
+    advance_fleet: () => void fleet.advance().catch(() => {}),
   });
   const stop_events = events.start();
   const on_connect = (status: { host: string }) => events.agent_connected(status.host);

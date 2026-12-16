@@ -235,6 +235,30 @@ describe("/api/webhook", () => {
     expect((await app.inject({ method: "GET", url: "/api/deployments" })).statusCode).toBe(401);
   });
 
+  it("triggers evaluations and flake reads on a merged pull_request event, ignoring unmerged ones", () => {
+    const harness = make_deployment({ flake: "github:owner/config" });
+    const flake = new Flake(flake_settings({ id: "config", url: "github:owner/config" }), { store: harness.store, agents: new AgentPool("host", harness.agent) });
+    const evaluated: string[] = [];
+    const read: string[] = [];
+    const webhook = new Webhook({
+      secret, debounce_in_seconds: 0, store: harness.store,
+      deployments: new Map([[harness.deployment.id, harness.deployment]]), evaluate: (deployment) => evaluated.push(deployment.id),
+      flakes: new Map([[flake.id, flake]]), read: (each) => read.push(each.id),
+    });
+
+    const opened = JSON.stringify({ action: "opened", pull_request: { merged: false, base: { ref: "main" } }, repository: { html_url: "https://github.com/owner/config", default_branch: "main" } });
+    const closed_unmerged = JSON.stringify({ action: "closed", pull_request: { merged: false, base: { ref: "main" } }, repository: { html_url: "https://github.com/owner/config", default_branch: "main" } });
+    const merged = JSON.stringify({ action: "closed", pull_request: { merged: true, base: { ref: "main" } }, repository: { html_url: "https://github.com/owner/config", default_branch: "main" } });
+
+    expect(webhook.receive("127.0.0.1", { "x-github-event": "pull_request", "x-hub-signature-256": sign(opened) }, Buffer.from(opened))).toEqual({ status: 202, body: { message: "Not a merged pull request", matched: [] } });
+    expect(webhook.receive("127.0.0.1", { "x-github-event": "pull_request", "x-hub-signature-256": sign(closed_unmerged) }, Buffer.from(closed_unmerged))).toEqual({ status: 202, body: { message: "Not a merged pull request", matched: [] } });
+    const answer = webhook.receive("127.0.0.1", { "x-github-event": "pull_request", "x-hub-signature-256": sign(merged) }, Buffer.from(merged));
+    expect(answer.status).toBe(202);
+    expect(answer.body.matched).toEqual(["host-deploy"]);
+    expect(evaluated).toEqual(["host-deploy"]);
+    expect(read).toEqual(["config"]);
+  });
+
   it("is not there without a secret", async () => {
     const harness = make_deployment();
     app = await build_app({ serve_web: false, logger: false, accounts: new Map([["admin", hash_password("unused")]]), store: harness.store, poller: new Poller([harness.deployment]) });
