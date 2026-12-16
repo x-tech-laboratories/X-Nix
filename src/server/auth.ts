@@ -26,7 +26,7 @@ const admin_routes = new Set([
 const download_shapes = [/^\/api\/builds\/[^/]+\/products\/[^/]+\/?$/, /^\/api\/provisioning\/media\/[^/]+\/download\/?$/];
 
 // The starts of X-Nix's own routes; every other path is the base app's.
-const own_starts = ["/api/agents", "/api/hosts", "/api/flakes", "/api/deployments", "/api/fleet", "/api/caches", "/api/provisioning", "/api/jobs", "/api/samples", "/api/builds", "/api/metrics", "/api/history", "/api/github"];
+const own_starts = ["/api/agents", "/api/hosts", "/api/flakes", "/api/rollouts", "/api/deployments", "/api/fleet", "/api/caches", "/api/provisioning", "/api/jobs", "/api/samples", "/api/builds", "/api/metrics", "/api/history", "/api/github"];
 
 const is_own = (path: string): boolean => own_starts.some((start) => path === start || path.startsWith(`${start}/`));
 

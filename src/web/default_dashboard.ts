@@ -18,6 +18,7 @@ const ready = (name: string): DashboardCard => ({ id: name, kind: "ready", name 
 
 // Each card with its width and height in cells, in reading order; a row holds twelve cells.
 const cards: [card: DashboardCard, width: number, height: number][] = [
+  [ready("rollouts"), 12, 6],
   [donut("hosts", "Hosts", hosts_set, "status"), 3, 6],
   [donut("flakes", "Flakes", flakes_set, "status"), 3, 6],
   [donut("caches", "Caches", caches_set, "status"), 3, 6],

@@ -13,6 +13,7 @@ import { Badge } from "@x-tech-laboratories/x-app/web/react/badges";
 import { api, type EventRow, type Flake, type FlakeRevisionView, type HeadWatch, type InputHead, type Job, type LockedInput, type RevisionSource, type Status } from "../api.ts";
 import { Age, use_now } from "@x-tech-laboratories/x-app/web/react/time";
 import { StatusBadge } from "../ui.tsx";
+import { RolloutTracker } from "./rollout.tsx";
 import { JobsTable, MessagesList, live, revision_label, short_revision, run_action } from "./shared.tsx";
 
 const status_tones: Record<Status, string> = { online: "good", info: "good", unavailable: "warn", warning: "warn", failed: "bad" };
@@ -228,8 +229,9 @@ export function RevisionsTable({ revisions }: { revisions: FlakeRevisionView[] }
       { label: "Seen", cell: (revision) => <Age epoch={revision.seen_epoch} />, sort: (revision) => revision.seen_epoch },
       { label: "Seen by", cell: (revision) => (revision.seen_by_job_id === null ? seen_by_words[revision.seen_by]
         : <a href={link(["jobs", String(revision.seen_by_job_id)])}>{seen_by_words[revision.seen_by]}</a>), text: (revision) => seen_by_words[revision.seen_by] },
-      { label: "Evaluations", cell: (revision) => <EvaluationCounts revision={revision} />,
-        sort: (revision) => revision.evaluations_succeeded + revision.evaluations_failed + revision.evaluations_running },
+      { label: "Rollout", cell: (revision) => (revision.rollout === undefined ? <EvaluationCounts revision={revision} />
+        : <RolloutTracker rollout={revision.rollout} compact />),
+        sort: (revision) => revision.rollout?.switched.done ?? (revision.evaluations_succeeded + revision.evaluations_failed + revision.evaluations_running) },
       { label: "Jobs", cell: (revision) => (revision.job_count === 0 ? <span className="muted">none</span>
         : <a href={link(["jobs"], { revision: String(revision.id) })}>{revision.job_count === 1 ? "1 job" : `${revision.job_count} jobs`}</a>), sort: (revision) => revision.job_count },
     ]} />

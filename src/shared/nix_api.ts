@@ -75,8 +75,16 @@ export const nix_api = route_table({
     route: "GET /api/flakes/:id/revisions",
     description:
       "Lists the revisions of one flake X-Nix has seen, newest first by their position on the branch the flake follows, with who saw each first, " +
-      "whether a force push or reset abandoned it, how many kept jobs work on it, and how many deployments evaluated it successfully, failed or are evaluating it; list_jobs with revision lists those jobs.",
+      "whether a force push or reset abandoned it, how many kept jobs work on it, how many deployments evaluated it successfully, failed or are evaluating it, " +
+      "and its rollout progress across recorded, evaluated, built, cached and switched; list_jobs with revision lists those jobs.",
     params: [flake, { name: "limit", schema: whole, optional: true }],
+  },
+  list_rollouts: {
+    route: "GET /api/rollouts",
+    description:
+      "Lists the latest revision rollout of every flake that has a recorded revision: progress across recorded, evaluated, built, cached and switched " +
+      "with counts and direct click-through targets for anything running, failed or held.",
+    params: [],
   },
   refresh_flake: { route: "POST /api/flakes/:id/refresh", description: "Reads a flake's metadata again now, and answers with the flake.", params: [flake] },
   update_flake: { route: "POST /api/flakes/:id/update", description: "Updates a flake's lock file and commits it, as its settings say.", params: [flake] },
