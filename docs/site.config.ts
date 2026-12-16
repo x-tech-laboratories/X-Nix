@@ -1,5 +1,5 @@
-// The X-Nix documentation site, built with the X-Libs site framework and published on GitHub Pages.
-import { define_site } from "@x-tech-laboratories/x-libs/site/model";
+// The X-Nix documentation site, built with the X-App site framework and published on GitHub Pages.
+import { define_site } from "@x-tech-laboratories/x-app/site/model";
 
 export default define_site({
   title: "X-Nix",

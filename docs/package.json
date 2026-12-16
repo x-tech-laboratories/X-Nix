@@ -4,16 +4,16 @@
   "type": "module",
   "license": "GPL-3.0-or-later",
   "scripts": {
-    "dev": "x-libs-site dev",
-    "build": "x-libs-site build",
-    "preview": "x-libs-site preview"
+    "dev": "x-app-site dev",
+    "build": "x-app-site build",
+    "preview": "x-app-site preview"
   },
   "dependencies": {
     "@fontsource/noto-sans": "^5.3.1",
     "@mdx-js/rollup": "^3.1.1",
     "@shikijs/rehype": "^4.6.1",
-    "@x-tech-laboratories/halon": "^0.24.0",
-    "@x-tech-laboratories/x-libs": "^0.56.0",
+    "@x-tech-laboratories/halon": "^0.50.7",
+    "@x-tech-laboratories/x-app": "^0.198.0",
     "pagefind": "^1.6.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
