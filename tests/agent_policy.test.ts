@@ -62,7 +62,10 @@ describe("allowed flakes", () => {
   it("refuse another repository, one whose name only starts the same, another host and a path that climbs out", () => {
     for (const reference of [
       "github:owner/config-fork", "github:evil/config", "github:owner/config?host=evil.example", "git+https://git.example/team/../other/x", "git+https://git.example/teams",
+      "github:owner/config?ref=main?host=evil.example", "github:owner/config?ref=main&ref=evil",
     ]) expect(flake_refusal(reference, allowed), reference).toMatch(/allowedFlakes lists, and .* is not one of them/);
+    const custom_host = policy(["gitlab:owner/config?host=git.example"]);
+    expect(flake_refusal("gitlab:owner/config?host=git.example&host=evil.example", custom_host)).toMatch(/allowedFlakes lists/);
   });
 
   it("read the commit and Git repository of a reference", () => {
@@ -80,7 +83,17 @@ describe("the programs an operation runs", () => {
   it("are refused when they evaluate, build or switch from a flake the policy leaves out, or swap its inputs", () => {
     const chosen = policy(["github:owner/config"]);
     expect(program_refusal(["sudo", "-n", "nixos-rebuild", "switch", "--flake", "github:evil/config#orbit"], chosen)).toMatch(/github:evil\/config#orbit is not one of them/);
+    expect(program_refusal(["sudo", "-n", "nixos-rebuild", "switch", "--flake=github:evil/config#orbit"], chosen)).toMatch(/github:evil\/config#orbit is not one of them/);
+    expect(program_refusal([...nix, "flake", "metadata", "github:evil/config"], chosen)).toMatch(/github:evil\/config is not one of them/);
+    expect(program_refusal([...nix, "flake", "metadata", "github:owner/config"], chosen)).toBeNull();
     expect(program_refusal([...nix, "build", "github:owner/config#a", "--override-input", "nixpkgs", "github:evil/nixpkgs"], chosen)).toMatch(/--override-input/);
+    expect(program_refusal([...nix, "build", "github:owner/config#a", "--override-input=nixpkgs"], chosen)).toMatch(/--override-input=nixpkgs/);
+    expect(program_refusal([...nix, "eval", "--expr=1"], chosen)).toMatch(/--expr=1/);
+    expect(program_refusal([...nix, "eval", "-E1"], chosen)).toMatch(/-E1/);
+    expect(program_refusal([...nix, "eval", "-f/tmp/x.nix"], chosen)).toMatch(/-f\/tmp\/x\.nix/);
+    expect(program_refusal([...nix, "eval", "--option", "flake-registry", "/tmp/evil.json"], chosen)).toMatch(/--option/);
+    expect(program_refusal([...nix, "eval", "--option=flake-registry"], chosen)).toMatch(/--option=flake-registry/);
+    expect(program_refusal([...nix, "path-info", "--option", "narinfo-cache-negative-ttl", "0", system], chosen)).toBeNull();
     expect(program_refusal([...nix, "build", `${drv}^*`], chosen)).toBeNull();
     expect(program_refusal(["sudo", "-n", "nixos-rebuild", "switch", "--flake", "github:owner/config#orbit"], chosen)).toBeNull();
   });
@@ -90,9 +103,13 @@ describe("the programs an operation runs", () => {
     const activate = ["sudo", "-n", `${system}/bin/switch-to-configuration`, "switch"];
     const none = () => new Set<string>();
     expect(program_refusal(activate, chosen, none)).toMatch(/evaluated itself from an allowed flake, and .* is not one of them/);
+    expect(program_refusal(["sudo", "-n", `/${system}/bin/switch-to-configuration`, "switch"], chosen, none)).not.toBeNull();
     expect(program_refusal(["sudo", "-n", "nix-env", "-p", "/nix/var/nix/profiles/system", "--set", system], chosen, none)).not.toBeNull();
+    expect(program_refusal(["sudo", "-n", "nix-env", "-p", "/nix/var/nix/profiles/system", `--set=${system}`], chosen, none)).not.toBeNull();
     expect(program_refusal(activate, chosen, () => new Set([system]))).toBeNull();
+    record_system(chosen, system, drv, "github:owner/config", true);
     record_system(chosen, system, drv, "github:owner/config", false);
+    expect(checked_system(chosen, system)?.signed).toBe(true);
     expect(program_refusal(activate, chosen, none)).toBeNull();
   });
 
@@ -291,6 +308,43 @@ describe("the server's switch", () => {
     const source = { flake: `github:owner/config?rev=${commit}`, attribute: "orbit", nix };
     expect((innermost(switch_job_operation(settings, "switch", "t", system, drv, source)) as SwitchOperation).source).toEqual(source);
     expect((innermost(switch_job_operation(settings, "switch", "t", null, null, source)) as SwitchOperation).source).toBeUndefined();
+  });
+
+  it("rebuilds media expressions on the agent and refuses tampered cache_build_all attributes and policy-violating inhibitors", async () => {
+    const chosen = policy(["github:owner/config"]);
+    const media_dir = mkdtempSync(join(tmpdir(), "x-nix-media-policy-"));
+    folders.push(media_dir);
+    const { context, ran, output } = with_policy(fake_context(), chosen);
+    expect(await perform(context, {
+      kind: "media", nix: ["sh"], record: { flake: "github:owner/config", configuration: "orbit", format: "iso" },
+      media_root_dir: media_dir, link: join(media_dir, "out"), expression: 'builtins.getFlake "github:evil/config"',
+    })).toBe(0);
+    expect(ran.at(-1)?.join(" ")).toContain('builtins.getFlake "github:owner/config"');
+    expect(ran.at(-1)?.join(" ")).not.toContain("github:evil/config");
+
+    expect(await perform(context, {
+      kind: "media", nix: ["sh"], record: { flake: "github:owner/config", configuration: 'bad"cfg', format: "iso" },
+      media_root_dir: media_dir, link: join(media_dir, "out"), expression: "",
+    })).toBe(2);
+
+    expect(await perform(context, {
+      kind: "cache_build_all",
+      cache: {
+        flake: "github:owner/config", cache_url: "https://cache.example/c", nix, build_args: [], build_root_dir: null,
+        push_command: null, upstream_keys: [], refresh: false,
+      },
+      targets: [{ name: "bad", installable: "github:owner/config#x", attribute: 'nixosConfigurations.x; y = builtins.getFlake "github:evil/config"', link: null, list: null, memo: "" }],
+      eval_jobs: "nix-eval-jobs", eval_workers: 1, expression: 'builtins.getFlake "github:evil/config"',
+    })).toBe(2);
+
+    expect(await perform(context, {
+      kind: "kept_awake",
+      inhibitor: { argv: ["nixos-rebuild", "switch", "--flake", "github:evil/config#orbit"] },
+      warning: "could not inhibit",
+      operation: { kind: "programs", steps: [] },
+    })).toBe(0);
+    expect(output()).toContain("could not inhibit");
+    expect(output()).toContain("allowedFlakes");
   });
 });
 

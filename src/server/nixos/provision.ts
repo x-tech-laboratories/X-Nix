@@ -12,9 +12,9 @@
 
 import type { ProvisioningSettings } from "../config.ts";
 import { repository_of, without_trailing_slashes } from "./flake.ts";
-import { accepted_prefix, hardware_mark, innermost, media_mark, nix_string, operation_of, type InstallOperation, type MediaOperation } from "../../shared/operations.ts";
+import { accepted_prefix, hardware_mark, innermost, media_expression, media_mark, nix_string, operation_of, type InstallOperation, type MediaOperation } from "../../shared/operations.ts";
 
-export { hardware_mark, media_mark, missing_tool_exit_code, nix_string } from "../../shared/operations.ts";
+export { hardware_mark, media_expression, media_mark, missing_tool_exit_code, nix_string } from "../../shared/operations.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
 
@@ -104,9 +104,11 @@ export function source_refusal(flake: string, configuration: string, configured:
   if (!configuration_pattern.test(configuration)) return "Name the nixosConfigurations attribute with letters, digits, _, . and -";
   if (configured.includes(flake) || allowed.includes(flake)) return null;
   const query = flake.includes("?") ? flake.slice(flake.indexOf("?") + 1) : "";
-  const unknown = [...new URLSearchParams(query).keys()].find((key) => !flake_query_keys.has(key));
-  if (flake.split("?").length > 2 || unknown !== undefined || flake.includes("..")) {
-    return `The flake may only carry ${[...flake_query_keys].join(", ")} in its query, and no ..`;
+  const keys = [...new URLSearchParams(query).keys()];
+  const unknown = keys.find((key) => !flake_query_keys.has(key));
+  const duplicate = new Set(keys).size !== keys.length;
+  if (flake.split("?").length > 2 || unknown !== undefined || duplicate || flake.includes("..")) {
+    return `The flake may only carry ${[...flake_query_keys].join(", ")} in its query once each, and no ..`;
   }
   const key = flake_key(flake);
   if (configured.some((entry) => flake_key(entry) === key)) return null;
@@ -202,32 +204,6 @@ export function agent_snippet(host: string, agent_key_path: string, agent_url: s
 
 function nix_attribute(name: string): string {
   return /^[A-Za-z_][A-Za-z0-9_'-]*$/.test(name) ? name : nix_string(name);
-}
-
-// The Nix expression for one medium: the configuration's own build when it has one, else it extended with the installer.
-export function media_expression(flake: string, configuration: string, format: MediaFormat): string {
-  const lines = [
-    "let",
-    `  system = (builtins.getFlake ${nix_string(flake)}).nixosConfigurations.${nix_string(configuration)};`,
-    "  own = system.config.system.build;",
-    "  with_module = path: system.extendModules { modules = [ ({ modulesPath, ... }: { imports = [ (modulesPath + path) ]; }) ]; };",
-    '  netboot = if own ? netbootRamdisk then system else with_module "/installer/netboot/netboot-minimal.nix";',
-    "  parts = netboot.config.system.build;",
-    "  kernel_file = netboot.config.system.boot.loader.kernelFile;",
-    "in",
-  ];
-  if (format === "iso") {
-    lines.push('if own ? isoImage then own.isoImage else (with_module "/installer/cd-dvd/installation-cd-minimal.nix").config.system.build.isoImage');
-  } else if (format === "netboot") {
-    lines.push('system.pkgs.linkFarm "netboot" [',
-      '  { name = kernel_file; path = "${parts.kernel}/${kernel_file}"; }',
-      '  { name = "initrd"; path = "${parts.netbootRamdisk}/initrd"; }',
-      '  { name = "netboot.ipxe"; path = "${parts.netbootIpxeScript}/netboot.ipxe"; }',
-      "]");
-  } else {
-    lines.push("if own ? kexecTarball then own.kexecTarball else if own ? kexec_tarball then own.kexec_tarball else parts.kexecTarball or parts.kexecTree");
-  }
-  return lines.join("\n");
 }
 
 // Builds the medium with a link in the media folder that roots it, then prints the store path the link points to.

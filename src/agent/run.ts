@@ -20,6 +20,8 @@ export interface RunOptions {
   // The host's policy the operation must keep to, read from the module's file unless given; null for the agent's own
   // operations, such as pull mode's, which check what they switch to themselves.
   policy?: Policy | null;
+  // Overrides /nix/store for product read operations; tests only.
+  store_dir?: string;
 }
 
 export async function run_operation(operation: Operation, options: RunOptions): Promise<RunResult> {
@@ -33,7 +35,7 @@ export async function run_operation(operation: Operation, options: RunOptions): 
   }, options.timeout_in_seconds * 1000);
   const context: Context = {
     out, err, signal: controller.signal, own_groups: true, log: false, stdin: options.stdin ?? null, program: options.program ?? spawn_program,
-    marker_token: marker_token_of(operation),
+    marker_token: marker_token_of(operation), store_dir: options.store_dir,
   };
   let exit_code: number;
   try {

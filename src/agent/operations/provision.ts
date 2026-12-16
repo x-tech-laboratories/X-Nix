@@ -11,9 +11,10 @@
 
 import { accessSync, chmodSync, constants, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
-import { hardware_mark, media_mark, missing_tool_exit_code, type InstallOperation, type MediaOperation } from "../../shared/operations.ts";
+import { media_formats, type MediaFormat } from "../../shared/action_ids.ts";
+import { hardware_mark, media_expression, media_mark, missing_tool_exit_code, type InstallOperation, type MediaOperation } from "../../shared/operations.ts";
 import { marker, on_path, type Context } from "../programs.ts";
 import { read_text, real } from "./reads.ts";
 
@@ -73,11 +74,16 @@ export async function install(context: Context, operation: InstallOperation): Pr
       "--ssh-port", String(record.port), "-i", operation.ssh_key,
     ];
     if (operation.agent_key_path !== null) {
+      const segments = operation.agent_key_path.split("/");
+      if (!/^(\/[A-Za-z0-9._-]+){2,}$/.test(operation.agent_key_path) || segments.includes("..") || segments.includes(".")) {
+        say("The agent key path must be an absolute path below a folder, with no . or ..");
+        return 2;
+      }
       // The copied folder becomes the new system's root, so it and every folder in it keep the modes those folders need.
       const extra = join(scratch, "extra");
       make_folder(extra, 0o755);
       for (const folder of key_folders(operation.agent_key_path)) make_folder(join(extra, folder.path), folder.mode);
-      const key_file = join(extra, operation.agent_key_path.replace(/^\/+/, ""));
+      const key_file = resolve(extra, operation.agent_key_path.replace(/^\/+/, ""));
       writeFileSync(key_file, context.stdin ?? "", { mode: 0o600 });
       if (statSync(key_file).size === 0) {
         say("The new host's agent key did not arrive");
@@ -134,16 +140,25 @@ function make_folder(path: string, mode: number): void {
 
 // ── Media ────────────────────────────────────────────────────────────────────
 
+const configuration_pattern = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+
 // Builds the medium with a link in the media folder that roots it, then prints the store path the link points to.
 export async function media(context: Context, operation: MediaOperation): Promise<number> {
+  const { flake, configuration, format } = operation.record;
+  if (!configuration_pattern.test(configuration) || !(media_formats as readonly string[]).includes(format)) {
+    context.err.write(`Invalid media configuration or format: ${configuration} (${format})\n`);
+    return 2;
+  }
   const [nix = "nix"] = operation.nix;
   if ((await on_path(nix)) === null) {
     context.out.write(`${nix} is not on this host's PATH\n`);
     return missing_tool_exit_code;
   }
   mkdirSync(operation.media_root_dir, { recursive: true });
+  // Build the Nix expression on the agent from validated fields rather than trusting a server-supplied expression.
+  const expression = media_expression(flake, configuration, format as MediaFormat);
   // A flake named by path or branch is not locked, which getFlake only reads when impure.
-  const argv = [...operation.nix, "build", "--impure", "--print-build-logs", "--out-link", operation.link, "--expr", operation.expression];
+  const argv = [...operation.nix, "build", "--impure", "--print-build-logs", "--out-link", operation.link, "--expr", expression];
   const built = await context.program(context, argv, { echo: true });
   if (built.exit_code !== 0) return built.exit_code;
   context.out.write(`${marker(context, media_mark)} ${real(operation.link) ?? ""}\n`);

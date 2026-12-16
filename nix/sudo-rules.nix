@@ -51,6 +51,16 @@ let
     command: regex: fallback:
     if exact && builtins.stringLength regex <= 1024 then "${command} ${regex}" else "${command} ${fallback}";
 
+  # A regular expression rule that must never silently widen to a wildcard (e.g. systemd-run, where `*` would allow `--uid=0`).
+  exact_only =
+    command: regex:
+    if !exact then
+      throw "x-nix sudo rule for ${command} requires sudo >= 1.9.10 regex matching; disable sudoAllow.runUnits or upgrade sudo"
+    else if builtins.stringLength regex > 1024 then
+      throw "x-nix sudo rule for ${command} exceeds sudo's 1024-character regex limit (${toString (builtins.stringLength regex)} chars); shorten runUnits.properties or state_directory"
+    else
+      "${command} ${regex}";
+
   # sudo reads `#` in a rule as the start of a comment, so it is escaped.
   sudoers_escape = builtins.replaceStrings [ "#" ] [ "\\#" ];
 
@@ -136,9 +146,9 @@ let
     ++ lib.optional allow.cacheSwitch (
       either "${system_bin}/nix-env" patterns.set_system_profile "-p ${system_profile} --set /nix/store/*"
     )
-    # A checked update of a local checkout copies the lock it checked over the checkout's own.
+    # A checked update of a local checkout copies the lock it checked over the checkout's own without following a destination symlink.
     ++ lib.optional allow.flakeUpdates (
-      either "${system_bin}/cp" patterns.copy_checked_lock "-T *x-nix-update-*/flake.lock */flake.lock"
+      either "${system_bin}/cp" patterns.copy_checked_lock "--remove-destination -T *x-nix-update-*/flake.lock */flake.lock"
     )
     # close_nix_lock_holders stops what holds the Nix store database open while an activation waits for it.
     ++ lib.optionals allow.lockHolders [
@@ -148,8 +158,8 @@ let
     # Long runs, each a transient unit of its own running the agent's runner as the agent's user, and stopping one; and
     # a guarded switch's watchdog in a unit of its own.
     ++ lib.optionals (allow.runUnits or false) [
-      (either "${system_bin}/systemd-run" start_run_unit "--unit\\=x-nix-run-* *")
-      (either "${system_bin}/systemd-run" start_watchdog_unit "--unit\\=x-nix-watchdog-* *")
+      (exact_only "${system_bin}/systemd-run" start_run_unit)
+      (exact_only "${system_bin}/systemd-run" start_watchdog_unit)
       (either "${system_bin}/systemctl" patterns.stop_run_unit "stop x-nix-run-*")
     ]
     # Force starting a job pauses the host's other runs: their units frozen, and the Nix daemon's processes working for

@@ -1,7 +1,7 @@
 {
   "set_system_profile": "^-p /nix/var/nix/profiles/system --set /nix/store/[0-9a-z]{32}-nixos-system-[^ /]+$",
   "switch_generation": "^-p /nix/var/nix/profiles/system --switch-generation [1-9][0-9]*$",
-  "copy_checked_lock": "^-T /[^ ]*/x-nix-update-[A-Za-z0-9]{6}/flake\\.lock /(.*/)?flake\\.lock$",
+  "copy_checked_lock": "^--remove-destination -T /[^ ]*/x-nix-update-[A-Za-z0-9]{6}/flake\\.lock /(.*/)?flake\\.lock$",
   "kill_term": "^-TERM( ([2-9]|[1-9][0-9]+))+$",
   "kill_kill": "^-KILL( ([2-9]|[1-9][0-9]+))+$",
   "kill_stop": "^-STOP( ([2-9]|[1-9][0-9]+))+$",
@@ -12,6 +12,6 @@
   "start_run_unit": "^--unit=x-nix-run-[A-Za-z0-9_-][A-Za-z0-9._-]*\\.service --quiet --collect --uid=@uid@ --gid=@gid@ --working-directory=@runs@/[A-Za-z0-9_-][A-Za-z0-9._-]*( --slice=[A-Za-z0-9_.@-]+\\.slice)?( --property (ExitType=cgroup|TimeoutStopSec=[0-9]+ms|EnvironmentFile=@runs@/[A-Za-z0-9_-][A-Za-z0-9._-]*/environment|StandardInput=file:@runs@/[A-Za-z0-9_-][A-Za-z0-9._-]*/stdin@properties@))* -- /nix/store/[0-9a-z]{32}-[^ /]+/bin/node /nix/store/[0-9a-z]{32}-[^ /]+/lib/x-nix-agent/src/agent/runner\\.ts @runs@/[A-Za-z0-9_-][A-Za-z0-9._-]*$",
   "start_watchdog_unit": "^--unit=x-nix-watchdog-[a-f0-9]+\\.service --quiet --collect --uid=@uid@ --gid=@gid@ --working-directory=@switches@/x-nix-switch-[a-f0-9]+ --property EnvironmentFile=@switches@/x-nix-switch-[a-f0-9]+/environment --property StandardOutput=append:@switches@/x-nix-switch-[a-f0-9]+/log --property StandardError=append:@switches@/x-nix-switch-[a-f0-9]+/log -- /nix/store/[0-9a-z]{32}-[^ /]+/bin/node /nix/store/[0-9a-z]{32}-[^ /]+/lib/x-nix-agent/src/agent/watchdog\\.ts @switches@/x-nix-switch-[a-f0-9]+$",
   "set_oneshot_entry": "^set-oneshot [^ -][^ ]*( [^ -][^ ]*)*$",
-  "grub_reboot_entry": "^[^-]([^-]|-[^-])*-?$",
+  "grub_reboot_entry": "^[^ -][^ ]*( (-|[^ -][^ ]*))*$",
   "efi_boot_next": "^--bootnext [0-9A-Fa-f]{4}$"
 }

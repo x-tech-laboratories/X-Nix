@@ -19,13 +19,16 @@ const read_files = new Map<string, Set<string>>();
 // The `sudoAllow` group a command run under `sudo -n` needs, or null for one whose rule every host has.
 export function sudo_group(argv: Argv): string | null {
   if (argv[0] !== "sudo" || argv[1] !== "-n") return null;
-  const [program = "", ...args] = argv.slice(2);
+  let start = 2;
+  while (start < argv.length && argv[start]!.startsWith("--preserve-env=")) start += 1;
+  const [program = "", ...args] = argv.slice(start);
   const name = program.split("/").pop() ?? "";
   if (program === "/bin/sh") return "postSwitch";
   if (name === "ssh") return "targetHost";
   if ((name === "bootctl" && args[0] === "set-oneshot") || name === "grub-reboot" || name === "grub2-reboot" || name === "efibootmgr") return "bootEntries";
   if (name === "kill" && (args[0] === "-STOP" || args[0] === "-CONT")) return "freezeRuns";
   if (name === "systemctl" && (args[0] === "freeze" || args[0] === "thaw")) return "freezeRuns";
+  if (name === "systemd-run" || (name === "systemctl" && args[0] === "stop" && (args[1] ?? "").startsWith("x-nix-run-"))) return "runUnits";
   if (name === "kill") return "lockHolders";
   if ((name === "nix" && args.includes("flake") && args.includes("update")) || name === "cp") return "flakeUpdates";
   if (name === "nix-env" && args.includes("--set")) return "cacheSwitch";

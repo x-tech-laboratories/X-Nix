@@ -386,7 +386,7 @@ describe("the update", () => {
     const [update = [], check] = passing.ran;
     const new_lock = update[update.indexOf("--output-lock-file") + 1];
     expect(check).toEqual([...nix, "eval", "--raw", "--no-write-lock-file", "--reference-lock-file", new_lock, `${checkout}#${attributes[0]}.drvPath`]);
-    expect(passing.ran.at(-1)).toEqual(["cp", "-T", new_lock, `${checkout}/flake.lock`]);
+    expect(passing.ran.at(-1)).toEqual(["cp", "--remove-destination", "-T", new_lock, `${checkout}/flake.lock`]);
     rmSync(checkout, { recursive: true });
   });
 

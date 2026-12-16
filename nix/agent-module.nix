@@ -407,6 +407,15 @@ in
       ++ lib.optional (cfg.serverPublicKeys == [ ] && !dials_loopback) (
         "services.x-nix-agent.serverPublicKeys is empty, so the agent tells the server only by its TLS certificate; "
         + "set it to the public line of the server's services.x-nix.serverKeyFile, which the Provision page shows."
+      )
+      ++ lib.optional (
+        cfg.sudoRules
+        && cfg.sudoAllow.runUnits
+        && (config.users.users.x-nix-agent.uid == null || config.users.groups.x-nix-agent.gid == null)
+      ) (
+        "services.x-nix-agent.sudoAllow.runUnits is enabled without fixed users.users.x-nix-agent.uid and "
+        + "users.groups.x-nix-agent.gid, so the systemd-run sudo rule accepts any non-root UID/GID; set fixed "
+        + "uid and gid to pin transient run units strictly to x-nix-agent."
       );
 
     users = runtime.users {

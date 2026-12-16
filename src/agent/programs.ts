@@ -44,6 +44,8 @@ export interface Context {
   // The host's limits on the flakes and systems the server's operations may use; absent for the agent's own, such as
   // pull mode's, and for the server's built-in agent.
   policy?: Policy;
+  // The Nix store directory read operations stay inside; defaults to /nix/store, overridden only by tests.
+  store_dir?: string;
 }
 
 // ── Running ──────────────────────────────────────────────────────────────────

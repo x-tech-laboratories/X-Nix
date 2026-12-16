@@ -14,9 +14,9 @@ import { Store } from "../src/server/store.ts";
 import type { Operation } from "../src/shared/operations.ts";
 import { FakeAgent, make_deployment, result, target_closure } from "./fake_agent.ts";
 
-// Performs an operation here, as the agent would.
-function run(operation: Operation) {
-  return run_operation(operation, { timeout_in_seconds: 10 });
+// Performs an operation here, as the agent would, with tmpdir standing in for /nix/store.
+function run(operation: Operation, store_dir: string | undefined = tmpdir()) {
+  return run_operation(operation, { timeout_in_seconds: 10, store_dir });
 }
 
 // A folder standing in for a built store path, holding an ISO product, a folder product and one outside it.
@@ -33,7 +33,7 @@ function fake_build(): string {
 
 // An agent that performs every operation on this machine.
 const local_agent: Agent = {
-  run: (operation, options) => run_operation(operation, options),
+  run: (operation, options) => run_operation(operation, { ...options, store_dir: tmpdir() }),
   start: async () => { throw new Error("not used"); },
   poll: async () => { throw new Error("not used"); },
   stop: async () => { throw new Error("not used"); },
@@ -83,6 +83,19 @@ describe("products", () => {
     for await (const chunk of product_stream(local_agent, join(folder, "big"), big.length)) chunks.push(chunk as Buffer);
     expect(chunks).toHaveLength(2);
     expect(Buffer.concat(chunks).equals(big)).toBe(true);
+  });
+
+  it("refuse non-store paths and invalid piece offsets or lengths on the agent", async () => {
+    const out = fake_build();
+    expect((await run(products_operation("/etc"), undefined)).exit_code).toBe(3);
+    expect((await run(locate_operation("/etc", "/etc/hostname"), undefined)).exit_code).toBe(3);
+    expect((await run(locate_operation(join(out, "missing"), `${out}/iso/nixos.iso`))).exit_code).toBe(2);
+    expect((await run({ kind: "piece", path: "/etc/hostname", offset: 0, length: 16 }, undefined)).exit_code).toBe(3);
+    expect((await run({ kind: "piece", path: join(out, "missing"), offset: 0, length: 16 })).exit_code).toBe(2);
+    expect((await run({ kind: "piece", path: `${out}/iso`, offset: 0, length: 16 })).exit_code).toBe(4);
+    expect((await run({ kind: "piece", path: `${out}/iso/nixos.iso`, offset: 0, length: 0 })).exit_code).toBe(5);
+    expect((await run({ kind: "piece", path: `${out}/iso/nixos.iso`, offset: 0, length: 32 * 1024 * 1024 })).exit_code).toBe(5);
+    expect((await run({ kind: "piece", path: `${out}/iso/nixos.iso`, offset: -1, length: 16 })).exit_code).toBe(5);
   });
 });
 

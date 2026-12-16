@@ -79,9 +79,12 @@ export function unit_environment(environment: Record<string, string | undefined>
   );
 }
 
-// An environment file systemd reads as written: every value quoted, with nothing in it expanded.
+// An environment file systemd reads as written: every value quoted, with nothing in it expanded or breaking lines.
 export function environment_text(environment: Record<string, string>): string {
-  return Object.entries(environment).map(([key, value]) => `${key}="${value.replace(/[\\"$`]/g, (character) => `\\${character}`)}"\n`).join("");
+  return Object.entries(environment)
+    .filter(([key]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key))
+    .map(([key, value]) => `${key}="${value.replace(/[\\"$`]/g, (character) => `\\${character}`).replace(/\r/g, "\\r").replace(/\n/g, "\\n")}"\n`)
+    .join("");
 }
 
 // Whether this agent runs its long runs as transient units, as its module sets by default.

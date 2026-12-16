@@ -681,7 +681,7 @@ export async function local_update(context: Context, operation: LocalUpdateOpera
       context.out.write("The lock was left as it was\n");
       return 1;
     }
-    const copied = await context.program(context, [...(operation.sudo ? ["sudo", "-n"] : []), "cp", "-T", new_lock, lock], { echo: true });
+    const copied = await context.program(context, [...(operation.sudo ? ["sudo", "-n"] : []), "cp", "--remove-destination", "-T", new_lock, lock], { echo: true });
     if (copied.exit_code !== 0) return copied.exit_code;
     context.out.write(`Wrote ${lock}\n`);
     return 0;

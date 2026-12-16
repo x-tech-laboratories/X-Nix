@@ -8,7 +8,7 @@ import { timed_out_exit_code, type GithubTokenOperation, type KeptAwakeOperation
 import { send_magic_packet } from "@x-tech-laboratories/x-app-agent/wake";
 import { declares_unit, start_host_unit } from "../host_commands.ts";
 import { run_steps, step_argv, type Context } from "../programs.ts";
-import { checks_programs, is_active, operation_refusal, policy_refused_exit_code } from "../policy.ts";
+import { checks_programs, is_active, operation_refusal, policy_refused_exit_code, program_refusal } from "../policy.ts";
 import { sudo_refusal } from "../sudo_groups.ts";
 import { boot_probe } from "./boot.ts";
 import { cache_build, cache_build_all, cache_check, cache_push } from "./cache.ts";
@@ -91,8 +91,8 @@ async function kept_awake(context: Context, operation: KeptAwakeOperation): Prom
     if (!ended) context.out.write(`${operation.warning}\n`);
     ended = true;
   };
-  // An inhibitor this host's sudo rules leave out is not tried, and the warning names the option that allows it.
-  const refusal = sudo_refusal(argv);
+  // An inhibitor this host's sudo rules or agent policy leave out is not tried.
+  const refusal = sudo_refusal(argv) ?? (context.policy === undefined ? null : program_refusal(argv, context.policy));
   if (refusal !== null) {
     warn();
     context.out.write(`${refusal}\n`);
