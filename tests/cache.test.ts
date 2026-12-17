@@ -773,6 +773,30 @@ describe("pushing what the cache lacks", () => {
     expect(harness.store.cache_entry("fleet", beta)).toMatchObject({ state: "present", attempts: 0, job_id: push.id });
   });
 
+  it("backs off after a failed push even when its report says what the cache lacks", async () => {
+    const harness = make_cache({ push_command: "attic push fleet" });
+    await check(harness, partly_pushed);
+    harness.agent.end(harness.agent.last_run("cache_push")!, built("Beta", beta, 3, ["/nix/store/dddd-dep"]), 1);
+    await harness.cache.cycle();
+    expect(harness.store.cache_entry("fleet", beta)).toMatchObject({ state: "failed", attempts: 1 });
+    expect(harness.cache.running_job()).toBeNull();
+    expect(harness.store.jobs({ kind: "push" })).toHaveLength(1);
+  });
+
+  it("forgets the build of a path a push finds gone from its host's store, so it does not push it again", async () => {
+    const harness = make_cache({ push_command: "attic push fleet" });
+    await check(harness, partly_pushed);
+    const gone = line("Beta", "target", beta) + line("Beta", "built", 0) + line("Beta", "own", 1) + line("Beta", "missing", beta);
+    harness.agent.end(harness.agent.last_run("cache_push")!, gone, 1);
+    await harness.cache.cycle();
+    expect(harness.store.system_build(beta, "host")).toBeNull();
+    expect(harness.store.cache_entry("fleet", beta)).toMatchObject({ state: "failed", attempts: 1 });
+    clock.now += 900;
+    await harness.cache.cycle();
+    expect(harness.cache.running_job()?.kind).not.toBe("push");
+    expect(harness.store.jobs({ kind: "push" })).toHaveLength(1);
+  });
+
   it("leaves alone a fully pushed cache, an unbuilt target, and a cache without push_command or with retry_push off", async () => {
     for (const [values, output] of [
       [{ push_command: "attic push fleet" }, built("Alpha", alpha, 12) + built("Beta", beta, 3) + built("kernel", kernel, 1)],

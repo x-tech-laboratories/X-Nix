@@ -1038,6 +1038,11 @@ export class Store {
       state, failed ? error : null, failed, finished_epoch, job_id);
   }
 
+  // Forgets that a host built a store path, as when its store no longer holds it; a running or failed build is kept.
+  forget_succeeded_system_build(out_path: string, builder_host: string): void {
+    this.run("DELETE FROM system_builds WHERE out_path = ? AND builder_host = ? AND state = 'succeeded'", out_path, builder_host);
+  }
+
   // Forgets a running build a job made, as when a newer revision superseded the job, so it counts as never tried.
   forget_running_system_builds(job_id: number): void {
     this.run("DELETE FROM system_builds WHERE job_id = ? AND state = 'running'", job_id);
