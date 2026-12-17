@@ -330,6 +330,13 @@ const migrations: MigrationStep[] = [
   // The one target a job acts on when its owner has several, such as the configuration a cache's Build or Push builds or
   // pushes; null for every other job.
   ["ALTER TABLE jobs ADD COLUMN target TEXT"],
+  // A job a person stopped, or newer work made stale, ends in a state of its own rather than as failed with its error
+  // saying why; the jobs kept from before are moved to theirs by that error.
+  [
+    `UPDATE jobs SET state = 'superseded' WHERE state = 'failed' AND (superseded_by_revision_id IS NOT NULL
+      OR error LIKE 'Superseded by revision %' OR error LIKE 'A % took its place before it started%')`,
+    `UPDATE jobs SET state = 'stopped' WHERE state = 'failed' AND (error LIKE 'Stopped by %' OR error LIKE '% stopped it before it started')`,
+  ],
 ];
 
 // How a guarded switch that rolled itself back, or failed to, starts its job's error, which the metrics count.
@@ -825,7 +832,7 @@ export class Store {
   // themselves back (automatic), each by whether it got the previous system back.
   rollback_totals(): { owner_id: string; how: "manual" | "automatic"; state: "succeeded" | "failed"; count: number }[] {
     return rollback_total_row.all(this.statement(`SELECT deployment_id AS owner_id, how, outcome AS state, COUNT(*) AS count FROM (
-        SELECT deployment_id, 'manual' AS how, state AS outcome FROM jobs WHERE kind = 'rollback' AND state != 'running'
+        SELECT deployment_id, 'manual' AS how, state AS outcome FROM jobs WHERE kind = 'rollback' AND state IN ('succeeded', 'failed')
         UNION ALL SELECT deployment_id, 'automatic', 'succeeded' FROM jobs WHERE kind != 'rollback' AND error LIKE ?
         UNION ALL SELECT deployment_id, 'automatic', 'failed' FROM jobs WHERE kind != 'rollback' AND error LIKE ?
       ) GROUP BY deployment_id, how, outcome ORDER BY deployment_id, how, outcome`).all(`${rolled_back_error}%`, `${rollback_failed_error}%`));

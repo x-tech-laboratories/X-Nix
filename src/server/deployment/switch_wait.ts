@@ -248,7 +248,7 @@ export function preempt_wait(d: DeploymentCore, action: ActionId, building: numb
   save_wait(d, null);
   const reason = `A ${job_noun(action)} took its place before it started${building === null ? "" : `, taking over its build #${building}`}`;
   d.store.append_output(job.id, `${reason}\n`);
-  d.store.finish_job(job.id, "failed", null, reason, d.now());
+  d.store.finish_job(job.id, "superseded", null, reason, d.now());
   d.store.add_event(d.id, d.now(), "info", `${capitalise(job_noun(job.kind))} #${job.id} ended: ${reason.toLowerCase()}`);
 }
 

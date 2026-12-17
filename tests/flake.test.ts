@@ -1009,7 +1009,7 @@ describe("an update with check_update build", () => {
     expect(agent.last_run("#web-1")?.stopped).toBe(true);
     expect(other.last_run("#tide")?.stopped).toBe(true);
     await flake.cycle();
-    expect(store.job(job_id)).toMatchObject({ state: "failed", error: "Stopped by ada: 0 of 2 Builds passed" });
+    expect(store.job(job_id)).toMatchObject({ state: "stopped", error: "Stopped by ada: 0 of 2 Builds passed" });
     expect(await flake.stop_before_start(job_id, "ada")).toBeNull();
   });
 

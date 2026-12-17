@@ -255,6 +255,24 @@ describe("an existing database", () => {
     // Opening it again runs no step twice.
     new Store(path).close();
   });
+
+  it("moves the jobs a person stopped, or newer work superseded, from failed to their own states by their errors", () => {
+    const path = old_database();
+    const ended = ["Stopped by ada", "ada stopped it before it started", "Superseded by revision fedcba987654",
+      "A test switch took its place before it started, taking over its build #4", "Exited with status 1"];
+    const database = new DatabaseSync(path);
+    for (const error of ended) {
+      database.prepare(`INSERT INTO jobs (deployment_id, kind, command, state, error, trigger, started_epoch) VALUES ('web', 'switch', '{}', 'failed', ?, 'manual', ${now})`).run(error);
+    }
+    database.close();
+    const store = new Store(path);
+    try {
+      const states = store.sql.prepare("SELECT error, state FROM jobs WHERE error IS NOT NULL ORDER BY id").all() as { error: string; state: string }[];
+      expect(states.map((row) => row.state)).toEqual(["stopped", "stopped", "superseded", "superseded", "failed"]);
+    } finally {
+      store.close();
+    }
+  });
 });
 
 describe("stored rows", () => {

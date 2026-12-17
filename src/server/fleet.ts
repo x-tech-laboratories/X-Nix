@@ -21,7 +21,6 @@ import type { AutoSwitchHold, Deployment } from "./deployment.ts";
 import { local_path, short_revision } from "./nixos/flake.ts";
 import { switch_verdict } from "./nixos/switch.ts";
 import type { Job, Store } from "./store.ts";
-import { superseded_prefix } from "./supersede.ts";
 import { command_marker_token } from "../shared/operations.ts";
 
 // ── Shapes ───────────────────────────────────────────────────────────────────
@@ -462,10 +461,11 @@ export class Fleet {
       host.message = job.progress;
       return;
     }
-    if (job.state === "failed" && run.stopped_jobs?.includes(job.id)) return this.finish_host(host, "skipped", job.error ?? "Stopped", now);
-    // A Build or a switch still building that a newer revision superseded did not fail: the host is tried again at the
+    // A job a person stopped, through the run or on its own page, did not fail: the host is skipped.
+    if (job.state === "stopped") return this.finish_host(host, "skipped", job.error ?? "Stopped", now);
+    // A Build or a switch still building that newer work superseded did not fail: the host is tried again at the
     // new revision in this run, before its stage counts as finished.
-    if (job.state === "failed" && job.error?.startsWith(superseded_prefix) === true) return this.retry_superseded(host, job, now);
+    if (job.state === "superseded") return this.retry_superseded(host, job, now);
     if (job.state === "failed") return this.finish_host(host, "failed", job.error ?? "The job failed", now);
     const outcome = run.action === "switch" ? switch_verdict(job.output, command_marker_token(job.command)).outcome : null;
     // A switch whose checks failed with nothing to roll back failed, even from an agent that still ended it well.
@@ -536,7 +536,8 @@ export class Fleet {
   private finish_run(run: FleetRun, now: number): void {
     const count = (state: FleetHostState) => run.hosts.filter((host) => host.state === state).length;
     const failed = count("failed");
-    run.state = failed > 0 ? "failed" : run.stop_requested && count("skipped") > 0 ? "stopped" : "succeeded";
+    // With no failure, a host is skipped only as a person stopped the run or its job, so the run reads as stopped.
+    run.state = failed > 0 ? "failed" : count("skipped") > 0 ? "stopped" : "succeeded";
     run.finished_epoch = now;
     run.message = [`${count("succeeded")} succeeded`, failed > 0 && `${failed} failed`, count("skipped") > 0 && `${count("skipped")} skipped`].filter(Boolean).join(", ");
     for (const host of run.hosts) {

@@ -78,7 +78,7 @@ describe("an evaluation of an older revision", () => {
     const b = place(harness.store, "b", 2);
     await harness.deployment.cycle();
 
-    expect(harness.store.job(old.id)).toMatchObject({ state: "failed", error: reason("b") });
+    expect(harness.store.job(old.id)).toMatchObject({ state: "superseded", error: reason("b") });
     expect(harness.store.job_from(old.id, 0, 0)!.superseded_by).toMatchObject({ id: b, commit: commit("b") });
     expect(harness.store.revision_evaluation(a, harness.deployment.id, harness.deployment.evaluations().operation_hash!)).toBeNull();
     expect(harness.store.running_job(harness.deployment.id, ["eval"])).toMatchObject({ revision_id: b });
@@ -99,7 +99,7 @@ describe("a Build of an older revision", () => {
     await finish_evaluation(harness, launched, "b", newer_closure);
 
     expect(run_of(harness, harness.build.id).stopped).toBe(true);
-    expect(harness.store.job(harness.build.id)).toMatchObject({ state: "failed", error: reason("b") });
+    expect(harness.store.job(harness.build.id)).toMatchObject({ state: "superseded", error: reason("b") });
     expect(harness.store.job_from(harness.build.id, 0, 0)!.superseded_by?.commit).toBe(commit("b"));
     // Nothing remembers the stopped Build: the new revision's build absence builds its own system.
     await harness.deployment.cycle();
@@ -202,9 +202,9 @@ describe("a switch of an older revision", () => {
 
       await evaluate(harness, "b", newer_closure);
 
-      expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "failed", error: `${reason("b")} before its build finished` });
+      expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "superseded", error: `${reason("b")} before its build finished` });
       expect(harness.store.job_from(outcome.job_id!, 0, 0)!.superseded_by?.commit).toBe(commit("b"));
-      expect(harness.store.job(build_job)).toMatchObject({ state: "failed", error: reason("b") });
+      expect(harness.store.job(build_job)).toMatchObject({ state: "superseded", error: reason("b") });
       expect(harness.deployment.evaluation().switch_wait).toBeUndefined();
       expect(harness.deployment.evaluation().switch_failure).toBeUndefined();
     });
@@ -260,7 +260,7 @@ describe("a switch of an older revision", () => {
     const asked = harness.agent.operations.find((operation) => operation.kind === "stop_switch");
     expect(asked).toMatchObject({ kind: "stop_switch", token: marker_token_of(harness.run.operation) });
     expect(harness.run.stopped).toBe(true);
-    expect(harness.store.job(harness.job_id)).toMatchObject({ state: "failed", error: reason("b") });
+    expect(harness.store.job(harness.job_id)).toMatchObject({ state: "superseded", error: reason("b") });
     expect(harness.store.host_deployments(harness.deployment.id, 1)[0]).toMatchObject({ state: "failed", reason: reason("b") });
   });
 
@@ -411,7 +411,7 @@ describe("superseding a cache's jobs", () => {
     setup.revision("b", 2, newer_closure);
     await setup.cache.cycle();
 
-    expect(setup.store.job(setup.id)).toMatchObject({ state: "failed", error: reason("b") });
+    expect(setup.store.job(setup.id)).toMatchObject({ state: "superseded", error: reason("b") });
     await setup.cache.cycle();
     expect(setup.store.job(setup.parent!)).toMatchObject({ state: "succeeded", progress: "0 of 1 targets built (superseded: host)" });
     expect(setup.cache.reading()?.build_all?.results).toEqual([{ name: "host", result: "superseded", seconds: 60, job_id: setup.id }]);
@@ -428,7 +428,7 @@ describe("superseding a cache's jobs", () => {
     });
     await setup.cache.cycle();
 
-    expect(setup.store.job(setup.id)).toMatchObject({ state: "failed", error: reason("b") });
+    expect(setup.store.job(setup.id)).toMatchObject({ state: "superseded", error: reason("b") });
     expect(setup.store.system_build(target_closure, "host")).toBeNull();
     expect(setup.cache.running_job()?.kind).not.toBe("build-target");
   });
@@ -464,7 +464,7 @@ describe("superseding a cache's jobs", () => {
     const stale = await serving("push");
     stale.revision("b", 2, newer_closure);
     await stale.cache.cycle();
-    expect(stale.store.job(stale.id)).toMatchObject({ state: "failed", error: reason("b") });
+    expect(stale.store.job(stale.id)).toMatchObject({ state: "superseded", error: reason("b") });
     expect(stale.store.cache_entry("fleet", target_closure)?.state).toBe("unknown");
 
     const needed = await serving("push");
@@ -502,7 +502,7 @@ describe("superseding a cache's jobs", () => {
     cache.request_check(7);
     await cache.cycle();
 
-    expect(store.job(old.id)).toMatchObject({ state: "failed", error: reason("b") });
+    expect(store.job(old.id)).toMatchObject({ state: "superseded", error: reason("b") });
     expect(cache.running_job()).toMatchObject({ kind: "check", parent_job_id: 7 });
   });
 
@@ -519,7 +519,7 @@ describe("superseding a cache's jobs", () => {
     await finish_evaluation(setup.harness, launched, "b", newer_closure);
     await setup.cache.cycle();
 
-    expect(setup.store.job(setup.id)).toMatchObject({ state: "failed", error: reason("b") });
+    expect(setup.store.job(setup.id)).toMatchObject({ state: "superseded", error: reason("b") });
     // With the target evaluated and the cache free, its check evaluates the deployment again.
     expect(d.evaluating_cache()?.cache).toBe(setup.cache);
   });

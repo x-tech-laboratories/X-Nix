@@ -41,7 +41,7 @@ import { sighting_of } from "./revisions.ts";
 import { fleet_frozen } from "./fleet_freeze.ts";
 import { due_slot } from "./schedule.ts";
 import { build_translation, tend_build } from "./live_builds.ts";
-import { build_verdict, evaluation_verdict, settle_verdict, stop_superseded, superseded_prefix, type Settling, type Superseding } from "./supersede.ts";
+import { build_verdict, evaluation_verdict, settle_verdict, stop_superseded, type Settling, type Superseding } from "./supersede.ts";
 import { follow_job, launch_job, record_failed_job, stop_job, type Launched } from "./runs.ts";
 import { clip, last_output_line } from "../shared/text.ts";
 import type { Job, JobKind, JobWithOutput, Store } from "./store.ts";
@@ -820,11 +820,14 @@ export class Cache {
     ].filter((part) => part !== null);
     const summary = `${built.length + named(["present"]).length} of ${results.length} targets built${parts.length === 0 ? "" : ` (${parts.join("; ")})`}`;
     const ok = memory.stopped_by === null && failed.length === 0 && named(["stopped", "not_started"]).length === 0;
-    const error = ok ? null : memory.stopped_by !== null ? `Stopped by ${memory.stopped_by}: ${summary}` : `${failed.length} of ${results.length} targets failed: ${failed.join(", ")}`;
+    // Stopped by a person, or with only its stopped targets left unbuilt, it did not fail.
+    const stopped = !ok && (memory.stopped_by !== null || failed.length === 0);
+    const error = ok ? null : memory.stopped_by !== null ? `Stopped by ${memory.stopped_by}: ${summary}` : stopped ? summary : `${failed.length} of ${results.length} targets failed: ${failed.join(", ")}`;
     this.store.append_output(parent.id, `${summary}\n`);
     this.store.set_progress(parent.id, summary);
-    this.store.finish_job(parent.id, ok ? "succeeded" : "failed", null, error, this.now());
+    this.store.finish_job(parent.id, ok ? "succeeded" : stopped ? "stopped" : "failed", null, error, this.now());
     if (ok) this.store.add_event(this.id, this.now(), "info", `Build all finished: ${summary}`);
+    else if (stopped) this.store.add_event(this.id, this.now(), "info", `Build all stopped: ${summary}`);
     else this.store.add_event(this.id, this.now(), "error", `Build all failed: ${summary}`);
     const previous = this.reading();
     this.save_rows(this.current_rows(), previous?.revision ?? null, [], { job_id: parent.id, finished_epoch: this.now(), results }, previous?.flake ?? null, parent.id);
@@ -855,8 +858,8 @@ function target_name_of(job: Job): string | null {
 function child_result(store: Store, child: Job | null, stopped: boolean): BuildAllResult {
   if (child === null) return "not_started";
   if (child.state === "succeeded") return "ok";
-  if (child.error?.startsWith(superseded_prefix) === true) return "superseded";
-  if (stopped || child.error?.startsWith("Stopped") === true) return "stopped";
+  if (child.state === "superseded") return "superseded";
+  if (stopped || child.state === "stopped") return "stopped";
   const report = parse_report(store.job(child.id)?.output ?? "", command_marker_token(child.command));
   const facts = report.targets.get(target_name_of(child) ?? "");
   return facts?.built === "1" ? "push_failed" : "failed";

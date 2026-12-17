@@ -47,7 +47,11 @@ separate statuses, so a down cache server never hides a target that is not built
 
 ### `jobs`
 
-One row per job, whoever owns it. Its output is in `job_output` (below), and `output_length` is its length in JavaScript
+One row per job, whoever owns it. `state` is `running` until it ends, then `succeeded`, `failed`, `stopped` (a person
+stopped it, on its page or through a fleet run's Stop, or before it started) or `superseded` (newer work made it stale:
+a newer revision, or a person's newer switch taking its place before it started). Only `failed` is a failure;
+`error` says why for every ending but `succeeded`. Jobs kept from before `stopped` and `superseded` were states were
+moved to them by their `error` when the schema step that added them ran. Its output is in `job_output` (below), and `output_length` is its length in JavaScript
 characters. A job holds its output up to `max_job_output_length` (16 MiB); `append_output` cuts the
 middle of a longer one at whole lines, counting the cut in `output_cuts`, keeping the first `kept_output_head_length` and the last
 `kept_output_tail_length` with `output_cut_line` between, so parsers that read the end still work. `output_offset` says

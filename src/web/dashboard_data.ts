@@ -57,7 +57,9 @@ function reboot_name(required: boolean | null | undefined): string {
   return required ? "Reboot needed" : "Booted";
 }
 
-const outcome_colors: Record<string, string> = { succeeded: "var(--status-success)", failed: "var(--status-danger)", running: "var(--accent)" };
+const outcome_colors: Record<string, string> = {
+  succeeded: "var(--status-success)", failed: "var(--status-danger)", running: "var(--accent)", stopped: "var(--text-tertiary)", superseded: "var(--border-hover)",
+};
 
 const percent = (value: number): string => `${Math.round(value)}%`;
 const whole = (value: number): string => Math.round(value).toLocaleString();
@@ -240,7 +242,7 @@ export const jobs_set: DataSet = {
   fields: [
     { id: "owner", label: "Owner", kind: "text" },
     { id: "kind", label: "Kind", kind: "text" },
-    { id: "state", label: "Outcome", kind: "text", order: ["succeeded", "failed", "running"], colors: outcome_colors },
+    { id: "state", label: "Outcome", kind: "text", order: ["succeeded", "failed", "running", "stopped", "superseded"], colors: outcome_colors },
     { id: "trigger", label: "Started by", kind: "text" },
     { id: "agent", label: "Ran on", kind: "text" },
     { id: "started", label: "Started", kind: "time", clock: "seconds" },

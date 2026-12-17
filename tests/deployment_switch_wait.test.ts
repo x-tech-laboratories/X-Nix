@@ -123,7 +123,7 @@ describe("building elsewhere", () => {
     harness.store.finish_job(other, "succeeded", 0, null, clock.now);
     await harness.deployment.cycle();
 
-    expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "failed", error: "admin stopped it before it started" });
+    expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "stopped", error: "admin stopped it before it started" });
     expect(harness.deployment.evaluation().switch_wait).toBeUndefined();
     expect(harness.builder.last_run('"kind":"cache_build"')).toBeUndefined();
     expect(harness.agent.last_run("switch-to-configuration")).toBeUndefined();
@@ -141,8 +141,8 @@ describe("building elsewhere", () => {
     await harness.deployment.cycle();
 
     expect(build.stopped).toBe(true);
-    expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "failed", error: "admin stopped it before it started" });
-    expect(harness.store.job(build_job)).toMatchObject({ state: "failed", error: "Stopped by admin" });
+    expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "stopped", error: "admin stopped it before it started" });
+    expect(harness.store.job(build_job)).toMatchObject({ state: "stopped", error: "Stopped by admin" });
     expect(harness.agent.last_run("switch-to-configuration")).toBeUndefined();
   });
 
@@ -233,7 +233,7 @@ describe("building elsewhere", () => {
     harness.store.finish_job(other, "succeeded", 0, null, clock.now);
     await harness.deployment.cycle();
 
-    expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "failed", error: "admin stopped it before it started" });
+    expect(harness.store.job(outcome.job_id!)).toMatchObject({ state: "stopped", error: "admin stopped it before it started" });
     expect(harness.builder.last_run('"kind":"cache_build"')).toBeUndefined();
   });
 
@@ -449,7 +449,7 @@ describe("building elsewhere", () => {
     const outcome = await harness.deployment.act("test");
 
     expect(outcome).toMatchObject({ ok: true, message: "Building on builder first; the test switch starts once it is built" });
-    expect(harness.store.job(waiting.job_id!)).toMatchObject({ state: "failed", error: `A test switch took its place before it started, taking over its build #${first_build}` });
+    expect(harness.store.job(waiting.job_id!)).toMatchObject({ state: "superseded", error: `A test switch took its place before it started, taking over its build #${first_build}` });
     expect(harness.deployment.evaluation().switch_wait).toMatchObject({ job_id: outcome.job_id, step_job_id: first_build });
     expect(harness.builder.long_runs.filter((run) => run.command.includes('"kind":"cache_build"'))).toHaveLength(1);
     expect(await harness.deployment.act("build")).toMatchObject({ ok: true, message: `Build already running, job #${first_build}`, job_id: first_build });

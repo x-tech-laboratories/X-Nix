@@ -326,7 +326,7 @@ export class Deployment extends DeploymentCore {
       else save_wait(this, null);
       const reason = `${by} stopped it before it started`;
       this.store.append_output(job_id, `${reason}\n`);
-      this.store.finish_job(job_id, "failed", null, reason, this.now());
+      this.store.finish_job(job_id, "stopped", null, reason, this.now());
       this.store.add_event(this.id, this.now(), "warning", `${by} stopped job #${job_id} (${kind}) before it started`);
       if (!held) note_switch_end(this, kind, reason);
       if (step === null) return { ok: true, message: `Stopped job #${job_id}`, job_id };

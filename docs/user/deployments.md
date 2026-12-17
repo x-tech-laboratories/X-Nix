@@ -164,7 +164,8 @@ starts its watchdog or activates), the switch takes a gate the agent keeps for i
 keeps it from going on, while a stop that comes after is refused. So a stopped switch never leaves the host halfway
 between two systems. A switch past its build phase (it may already be activating), one run by an agent too old to have
 the gate, and any switch someone asked for always run to their end; the host is then simply behind the new revision. A pinned deployment is never superseded. A stopped
-job ends as "Superseded by revision …", not as a failure, and its page links the revision that stopped it. With
+job ends as Superseded, in grey, with "Superseded by revision …" as why: it did not fail, and its page links the
+revision that stopped it. With
 `cancel_superseded` off nothing is stopped, but a new revision is still evaluated beside a running Build.
 
 When newer revisions keep stopping one kind of job for `max_supersede_delay`, counted from when the first stopped job

@@ -63,8 +63,8 @@ What a pass deletes is gone from the database; the daily [backups](/user/integra
 ### Stopping a job
 
 **Stop** on a running job's page ends its processes on its host: they are asked to stop, and killed if
-they have not within a few seconds. The job then fails as stopped by whoever pressed it, and the owner's history notes
-it. A job still waking its host is called off before it starts. Stopping a switch while it activates can leave
+they have not within a few seconds. The job then ends as Stopped, in grey, naming whoever pressed it, and the owner's
+history notes it: it did not fail. A job still waking its host is called off before it starts. Stopping a switch while it activates can leave
 the host part-way between systems.
 
 A guarded switch (with `magic_rollback` or health checks) has a watchdog on the host that rolls a stopped switch back.

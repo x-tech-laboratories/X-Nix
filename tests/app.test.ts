@@ -398,7 +398,7 @@ describe("/api/jobs/:id/stop", () => {
 
     expect(stopped.statusCode).toBe(200);
     expect(harness.agent.last_run("build")?.stopped).toBe(true);
-    expect(harness.store.job(job_id)).toMatchObject({ state: "failed", exit_code: 143, error: "Stopped by the owner" });
+    expect(harness.store.job(job_id)).toMatchObject({ state: "stopped", exit_code: 143, error: "Stopped by the owner" });
     expect(harness.store.events("host-deploy").map((event) => event.message)).toContain(`the owner stopped job #${job_id} (build)`);
     expect((await inject("POST", `/api/jobs/${job_id}/stop`)).statusCode).toBe(409);
     expect((await inject("POST", "/api/jobs/999/stop")).statusCode).toBe(404);
@@ -430,7 +430,7 @@ describe("/api/jobs/:id/stop", () => {
     const stopped = await inject("POST", `/api/jobs/${job_id}/stop`);
 
     expect(stopped.statusCode).toBe(200);
-    expect(harness.store.job(job_id)).toMatchObject({ state: "failed", error: "the owner stopped it before it started" });
+    expect(harness.store.job(job_id)).toMatchObject({ state: "stopped", error: "the owner stopped it before it started" });
     expect(harness.agent.last_run("build")).toBeUndefined();
   });
 
@@ -577,7 +577,7 @@ describe("/api/hosts/:name/runs", () => {
     await harness.deployment.cycle();
 
     expect(stopped.json()).toMatchObject({ ok: true, job_id });
-    expect(harness.store.job(job_id)).toMatchObject({ state: "failed", error: "Stopped by the owner" });
+    expect(harness.store.job(job_id)).toMatchObject({ state: "stopped", error: "Stopped by the owner" });
   });
 });
 
@@ -908,7 +908,7 @@ describe("/api/caches", () => {
 
     const stopped = await inject("POST", `/api/jobs/${parent}/stop`);
     expect(stopped.json()).toMatchObject({ ok: true, job_id: parent });
-    expect(harness.store.job(parent)?.state).toBe("failed");
+    expect(harness.store.job(parent)?.state).toBe("stopped");
   });
 
   it("starts a cache's gc_unit with Collect now, refusing one without it", async () => {
