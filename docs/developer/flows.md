@@ -481,7 +481,11 @@ servers.
    deployment's build ends. It wants the target system of every deployment it serves and each of its own targets as
    its last check named them. For the first it lacks (no `present` entry, no push running), when one of its hosts built
    it, it pushes from that host (trigger `revision`) unless `retry_push` is off, writing `pushing`; after failed pushes
-   it waits `push_retry_in_seconds` (15 minutes), doubling, up to three.
+   it waits `push_retry_in_seconds` (15 minutes), doubling, up to three. A push that fails counts as a failed attempt
+   even when its report says what the cache lacks, and a check or push that finds the path gone from its host's store
+   (`built 0`) forgets that host's build, so the cache builds it again rather than pushing from a host that lacks it.
+   A build that follows the branch's head and makes another store path than the one its check named ends that path's
+   row as failed, not built.
 3. **The cache's own build.** With `build_pending`, a target no served deployment builds that is built nowhere it
    pushes from, is not building anywhere, and whose host has no other system build, is built (`build-target`, trigger
    `revision`) with the same back-off, unless the fleet is frozen.

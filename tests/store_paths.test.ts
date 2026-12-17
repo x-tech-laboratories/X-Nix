@@ -10,7 +10,7 @@ import { report_mark } from "../src/server/nixos/attic.ts";
 import { prune_history } from "../src/server/retention.ts";
 import { RevisionRecorder } from "../src/server/revisions.ts";
 import { Store } from "../src/server/store.ts";
-import { retry_due, store_path_attempts } from "../src/server/store_paths.ts";
+import { note_builds_ended, retry_due, store_path_attempts } from "../src/server/store_paths.ts";
 import { marker_token_of } from "../src/shared/operations.ts";
 import { clock, current_closure, cycle, eval_output, FakeAgent, make_deployment, metadata, newer_closure, probe, result, target_closure, type Harness } from "./fake_agent.ts";
 
@@ -82,6 +82,33 @@ describe("the system_builds table", () => {
     store.finish_system_build("/nix/store/a", "h", { state: "failed", job_id: 2, error: "x", started_epoch: 3, finished_epoch: 4 });
     store.finish_system_build("/nix/store/a", "h", { state: "succeeded", job_id: 3, started_epoch: 5, finished_epoch: 6, learnt: true });
     expect(store.system_build("/nix/store/a", "h")).toMatchObject({ state: "succeeded", job_id: 1 });
+  });
+
+  it("ends a noted build its job did not report as failed when the job built another path, and as the job ended otherwise", () => {
+    const store = new Store(":memory:");
+    const path = (name: string) => `/nix/store/${"a".repeat(32)}-${name}`;
+    const job = (id: number) => ({ ...store.job(id)!, state: "succeeded" as const, finished_epoch: 20 });
+    for (const id of [1, 2]) {
+      const created = store.create_job({ deployment_id: "c", kind: "build-target", command: "{}", agent: null, run_id: null, trigger: "t", started_epoch: 10 });
+      store.start_system_build(path(`old${id}`), "h", null, created, 10);
+      expect(created).toBe(id);
+    }
+    note_builds_ended(store, job(1), "h", [{ store_path: path("new"), succeeded: true }], 20);
+    expect(store.system_build(path("old1"), "h")).toMatchObject({ state: "failed", attempts: 1, error: "The build made another store path" });
+    expect(store.system_build(path("new"), "h")).toMatchObject({ state: "succeeded", job_id: 1 });
+    note_builds_ended(store, job(2), "h", [], 20);
+    expect(store.system_build(path("old2"), "h")).toMatchObject({ state: "succeeded" });
+  });
+
+  it("forgets only a succeeded build when a host's store no longer holds the path", () => {
+    const store = new Store(":memory:");
+    store.finish_system_build("/nix/store/a", "h", { state: "succeeded", job_id: 1, started_epoch: 1, finished_epoch: 2 });
+    store.finish_system_build("/nix/store/a", "other", { state: "succeeded", job_id: 1, started_epoch: 1, finished_epoch: 2 });
+    store.start_system_build("/nix/store/b", "h", null, 3, 4);
+    store.forget_succeeded_system_build("/nix/store/a", "h");
+    store.forget_succeeded_system_build("/nix/store/b", "h");
+    expect(store.system_builds("/nix/store/a").map((row) => row.builder_host)).toEqual(["other"]);
+    expect(store.system_build("/nix/store/b", "h")?.state).toBe("running");
   });
 
   it("forgets only a running build of a superseded job, and lists every host's build of a path", () => {
