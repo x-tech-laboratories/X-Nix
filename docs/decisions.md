@@ -81,7 +81,7 @@ When an automatic switch to a system fails or rolls back, magic rollback include
 host back away from it by hand, X-Nix switches the host to that system again by itself, up to three attempts in all,
 waiting `retry_interval` and twice as long after each attempt, as builds are retried. After the third it locks: no
 automatic switch to that system until a newer revision names another system, a person or a fleet run switches the host,
-or an admin clears the attempts on the host's page, which shows them, how the last ended and why. A switch a newer
+or the owner clears the attempts on the host's page, which shows them, how the last ended and why. A switch a newer
 revision superseded is no attempt. A locked switch holds later fleet stages as a failed switch does. The state is called *locked* (the user's choice, 2026-12-14; first built as *latched*).
 
 **Why.** Once per system left a host behind for good after one passing failure, such as a flaky health check or a host

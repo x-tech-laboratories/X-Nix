@@ -55,7 +55,7 @@ Once a stage has finished, the run can hold before the next:
 
 - **Soak.** With `soak` set, the finished stage must stay healthy that long. A host whose status turns failed, or a
   switched host that drifts from the flake again, fails the stage and stops the rollout.
-- **Approval.** With `approve_stages` on, the next stage waits until an admin presses **Approve next stage** on the
+- **Approval.** With `approve_stages` on, the next stage waits until the owner presses **Approve next stage** on the
   run's page; the approval is noted in the history of each host of the finished stage.
 
 A run started from the API or MCP may set `soak` and `approve` for itself.
@@ -81,7 +81,7 @@ its own copy of, switch as they would without stages. A switch set for the next 
 
 ## Freezing the fleet
 
-An admin freezes the whole fleet with **Freeze the fleet** in the Fleet runs section of the Hosts page, giving a
+The owner freezes the whole fleet with **Freeze the fleet** in the Fleet runs section of the Hosts page, giving a
 reason such as "release week", and lifts it with **Thaw the fleet**. While it is frozen, every page shows a banner
 naming who froze it, when and why, and nothing that builds or changes a host starts by itself:
 
@@ -105,7 +105,7 @@ The config's `fleet` object:
 | `stages`       | none    | The stage selectors a staged rollout goes through, such as `["@canary", "@web"]`. |
 | `sync_timeout` | `30m`   | How long a staged switch may take to read as in sync.            |
 | `soak`           | `0s`    | How long each finished stage must stay healthy before the next starts. |
-| `approve_stages` | `false` | Wait for an admin's approval before each next stage.             |
+| `approve_stages` | `false` | Wait for the owner's approval before each next stage.             |
 | `auto_switch_staged` | `true` with `stages`, else `false` | Have automatic switches of a later stage wait for the earlier stages to switch and soak. |
 | `auto_switch_windows` | none | The [maintenance windows](/user/deployments/#maintenance-windows) of every deployment that names none of its own; none lets it switch at any time. |
 | `time_zone` | the server's | The time zone maintenance windows are read in, such as `Europe/Berlin`. |

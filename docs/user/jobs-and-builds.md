@@ -62,7 +62,7 @@ What a pass deletes is gone from the database; the daily [backups](/user/integra
 
 ### Stopping a job
 
-**Stop** on a running job's page (admins only) ends its processes on its host: they are asked to stop, and killed if
+**Stop** on a running job's page ends its processes on its host: they are asked to stop, and killed if
 they have not within a few seconds. The job then fails as stopped by whoever pressed it, and the owner's history notes
 it. A job still waking its host is called off before it starts. Stopping a switch while it activates can leave
 the host part-way between systems.
@@ -103,7 +103,7 @@ checks again that the file still lies inside that store path before sending it. 
 
 ## Clearing the history
 
-An admin can delete the whole history at once with **Clear history** under Settings → General → History, `POST /api/history/clear`, or the `clear_history` MCP tool: every
+The owner can delete the whole history at once with **Clear history** under Settings → General → History, `POST /api/history/clear`, or the `clear_history` MCP tool: every
 finished job and its output, every build, event, finished fleet run and chart sample. What is still in use is kept:
 running jobs, the jobs a deployment's reading, a waiting switch or a provisioned agent key still names, and installs and
 media. Settings, readings, accounts and a fleet freeze are not history and stay as they were. Each deployment's events

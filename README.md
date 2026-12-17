@@ -49,7 +49,7 @@ X-Nix is a flake in `nix/` with two NixOS modules: `nixosModules.default` runs t
 }
 ```
 
-On the server, with the admins' password file from `npm run hash-password -- admin <file>`:
+On the server, with the owner's password file from `npm run hash-password -- <file>` (an install has one owner):
 
 ```nix
 services.x-nix = {
@@ -85,12 +85,12 @@ To run X-Nix from a checkout:
 ```sh
 nix develop           # or nix-shell
 npm install
-npm run hash-password -- admin # adds a user to password.hash, which the dev server reads
+npm run hash-password          # writes the owner's password to password.hash, which the dev server reads
 npm run dev:server    # the API on http://127.0.0.1:7720, against config.example.json
 npm run dev:web       # the page, reaching the API through Vite's proxy
 ```
 
-Open the address `dev:web` prints and sign in as `admin`. `npm run build` type-checks and builds the page into `out/web`;
+Open the address `dev:web` prints and sign in with that password. `npm run build` type-checks and builds the page into `out/web`;
 `npm start` serves both on one port. `npm test` runs the tests and `npm run lint` the linter. The
 [development guide](https://x-tech-laboratories.github.io/X-Nix/developer/development/) has the rest.
 

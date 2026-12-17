@@ -73,7 +73,7 @@ The page builds install media for a deployment, or for any [allowed flake](#whic
 It builds the configuration's own `system.build.isoImage`, `netbootRamdisk` or `kexecTarball` when it has one, and
 otherwise the configuration extended with nixpkgs' installer module. Media is built on the server's own machine by its agent and
 linked under `media_root_dir`, so it stays in the store until you remove it from the page. Each file downloads from the
-page, for admins only, since a system can have secrets built into it.
+page, never with a read-only token, since a system can have secrets built into it.
 
 ## Which flakes
 

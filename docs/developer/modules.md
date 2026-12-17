@@ -8,7 +8,7 @@ The source lives in four targets under `src/`, each with its own `tsconfig.<targ
 
 ```
 src/
-  app.ts    the app as X-App's base app runs it: id, ports, roles, the route table
+  app.ts    the app as X-App's base app runs it: id, ports, the route table
   server/   X-Nix's side of the base server: services, routes, owners, polling, the store
     agents/   the agent pool, the hub, Wake-on-LAN
     deployment/  the Deployment class's parts
@@ -60,7 +60,7 @@ server's `main.ts` and the page's `pages.tsx`.
 | `routes.ts`        | `nix_routes`: registers X-Nix's routes on the base server, lazily reaching the services, with the open paths and `auth.ts`'s rule. |
 | `app.ts`           | X-Nix's REST routes (`register_nix_routes`) and the view shapes the page reads.             |
 | `route_schema.ts`  | `serve()`: registers a route from the route table with JSON Schemas Fastify checks at the edge. |
-| `auth.ts`          | Who may use X-Nix's own routes: the `viewer`, `operator` and `admin` roles and which routes need which (`needed`). |
+| `auth.ts`          | Who may use X-Nix's own routes: a read-only token downloads nothing (`refuses_download`), and who started a job (`started_by`). |
 | `hash_password.ts` | The `npm run hash-password` command.                                                        |
 | `rows.ts`          | One decoder per table for the store's rows, and safe parsing of JSON columns.               |
 | `retention.ts`     | Prunes old history (`keep_pruning`, `prune_history`).                                       |
@@ -97,7 +97,7 @@ server's `main.ts` and the page's `pages.tsx`.
 | `live_builds.ts`   | Turns a running build's structured log into live counts and the build tree.                 |
 | `runs.ts`          | Starts a long run (waking and keeping awake when needed) and follows its output into a job. |
 | `fleet.ts`         | Fleet runs: selection, parallelism, stages, sync verification.                              |
-| `fleet_freeze.ts`  | The fleet's freeze: why automatic switches, scheduled builds and flake updates hold while an admin has frozen the fleet. |
+| `fleet_freeze.ts`  | The fleet's freeze: why automatic switches, scheduled builds and flake updates hold while the owner has frozen the fleet. |
 | `github_app.ts`    | X-Nix's GitHub App on X-App's `server/github_app`: the App it asks GitHub for, X_NIX_GITHUB_APP_ID and the state folder's files, the token a flake's job is handed, and comparing two commits. |
 | `windows.ts`       | Maintenance windows: whether an automatic switch may start now, and when the next window opens. |
 | `overdue.ts`       | Spots jobs running far past their usual time; warns and notifies once.                      |

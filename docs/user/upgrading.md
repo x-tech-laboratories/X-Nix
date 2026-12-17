@@ -45,6 +45,20 @@ A command whose rules are left out fails at once, naming the option. See [Least 
 - With `fleet.stages` set, automatic switches of a later stage wait for the earlier stages to switch and soak. Set
   `"auto_switch_staged": false` in `fleet` to keep them independent.
 
+## One owner per install (2026-12-16)
+
+X-Nix runs on X-App 0.207, where an install has one owner and nothing else signs in with a password:
+
+- The `viewer`, `operator` and `admin` roles, the Users page and users added there are gone. The password file's first
+  line is the owner; further lines are ignored. Sign in with the password alone.
+- A token the config declares with the `read` scope signs in read-only, as before; it still downloads nothing. Give
+  anyone who should only watch the fleet such a token, or a read-only token from the Account page.
+- The config's `second_factor_from` becomes `second_factor_required`; the older key still turns it on, and the
+  module's `signIn.adminSecondFactor` now writes the new one.
+- Jobs and fleet runs record `the owner` or `the owner (token)` as who started them.
+- The app's sync port moves from 7721 to 27721. X-Nix keeps sync off, so nothing listens there and `openFirewall`
+  opens only the web port.
+
 ## Second factor for admins (2026-11-21)
 
 Admins can only read until they set up a second factor on the Account page. `signIn.adminSecondFactor = false` turns

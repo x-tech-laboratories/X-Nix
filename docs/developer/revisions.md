@@ -519,7 +519,7 @@ The answers to what the steps left open (in [decisions](/decisions/#a-host-ahead
   `Evaluation.switch_attempts_from.after_id` and after the last switch a person or a fleet run started, so a pruned
   history can only forget attempts, never invent one. `retry_at` and its limit of 3 are the builds' own
   (`store_paths.ts`); `deadlines.ts` wakes the deployment when a retry is due. A lock is a `switch_failure` at the
-  target revision for the fleet stages, and Clear (`POST /api/deployments/:id/switch-attempts/clear`, admin) moves
+  target revision for the fleet stages, and Clear (`POST /api/deployments/:id/switch-attempts/clear`) moves
   `after_id` to the last row. A host switched away by hand is found by the next probe; its back-off counts from the
   waiting row that probe makes, so a hand rollback found a day later still waits `retry_interval`.
 - **A fleet run retries a superseded host** rather than counting it as skipped, bounded by

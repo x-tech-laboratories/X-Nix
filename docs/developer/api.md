@@ -25,20 +25,18 @@ handler sees at once. The routes outside the table (installing, downloads) check
 
 ## Who may call what
 
-`auth.ts` decides, for every route under `/api`:
+An install has one owner; X-App's sign-in and `auth.ts` decide, for every route under `/api`:
 
 | Request                                              | Needs                                            |
 | ---------------------------------------------------- | ------------------------------------------------ |
 | `GET /api/health`, `GET /api/ready`, the agent socket `/api/agent`, `POST /api/webhook` | Nothing (the agent proves its key; the webhook its signature). |
-| `GET` of a download, the routes `/api/builds/:id/products/:index` and `/api/provisioning/media/:id/download` | An `admin`. |
-| Any other `GET`                                      | A session or a token: any signed-in user.         |
-| `/api/mcp`                                           | Any signed-in user; each tool then runs its route as that user. |
-| Any other method                                     | An `admin` session or a non-read-only admin token. |
-| Account and user routes                              | A session; X-App refuses tokens there.            |
+| `GET` of a download, the routes `/api/builds/:id/products/:index` and `/api/provisioning/media/:id/download` | The owner's session or a token that is not read-only; the routes refuse a read-only one (`refuses_download`). |
+| Any other `GET`                                      | A session or a token, read-only included.         |
+| `/api/mcp`                                           | A session or a token; each tool then runs its route as that caller. |
+| Any other method                                     | The owner's session or a token that is not read-only. |
+| Account routes                                       | A session; X-App refuses tokens there.            |
 
-`auth.ts` decides by the pattern of the route that matched, as X-App hands it over, so no spelling of a path can reach a
-download as an open read; a request no route matched needs an admin unless it is a `GET` of a path holding no escape and
-shaped like no download.
+The download check runs in the route that matched, so no spelling of a path can reach a download past it.
 
 Paths must be spelled canonically: a path with an escape of a character that needs none, lower-case hex, an encoded
 slash or backslash, an empty or dot segment, a `;`, or a target that does not start with `/` is refused with 400 before
@@ -55,7 +53,7 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | `GET /api/health`          | `{ name, version, server_name, started_epoch }`.           |
 | `GET /api/ready`           | `{ ready, problems, last_tick_epoch }`, 503 unless the services started, the store answers and the poller began a cycle within 3 × its shortest interval + 5 min (`metrics.ts`). |
 | `GET /api/metrics`         | Prometheus text format (`metrics.ts`, rendered by X-App's `server/prometheus`): drift, cache coverage, agents, jobs, rollbacks, fleet runs, last polls. Any signed-in user or token, read-only included. |
-| `GET /api/me`              | Who the caller is signed in as, and their role (the base app's route, also in the table as `get_me`). |
+| `GET /api/me`              | How the caller is signed in: session or token, and whether read-only (the base app's route, also in the table as `get_me`). |
 | `GET /api/agents`          | Each host with a key and its agent's status when connected, `signed_messages` included. |
 | `GET /api/events`          | Server-sent events: one `change` whenever the store is written or an agent connects or drops, at most once a second. |
 
@@ -92,7 +90,7 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | `POST /api/deployments/:id/refresh`            | Runs the cycle now with a forced evaluation.                    |
 | `POST /api/deployments/:id/actions/:action`    | `build`, `switch`, `boot`, `test`, `dry-activate` or `reboot`.  |
 | `POST /api/deployments/:id/pin`                | `{ pin }` to pin, `{ pin: null }` to follow the head, `{ reset: true }` for the settings' pin. |
-| `POST /api/deployments/:id/switch-attempts/clear` | Admin. Forgets the automatic switch's attempts at the target's system, lifting its lock. |
+| `POST /api/deployments/:id/switch-attempts/clear` | Forgets the automatic switch's attempts at the target's system, lifting its lock. |
 | `POST /api/deployments/:id/diff`               | `{ force? }`: compares the running and target closures.         |
 | `GET /api/deployments/:id/generations`         | The system profile's generations.                               |
 | `GET /api/deployments/:id/generations/sizes`   | Each generation's closure size.                                 |
@@ -111,12 +109,12 @@ A token is sent as `Authorization: Bearer xn_…`. A read-only token can only ma
 | `GET /api/fleet`                  | Settings, tags and recent runs.                              |
 | `GET /api/fleet/select`           | `?selector=`: the deployment ids a selector picks.           |
 | `POST /api/fleet/runs`            | `{ action, selector or ids, staged?, stages?, parallel?, soak?, approve? }`: starts a run; a staged run soaks each finished stage for `soak` (a duration or seconds) and, with `approve`, waits for approval before the next. |
-| `POST /api/history/clear`         | An admin deletes the whole history, keeping running jobs and the jobs still named; answers how many jobs, builds, events, fleet runs and samples went. |
-| `POST /api/fleet/freeze`          | `{ frozen, reason? }`: an admin freezes or thaws every automatic switch, scheduled build and flake update; `GET /api/fleet` answers it as `freeze`. |
+| `POST /api/history/clear`         | The owner deletes the whole history, keeping running jobs and the jobs still named; answers how many jobs, builds, events, fleet runs and samples went. |
+| `POST /api/fleet/freeze`          | `{ frozen, reason? }`: the owner freezes or thaws every automatic switch, scheduled build and flake update; `GET /api/fleet` answers it as `freeze`. |
 | `GET /api/github/app`             | X-Nix's GitHub App: whether one is connected and from where (`environment` or `page`), its installations, and whether its token read nixpkgs (`public_read`). |
-| `POST /api/github/app/manifest`   | `{ origin, organization? }`: an admin starts making the App; answers the GitHub `action` the page posts the `manifest` to. |
+| `POST /api/github/app/manifest`   | `{ origin, organization? }`: the owner starts making the App; answers the GitHub `action` the page posts the `manifest` to. |
 | `GET /api/github/app/created`     | Open: GitHub's way back with `code` and `state`; keeps the App and redirects to its installation page. |
-| `POST /api/github/app/disconnect` | An admin forgets the App made on the page.                                  |
+| `POST /api/github/app/disconnect` | The owner forgets the App made on the page.                                  |
 | `GET /api/fleet/runs/:id`         | One run.                                                     |
 | `POST /api/fleet/runs/:id/stop`   | Stops a run after its running hosts; `{jobs: true}` stops their jobs too. |
 | `POST /api/fleet/runs/:id/approve` | Lets a staged run waiting for approval start its next stage. |
@@ -165,9 +163,8 @@ Registered only when the server has a provisioner.
 | ---------------- | -------------------------------------------------------------------------------------------- |
 | `/api/login`, `/api/logout`, `/api/me`, `/api/auth/info` | Signing in and out, who is signed in, and whether single sign-on is offered. |
 | `/api/auth/oidc/start`, `/api/auth/oidc/callback` | Single sign-on through an OpenID Connect provider, when `X_NIX_OIDC_ISSUER` is set. |
-| `/api/account/…` | Password, second factor, sessions and tokens of the signed-in user.                           |
-| `/api/account/prefs/dashboards` | `GET` and `PUT { value }`: the signed-in user's dashboards of every page, kept by the base app. |
-| `/api/users/…`   | Adding, changing and removing users (admins).                                                 |
+| `/api/account/…` | The owner's password, second factor, sessions and tokens.                                     |
+| `/api/account/prefs/dashboards` | `GET` and `PUT { value }`: the owner's dashboards of every page, kept by the base app. |
 | `/api/backups/…` | Listing, making, restoring and deleting backups, and the schedule.                            |
 | `/api/agent`     | The agents' WebSocket.                                                                        |
 | `/api/mcp`       | MCP over streamable HTTP.                                                                     |

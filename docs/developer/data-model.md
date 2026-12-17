@@ -283,13 +283,13 @@ the same host.
 ### `server_state`
 
 The server's own JSON documents that belong to no owner, by `key`: `fleet_freeze` holds the fleet's freeze (`reason`,
-`by`, `since_epoch`) while an admin has frozen the fleet, and is deleted when it is thawed.
+`by`, `since_epoch`) while the owner has frozen the fleet, and is deleted when it is thawed.
 
 ### Account tables
 
-`account_users`, `account_sessions` and `account_tokens` belong to X-App's `AccountStore`, in `accounts.db` rather
+`account_sessions` and `account_tokens` belong to X-App's `AccountStore`, in `accounts.db` rather
 than X-Nix's file; an older X-Nix kept them in its own file, and the base app moves them out once, after a backup.
-Admins declared in the password file and tokens declared in the config are not rows; they are merged in at start.
+The owner's password from the password file and tokens declared in the config are not rows; they are merged in at start.
 Sessions and tokens store only hashes.
 
 ## Reading rows
