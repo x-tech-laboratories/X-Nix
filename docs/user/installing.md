@@ -24,18 +24,19 @@ X-Nix comes as a flake in `nix/` with two NixOS modules: `nixosModules.default` 
 }
 ```
 
-## 2. Make the first admin
+## 2. Set the owner's password
 
-Admins come from a password file, one `name:hash` line each. Make it on any machine with the flake checked out:
+An install has one owner, whose password hash lives in a password file. Make it on any machine with the flake checked
+out:
 
 ```sh
 nix develop
 npm install
-npm run hash-password -- admin x-nix-passwords   # asks for the password, never takes it as an argument
+npm run hash-password -- x-nix-passwords   # asks for the password, never takes it as an argument
 ```
 
-Keep the file as a secret, such as with sops-nix, and point `passwordHashFile` at it. More users, who need no file entry,
-are added later under Settings → Users; see [Users and access](/user/users-and-access/).
+Keep the file as a secret, such as with sops-nix, and point `passwordHashFile` at it. There are no other users; others
+who only watch get a read-only token. See [Owner and access](/user/users-and-access/).
 
 ## 3. Run the server
 
@@ -78,9 +79,9 @@ reference](/user/configuration/). The module writes them into the config file th
 | `enable`            | `false`         | Run the X-Nix server.                                                   |
 | `host`              | `127.0.0.1`     | The address the server listens on.                                      |
 | `port`              | `7720`          | The port the server listens on.                                         |
-| `openFirewall`      | `false`         | Open the port in the firewall.                                          |
+| `openFirewall`      | `false`         | Open the port in the firewall. X-Nix keeps sync off, so `syncPort` stays unset and no sync port is opened. |
 | `serverName`        | the hostname    | What the page calls the server's machine, and that host's name.         |
-| `passwordHashFile`  | required        | The admins' password file.                                              |
+| `passwordHashFile`  | required        | The owner's password file.                                              |
 | `hosts`, `flakes`, `deployments`, `caches` | none | The things X-Nix watches, by id.                              |
 | `provisioning`, `fleet`, `notifications`   | none | Their settings.                                               |
 | `webhookSecretFile` | none            | Turns on the [push webhook](/user/integrations/#push-webhook).          |
@@ -93,7 +94,7 @@ reference](/user/configuration/). The module writes them into the config file th
 | `path`              | none            | Extra programs on the PATH of the commands the server runs.             |
 | `signIn.sessionLifetime`, `signIn.rememberedLifetime` | `12h`, `30d` | How long a sign-in lasts without and with Keep me signed in. |
 | `signIn.tokenLifetime` | `90d`        | The longest a token lasts; `never` for no limit.                         |
-| `signIn.adminSecondFactor` | `true`   | Admins and operators must set up a second factor before they change anything. |
+| `signIn.adminSecondFactor` | `true`   | The owner must set up a second factor before they change anything. |
 | `localAgent`        | `false`         | Work on the server's own machine from the server itself rather than through its agent; for development or a loopback-only single host (see [below](#what-runs-as-root)). |
 | `sudoRules`         | `localAgent`    | Install the sudo rules the built-in agent needs; see [below](#what-runs-as-root). |
 | `sudoAllow.*`       | see below       | Add or drop groups of those rules; see [Least privilege](#least-privilege). |
@@ -106,7 +107,7 @@ name (`--host`, `--port`, `--config`, `--password-hash-file`, `--web-folder`); `
 | Variable                     | Default       | Meaning                                                              |
 | ---------------------------- | ------------- | -------------------------------------------------------------------- |
 | `X_NIX_CONFIG`               | required      | The JSON config file. Besides the flakes, deployments and caches, it must name `database` and `backups_folder`; see [The server's own keys](/user/configuration/#the-servers-own-keys). |
-| `X_NIX_PASSWORD_HASH_FILE`   | required      | The admins' password file.                                           |
+| `X_NIX_PASSWORD_HASH_FILE`   | required      | The owner's password file.                                           |
 | `X_NIX_HOST`                 | `127.0.0.1`   | The address the server listens on.                                   |
 | `X_NIX_PORT`                 | `7720`        | The port the server listens on.                                      |
 | `X_NIX_WEB_FOLDER`           | the built page | The folder of the built page it serves.                             |
@@ -190,7 +191,7 @@ proxy or whoever holds a certificate the agents trust, can still read everything
 what an agent answers the server. They cannot send an agent an operation, a long run or anything else the server did
 not sign, replay an old message or move one to another connection, and cannot log in to an agent as the server without
 the server's private key. Whoever holds that key, or controls the server, can still run anything on every agent;
-[`allowedFlakes` and `requireSignedCommits`](/user/agents/#what-the-server-may-switch-to) at least keep an admin
+[`allowedFlakes` and `requireSignedCommits`](/user/agents/#what-the-server-may-switch-to) at least keep the owner's
 account or token to the flakes and signed commits each host allows.
 
 ## What runs as root
@@ -201,7 +202,7 @@ read the last garbage collection from the journal.
 By default the server runs no command as root: every machine, its own included, is worked on by its agent, and the
 server's unit is sandboxed, with no new privileges and the file system read-only but for its state and the install media
 folder, `/var/lib/x-nix-media`, which the agent writes and the server reads. A flaw in the part that answers the web
-then stops at the `x-nix` user, though an admin's account can still switch every machine.
+then stops at the `x-nix` user, though the owner's account can still switch every machine.
 
 Switching, rolling back, rebooting, collecting garbage, setting the next boot and keeping a host awake need root. The
 agent module ships sudo rules, and so does the server module when `localAgent` is on, that let the service user run

@@ -26,10 +26,10 @@ how to set it up. How it is built is in the [developer guide](/developer/).
 | Wake a machine that sleeps before a job                      | [Hosts: Wake-on-LAN](/user/hosts/#wake-on-lan)    |
 | Install NixOS on a new machine                               | [Provisioning](/user/provisioning/)               |
 | See why a job failed, or download what a build made          | [Jobs and builds](/user/jobs-and-builds/)         |
-| Give someone read-only access, or a token to a script        | [Users and access](/user/users-and-access/)       |
-| Let an AI client read and act on the fleet                   | [Users and access: MCP](/user/users-and-access/#mcp) |
+| Give someone read-only access, or a token to a script        | [Owner and access](/user/users-and-access/)       |
+| Let an AI client read and act on the fleet                   | [Owner and access: MCP](/user/users-and-access/#mcp) |
 | Evaluate on push, get notified, back up X-Nix's data         | [Integrations](/user/integrations/)               |
 | Look up one setting                                          | [Configuration reference](/user/configuration/)   |
-| Sign in through an OpenID Connect provider                   | [Users and access: single sign-on](/user/users-and-access/#single-sign-on) |
+| Sign in through an OpenID Connect provider                   | [Owner and access: single sign-on](/user/users-and-access/#single-sign-on) |
 | Find out why something does not work                         | [Troubleshooting](/user/troubleshooting/)         |
 | Move to a newer X-Nix                                        | [Upgrading](/user/upgrading/)                     |

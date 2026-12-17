@@ -23,7 +23,7 @@ import type { CacheEntryView, DeploymentEvaluations, DeploymentTarget, JobWithOu
 // ── Setup ────────────────────────────────────────────────────────────────────
 
 const password = "correct horse battery staple";
-const accounts = new Map([["admin", hash_password(password)], ["operator", hash_password("another password")]]);
+const accounts = new Map([["admin", hash_password(password)]]);
 
 let app: FastifyInstance | null = null;
 
@@ -31,7 +31,7 @@ let app: FastifyInstance | null = null;
 async function start_app(harness: Harness = make_deployment(), caches: Cache[] = [], flakes: Flake[] = [], hosts: Host[] = [], agents?: AgentPool) {
   const poller = new Poller([harness.deployment], null, caches, [], flakes, hosts);
   app = await build_app({ serve_web: false, logger: false, server_name: "workstation", accounts, store: harness.store, poller, agents });
-  const login = await app.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password } });
+  const login = await app.inject({ method: "POST", url: "/api/login", payload: { password } });
   const cookie = String(login.headers["set-cookie"]).split(";")[0];
   const server = app;
   return {
@@ -71,14 +71,14 @@ describe("/api/health", () => {
 });
 
 describe("sign-in limits", () => {
-  it("has an admin without a second factor only read, and gives tokens the longest lifetime", async () => {
+  it("has the owner without a second factor only read, and gives tokens the longest lifetime", async () => {
     const harness = make_deployment();
     const poller = new Poller([harness.deployment], null, [], [], [], []);
     app = await build_app({
       serve_web: false, logger: false, server_name: "workstation", accounts, store: harness.store, poller,
-      sign_in: { session_seconds: 3600, remembered_seconds: 86400, token_days: 90, admin_second_factor: true },
+      sign_in: { session_seconds: 3600, remembered_seconds: 86400, token_days: 90, second_factor_required: true },
     });
-    const login = await app.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password } });
+    const login = await app.inject({ method: "POST", url: "/api/login", payload: { password } });
     const headers = { cookie: String(login.headers["set-cookie"]).split(";")[0] };
 
     expect((await app.inject({ method: "GET", url: "/api/deployments", headers })).statusCode).toBe(200);
@@ -235,7 +235,7 @@ describe("/api/deployments", () => {
     expect(refused.statusCode).toBe(409);
     const jobs = (await inject("GET", "/api/jobs?deployment=host-deploy")).json<{ id: number; kind: string; trigger: string }[]>();
     expect(jobs.map((job) => job.kind)).toEqual(["switch"]);
-    expect(jobs[0]?.trigger).toBe("admin");
+    expect(jobs[0]?.trigger).toBe("the owner");
     expect((await inject("GET", `/api/jobs/${defined(jobs[0]).id}`)).json()).toHaveProperty("output");
     expect((await inject("GET", "/api/jobs?kind=collect")).json()).toEqual([]);
   });
@@ -307,13 +307,13 @@ describe("/api/fleet/select", () => {
 });
 
 describe("/api/fleet/freeze", () => {
-  it("lets an admin freeze the fleet with a reason, shown on the fleet and in each deployment's history, and thaw it", async () => {
+  it("lets the owner freeze the fleet with a reason, shown on the fleet and in each deployment's history, and thaw it", async () => {
     const harness = make_deployment();
     const { inject } = await start_app(harness);
 
     const frozen = await inject("POST", "/api/fleet/freeze", { frozen: true, reason: " release week " });
     expect(frozen.statusCode).toBe(200);
-    expect((await inject("GET", "/api/fleet")).json().freeze).toMatchObject({ reason: "release week", by: "admin" });
+    expect((await inject("GET", "/api/fleet")).json().freeze).toMatchObject({ reason: "release week", by: "the owner" });
     // Freezing again keeps when it began and notes nothing new.
     const since = harness.store.fleet_freeze()!.since_epoch;
     await inject("POST", "/api/fleet/freeze", { frozen: true, reason: "still release week" });
@@ -321,7 +321,7 @@ describe("/api/fleet/freeze", () => {
 
     await inject("POST", "/api/fleet/freeze", { frozen: false });
     expect((await inject("GET", "/api/fleet")).json().freeze).toBeNull();
-    expect(harness.store.events("host-deploy").map((event) => event.message)).toEqual(["Fleet thawed by admin", "Fleet frozen by admin: release week"]);
+    expect(harness.store.events("host-deploy").map((event) => event.message)).toEqual(["Fleet thawed by the owner", "Fleet frozen by the owner: release week"]);
     expect((await inject("POST", "/api/fleet/freeze", { reason: "no flag" })).statusCode).toBe(400);
   });
 });
@@ -398,8 +398,8 @@ describe("/api/jobs/:id/stop", () => {
 
     expect(stopped.statusCode).toBe(200);
     expect(harness.agent.last_run("build")?.stopped).toBe(true);
-    expect(harness.store.job(job_id)).toMatchObject({ state: "failed", exit_code: 143, error: "Stopped by admin" });
-    expect(harness.store.events("host-deploy").map((event) => event.message)).toContain(`admin stopped job #${job_id} (build)`);
+    expect(harness.store.job(job_id)).toMatchObject({ state: "failed", exit_code: 143, error: "Stopped by the owner" });
+    expect(harness.store.events("host-deploy").map((event) => event.message)).toContain(`the owner stopped job #${job_id} (build)`);
     expect((await inject("POST", `/api/jobs/${job_id}/stop`)).statusCode).toBe(409);
     expect((await inject("POST", "/api/jobs/999/stop")).statusCode).toBe(404);
   });
@@ -430,7 +430,7 @@ describe("/api/jobs/:id/stop", () => {
     const stopped = await inject("POST", `/api/jobs/${job_id}/stop`);
 
     expect(stopped.statusCode).toBe(200);
-    expect(harness.store.job(job_id)).toMatchObject({ state: "failed", error: "admin stopped it before it started" });
+    expect(harness.store.job(job_id)).toMatchObject({ state: "failed", error: "the owner stopped it before it started" });
     expect(harness.agent.last_run("build")).toBeUndefined();
   });
 
@@ -444,7 +444,7 @@ describe("/api/jobs/:id/stop", () => {
     await harness.deployment.cycle();
 
     expect(refused.statusCode).toBe(409);
-    expect(harness.store.job(job_id)?.error).not.toBe("Stopped by admin");
+    expect(harness.store.job(job_id)?.error).not.toBe("Stopped by the owner");
   });
 });
 
@@ -468,11 +468,11 @@ describe("stopping a guarded switch", () => {
     expect(stopped.statusCode).toBe(200);
     expect(stopped.json().message).toContain("watchdog was told to roll back");
     const signal = harness.agent.operations.find((operation) => operation.kind === "signal_rollback");
-    expect(signal).toMatchObject({ reason: "Stopped by admin after the activation" });
+    expect(signal).toMatchObject({ reason: "Stopped by the owner after the activation" });
     expect(run.alive).toBe(true);
     expect((await inject("POST", `/api/jobs/${job_id}/stop`)).json().message).toContain("is rolling back");
 
-    harness.agent.end(run, `${switch_mark} outcome rolled-back Stopped by admin after the activation\n`, 1);
+    harness.agent.end(run, `${switch_mark} outcome rolled-back Stopped by the owner after the activation\n`, 1);
     await harness.deployment.cycle();
     expect(harness.store.job(job_id)).toMatchObject({ state: "failed", exit_code: 1 });
     expect(harness.store.job(job_id)!.output).toContain("told its watchdog to roll back");
@@ -505,7 +505,7 @@ describe("stopping a guarded switch", () => {
     const stopped = await inject("POST", `/api/jobs/${job_id}/stop`);
 
     expect(stopped.json().message).toContain("was switching under its watchdog, so the watchdog was told to roll back");
-    expect(harness.agent.operations.find((operation) => operation.kind === "signal_rollback")).toMatchObject({ reason: "Stopped by admin before the activation ended" });
+    expect(harness.agent.operations.find((operation) => operation.kind === "signal_rollback")).toMatchObject({ reason: "Stopped by the owner before the activation ended" });
     expect(run.alive).toBe(true);
     expect(harness.store.job(job_id)!.output).toContain("stopped the switch under its watchdog");
   });
@@ -577,7 +577,7 @@ describe("/api/hosts/:name/runs", () => {
     await harness.deployment.cycle();
 
     expect(stopped.json()).toMatchObject({ ok: true, job_id });
-    expect(harness.store.job(job_id)).toMatchObject({ state: "failed", error: "Stopped by admin" });
+    expect(harness.store.job(job_id)).toMatchObject({ state: "failed", error: "Stopped by the owner" });
   });
 });
 
@@ -595,7 +595,7 @@ describe("logging in", () => {
   it("refuses a wrong password, and every try from an address after five in five minutes, right or wrong", async () => {
     // Signing in to start the app is the first of the five.
     const { server } = await start_app();
-    const attempt = (guess: string) => server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password: guess } });
+    const attempt = (guess: string) => server.inject({ method: "POST", url: "/api/login", payload: { password: guess } });
 
     for (let count = 0; count < 4; count++) expect((await attempt("wrong")).statusCode).toBe(401);
     const refused = await attempt(password);
@@ -604,56 +604,29 @@ describe("logging in", () => {
     expect(refused.json()).toMatchObject({ error: "Too many tries; wait a few minutes." });
   });
 
-  it("refuses every try from an address after twenty failures in five minutes, whatever names they give", async () => {
+  it("signs the install's one owner in with their password, whatever name is sent, and tells the page how", async () => {
     const { server } = await start_app();
-    const attempt = (name: string, guess: string) => server.inject({ method: "POST", url: "/api/login", payload: { name, password: guess } });
+    const attempt = (body: object) => server.inject({ method: "POST", url: "/api/login", payload: body });
 
-    for (let count = 0; count < 20; count++) expect((await attempt(`guess-${count}`, "wrong")).statusCode).toBe(401);
-    const refused = await attempt("operator", "another password");
-
-    expect(refused.statusCode).toBe(429);
-    expect(Number(refused.headers["retry-after"])).toBeGreaterThan(0);
-    expect(refused.json()).toEqual({ error: "Too many tries; wait a few minutes." });
-  });
-
-  it("signs each user in with their own password and tells the page who they are", async () => {
-    const { server } = await start_app();
-    const attempt = (name: string, guess: string) => server.inject({ method: "POST", url: "/api/login", payload: { name, password: guess } });
-
-    const login = await attempt("Operator", "another password");
+    const login = await attempt({ name: "anyone", password });
     const cookie = String(login.headers["set-cookie"]).split(";")[0];
 
     expect(login.statusCode).toBe(204);
-    expect((await server.inject({ method: "GET", url: "/api/me", headers: { cookie } })).json()).toMatchObject({ name: "operator", role: "admin" });
-    expect((await attempt("operator", password)).statusCode).toBe(401);
-    expect((await attempt("nobody", password)).statusCode).toBe(401);
+    expect((await server.inject({ method: "GET", url: "/api/me", headers: { cookie } })).json()).toMatchObject({ via: "session", read_only: false });
+    expect((await attempt({ password: "another password" })).statusCode).toBe(401);
   });
 
-  it("lets a viewer added on the Users page read but change nothing", async () => {
-    const { server, inject } = await start_app();
-    expect((await inject("POST", "/api/users", { name: "vera", role: "viewer", access: null, password: "a long viewer password" })).statusCode).toBe(201);
-    const login = await server.inject({ method: "POST", url: "/api/login", payload: { name: "vera", password: "a long viewer password" } });
-    const headers = { cookie: String(login.headers["set-cookie"]).split(";")[0] };
+  it("lets a read-only token the config declares read, but change nothing and download nothing", async () => {
+    const harness = make_deployment();
+    const secret = "xn_" + "c".repeat(64);
+    const server = await build_app({ serve_web: false, logger: false, accounts, store: harness.store, poller: new Poller([harness.deployment], null), tokens: [{ name: "reader", scope: "read", token: secret }] });
+    app = server;
+    const headers = { authorization: `Bearer ${secret}` };
 
     expect((await server.inject({ method: "GET", url: "/api/deployments", headers })).statusCode).toBe(200);
     expect((await server.inject({ method: "POST", url: "/api/deployments/host-deploy/actions/reboot", headers })).statusCode).toBe(403);
-    expect((await server.inject({ method: "GET", url: "/api/builds/1/products/0", headers })).statusCode).toBe(403);
+    expect((await server.inject({ method: "GET", url: "/api/builds/1/products/0", headers })).json()).toEqual({ error: "A read-only token cannot download build products or install media." });
     expect((await server.inject({ method: "GET", url: "/api/provisioning/media/1/download?path=nixos.iso", headers })).statusCode).toBe(403);
-  });
-
-  it("lets an operator run the day-to-day actions but change no settings, pins, accounts or tokens", async () => {
-    const { server, inject } = await start_app();
-    expect((await inject("POST", "/api/users", { name: "otto", role: "operator", access: null, password: "a long operator password" })).statusCode).toBe(201);
-    const login = await server.inject({ method: "POST", url: "/api/login", payload: { name: "otto", password: "a long operator password" } });
-    const headers = { cookie: String(login.headers["set-cookie"]).split(";")[0] };
-
-    expect((await server.inject({ method: "GET", url: "/api/me", headers })).json()).toMatchObject({ name: "otto", role: "operator" });
-    expect((await server.inject({ method: "POST", url: "/api/deployments/host-deploy/refresh", headers })).statusCode).toBe(200);
-    expect((await server.inject({ method: "POST", url: "/api/deployments/host-deploy/pin", headers, payload: { pin: null } })).statusCode).toBe(403);
-    expect((await server.inject({ method: "POST", url: "/api/users", headers, payload: { name: "eve", role: "admin", access: null, password: "a long other password" } })).statusCode).toBe(403);
-    expect((await server.inject({ method: "GET", url: "/api/users", headers })).statusCode).toBe(403);
-    expect((await server.inject({ method: "GET", url: "/api/builds/1/products/0", headers })).statusCode).toBe(403);
-    expect((await server.inject({ method: "POST", url: "/api/fleet/freeze", headers, payload: { frozen: true } })).statusCode).toBe(403);
   });
 
   it("ends the session on signing out", async () => {
@@ -699,11 +672,10 @@ describe("a path not spelled canonically", () => {
     expect(await raw_request(server, "http://localhost/api/hosts")).toBe("HTTP/1.1 400 Bad Request");
   });
 
-  it("does not let a viewer download", async () => {
+  it("does not let a read-only token download", async () => {
     const { server, inject } = await start_app();
-    await inject("POST", "/api/users", { name: "vera", role: "viewer", access: null, password: "a long viewer password" });
-    const login = await server.inject({ method: "POST", url: "/api/login", payload: { name: "vera", password: "a long viewer password" } });
-    const headers = { cookie: String(login.headers["set-cookie"]).split(";")[0] };
+    const made = await inject("POST", "/api/account/tokens", { name: "reader", read_only: true });
+    const headers = { authorization: `Bearer ${made.json<{ token: string }>().token}` };
 
     for (const url of ["/api/builds/1/%70roducts/0", "/api/provisioning/media/1/%64ownload?path=nixos.iso", "/api/builds/1/products/%30%2F"]) {
       const response = await server.inject({ method: "GET", url, headers });
@@ -712,11 +684,10 @@ describe("a path not spelled canonically", () => {
     expect((await server.inject({ method: "GET", url: "/api/hosts", headers })).statusCode).toBe(200);
   });
 
-  it("lets a viewer read a name holding an escape, but refuses an escaped slash in it, which X-Libs alone would let through", async () => {
+  it("lets a read-only token read a name holding an escape, but refuses an escaped slash in it, which X-Libs alone would let through", async () => {
     const { server, inject } = await start_app();
-    await inject("POST", "/api/users", { name: "vera", role: "viewer", access: null, password: "a long viewer password" });
-    const login = await server.inject({ method: "POST", url: "/api/login", payload: { name: "vera", password: "a long viewer password" } });
-    const headers = { cookie: String(login.headers["set-cookie"]).split(";")[0] };
+    const made = await inject("POST", "/api/account/tokens", { name: "reader", read_only: true });
+    const headers = { authorization: `Bearer ${made.json<{ token: string }>().token}` };
 
     const spaced = await server.inject({ method: "GET", url: "/api/hosts/no%20such%20host", headers });
     const questioned = await server.inject({ method: "GET", url: "/api/hosts/a%3Fb", headers });
@@ -795,7 +766,7 @@ describe("/api/hosts", () => {
     }));
     await harness.host.cycle();
     const { server, inject } = await start_app(harness, [], [], [harness.host]);
-    const cookie = String((await server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password } })).headers["set-cookie"]).split(";")[0];
+    const cookie = String((await server.inject({ method: "POST", url: "/api/login", payload: { password } })).headers["set-cookie"]).split(";")[0];
     const post = (payload: unknown) => server.inject({ method: "POST", url: "/api/hosts/host/next-boot", headers: { cookie }, payload: payload as object });
 
     expect((await inject("GET", "/api/hosts/host")).json<HostView>().next_boot_refusal).toBeNull();
@@ -807,7 +778,7 @@ describe("/api/hosts", () => {
   it("refuses a body that is not JSON before the route takes it for an empty one", async () => {
     const harness = make_deployment();
     const { server } = await start_app(harness);
-    const cookie = String((await server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password } })).headers["set-cookie"]).split(";")[0];
+    const cookie = String((await server.inject({ method: "POST", url: "/api/login", payload: { password } })).headers["set-cookie"]).split(";")[0];
 
     const reply = await server.inject({ method: "POST", url: "/api/deployments/host/diff", headers: { cookie, "content-type": "application/json" }, payload: "{force" });
 
@@ -1040,7 +1011,7 @@ describe("/api/events", () => {
   it("tells an open page once the store changes", async () => {
     const harness = make_deployment();
     const { server } = await start_app(harness);
-    const login = await server.inject({ method: "POST", url: "/api/login", payload: { name: "admin", password } });
+    const login = await server.inject({ method: "POST", url: "/api/login", payload: { password } });
     const address = await server.listen({ host: "127.0.0.1", port: 0 });
     const response = await fetch(`${address}/api/events`, { headers: { cookie: before(String(login.headers["set-cookie"]), ";") } });
     const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
@@ -1056,10 +1027,9 @@ describe("/api/events", () => {
 });
 
 describe("a person's dashboards", () => {
-  it("are kept with their account by page, a viewer's too, cleaned of what is not a dashboard", async () => {
+  it("are kept with the owner's account by page, cleaned of what is not a dashboard", async () => {
     const { server, inject } = await start_app();
-    await inject("POST", "/api/users", { name: "vera", role: "viewer", access: null, password: "a long viewer password" });
-    const login = await server.inject({ method: "POST", url: "/api/login", payload: { name: "vera", password: "a long viewer password" } });
+    const login = await server.inject({ method: "POST", url: "/api/login", payload: { password } });
     const headers = { cookie: String(login.headers["set-cookie"]).split(";")[0] };
     const dashboard = { id: "main", name: "Main", cards: [{ id: "map", kind: "ready", name: "map" }], places: [{ id: "map", x: 0, y: 0, w: 12, h: 10 }] };
     const address = "/api/account/prefs/dashboards";
@@ -1068,7 +1038,7 @@ describe("a person's dashboards", () => {
     const saved = await server.inject({ method: "PUT", url: address, headers, payload: { value: { overview: [dashboard, "nonsense"] } } });
     expect(saved.statusCode).toBe(200);
     expect((await server.inject({ method: "GET", url: address, headers })).json().value).toEqual({ overview: [dashboard] });
-    expect((await inject("GET", address)).json().value).toBeNull();
+    expect((await inject("GET", address)).json().value).toEqual({ overview: [dashboard] });
     expect((await server.inject({ method: "PUT", url: "/api/account/prefs/theme", headers, payload: { value: "dark" } })).statusCode).toBe(404);
   });
 });

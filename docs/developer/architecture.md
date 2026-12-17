@@ -65,7 +65,7 @@ These hold everywhere in the code; a change that breaks one needs a good reason.
 
 ### Start-up order
 
-X-Nix runs on X-App's base server. `src/app.ts` describes the app to it (`define_app`: id, ports, roles, the token
+X-Nix runs on X-App's base server. `src/app.ts` describes the app to it (`define_app`: id, ports, the token
 prefix, declared tokens, and the route table `nix` from `src/shared/nix_api.ts`), and `src/server/main.ts` hands it to
 `run_server` with X-Nix's routes and services:
 

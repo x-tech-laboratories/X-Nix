@@ -1,5 +1,5 @@
 // X-Nix's routes as the calls of its route table, which the page makes and MCP offers at /api/mcp, each run as the
-// caller with their own sign-in, so a viewer's token can read and only an admin's can act. Installing onto a machine
+// caller with their own sign-in, so a read-only token only reads and the owner's other tokens act too. Installing onto a machine
 // wipes its disks, so that is left to the page; so are file downloads and the account routes, which X-App keeps from
 // tokens, and the backups, which the base app offers itself.
 
@@ -38,7 +38,7 @@ function route_table<const Table extends Record<string, RouteToolSpec>>(table: T
 
 export const nix_api = route_table({
   get_health: { route: "GET /api/health", description: "Shows the X-Nix version, the server's name and when it started.", params: [] },
-  get_me: { route: "GET /api/me", description: "Shows who the caller is signed in as and their role.", params: [] },
+  get_me: { route: "GET /api/me", description: "Shows how the caller is signed in: with a session or a token, and whether it only reads.", params: [] },
   list_agents: { route: "GET /api/agents", description: "Lists each host with an agent key and whether its agent is connected now.", params: [] },
 
   list_hosts: { route: "GET /api/hosts", description: "Lists the watched hosts with their status, Nix store usage and boot entries.", params: [] },

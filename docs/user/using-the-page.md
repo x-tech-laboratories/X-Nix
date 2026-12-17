@@ -122,8 +122,8 @@ latest, lowest and highest reading. A status shown only by colour, such as a cac
 `max_input_age`, has its word beside it for a screen reader, and a button repeated on every row, such as **Build**,
 **Roll back** or **Forget**, names its row, such as "Roll back to generation 40".
 
-## Users, Account and Settings
+## Account and Settings
 
-**Users** (admins only) lists who can sign in and every token. **Account** changes your password, turns on a second
+**Account** changes the owner's password, lists every token, turns on a second
 factor and makes tokens. **Settings** holds the theme, the server's version, the MCP address for AI clients, and
-**Backups**. See [Users and access](/user/users-and-access/) and [Integrations](/user/integrations/#backups).
+**Backups**. See [Owner and access](/user/users-and-access/) and [Integrations](/user/integrations/#backups).

@@ -72,7 +72,7 @@ without step 2, until you declare it.
 ## What the server may switch to
 
 By default an agent evaluates, builds and switches to whatever flake and system the server sends, as root through its
-sudo rules, so an admin account or token can point every host at any flake. Two options put limits on the host itself:
+sudo rules, so the owner's account or token can point every host at any flake. Two options put limits on the host itself:
 
 ```nix
 services.x-nix-agent = {
@@ -104,7 +104,7 @@ A refused switch says why on its page, as a pre-switch check's refusal does, and
 as its error. The agent keeps the systems and commits it checked in `/var/lib/x-nix-agent/policy-records.json`.
 
 Both are off by default, as turning them on refuses every flake a host has not listed. They bind the operations X-Nix
-sends, so an admin session or token, or a server misconfigured to use another flake, cannot reach past them. They do
+sends, so the owner's session or token, or a server misconfigured to use another flake, cannot reach past them. They do
 not change the sudo rules: the server can still run programs as the `x-nix-agent` user, which is root-equivalent (see
 [What runs as root](/user/installing/#what-runs-as-root)), so they are not a boundary against someone who has taken
 over the server process itself. Sign what the server sends with

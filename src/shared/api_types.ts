@@ -1138,7 +1138,7 @@ export interface DeploymentView {
   };
 }
 
-// An admin's freeze of every automatic switch, scheduled Build, Build all and flake update across the fleet.
+// The owner's freeze of every automatic switch, scheduled Build, Build all and flake update across the fleet.
 export interface FleetFreeze {
   reason: string;
   // Who froze it, as a job's history names who started it.

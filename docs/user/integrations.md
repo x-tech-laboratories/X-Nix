@@ -35,7 +35,7 @@ Settings → GitHub shows the App, where it is installed, and whether its token 
 installed on, such as nixpkgs, which X-Nix tries on nixpkgs itself; where GitHub refuses, X-Nix reads them anonymously
 with `git ls-remote` instead.
 
-- **Make one on the page.** Settings → GitHub → **Make GitHub App** (admins only) opens GitHub in your browser to make
+- **Make one on the page.** Settings → GitHub → **Make GitHub App** opens GitHub in your browser to make
   a private App with no webhook, allowed to read and write contents and pull requests and to read checks. Give an
   organisation to make it under one you administer. GitHub sends your browser back to X-Nix, which keeps the App's id
   and private key in the state folder (`github-app.json`, `github-app.pem`, readable only by the server), then sends
@@ -140,7 +140,7 @@ scrape_configs:
 | `x_nix_job_duration_seconds` (summary: `_count`, `_sum`) | `kind`, `outcome` | Finished jobs and the seconds they took together. |
 | `x_nix_rollbacks` | `deployment`, `how` (`manual`, `automatic`), `outcome` | Rollbacks someone started, and guarded switches that rolled themselves back. |
 | `x_nix_fleet_runs` | `state` | Fleet runs in each state (`running`, `succeeded`, `failed`, `stopped`). |
-| `x_nix_fleet_frozen` | | 1 while an admin has [frozen the fleet](/user/fleet/#freezing-the-fleet), else 0. |
+| `x_nix_fleet_frozen` | | 1 while the owner has [frozen the fleet](/user/fleet/#freezing-the-fleet), else 0. |
 | `x_nix_last_successful_poll_timestamp_seconds` | `owner`, `kind` | When each host's, flake's, deployment's and cache's last cycle ended without an error. |
 | `x_nix_poller_last_tick_timestamp_seconds` | | When the poller last began a cycle. |
 
@@ -154,9 +154,9 @@ pruned, which `rate()` and `increase()` take as a reset. An alert on a deploymen
 
 ## Backups
 
-X-Nix's database holds the users added under Settings → Users, their sessions and tokens, and every job, event, build and
+X-Nix's database holds the owner's sessions and tokens, and every job, event, build and
 reading. It is backed up once a day into `<state dir>/backups`, keeping the last 14 daily copies. Under **Backups** on
-the Settings page, an admin changes that schedule, backs up by hand, restores, or deletes a backup.
+the Settings page, the owner changes that schedule, backs up by hand, restores, or deletes a backup.
 
 ![Backups on the Settings page](/assets/screenshots/backups.png)
 

@@ -22,7 +22,7 @@
           ''
         );
         serverKeyFile = keys.private "server-key";
-        # The tests act as an admin who has set up no second factor.
+        # The tests act as the owner, who has set up no second factor.
         signIn.adminSecondFactor = false;
         hosts = {
           server.agent_key = keys.public "server-agent";

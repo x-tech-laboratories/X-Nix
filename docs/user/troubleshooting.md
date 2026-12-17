@@ -29,12 +29,12 @@ A job's own output, with the commands it ran, is on its page under **Jobs**; see
 
 ## Signing in
 
-- **An admin can only read.** Admins must set up a second factor on the Account page before they change anything;
+- **The owner can only read.** The owner must set up a second factor on the Account page before they change anything;
   see [Signing in](/user/users-and-access/#signing-in).
-- **"Too many tries; wait a few minutes."** The sign-in limits count by name and by address. Behind a reverse proxy on
+- **"Too many tries; wait a few minutes."** The sign-in limits count by address. Behind a reverse proxy on
   another machine every visitor shares one address; run the proxy on the server's machine.
-- **"There is no X-Nix user named …" after single sign-on.** The provider proved who you are, but X-Nix has no user of
-  that name; an admin adds one under **Settings → Users**.
+- **Single sign-on is refused.** The provider proved who you are, but the name it gives is not the owner's; name the
+  owner in the password file with `npm run hash-password -- <name> <file>`.
 - **A password file change does nothing.** The file is read at start; restart the server.
 
 ## A host's agent is not connected

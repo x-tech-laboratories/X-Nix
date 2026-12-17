@@ -97,7 +97,7 @@ An automatic switch to a system that failed or rolled back (its health checks or
 again, and so is one a person undid by switching or rolling the host back to another system by hand. Each retry waits
 `retry_interval` (15 minutes by default), doubled after each attempt, so the second waits twice as long and the third
 four times. After the third attempt the switch **locks**: X-Nix does not switch the host to that system by itself
-again until a newer revision names another system, a person or a fleet run switches the host, or an admin presses
+again until a newer revision names another system, a person or a fleet run switches the host, or the owner presses
 **Clear** on the host's System tab. A switch a newer revision superseded is not an attempt. Under **Target system** the
 page shows the attempts so far, how the last one ended and why, and when the next is due or that the switch is locked.
 A locked switch counts as a failed switch for later [fleet stages](/user/fleet/#staged-automatic-switches). While the agent that builds or switches the system is not connected

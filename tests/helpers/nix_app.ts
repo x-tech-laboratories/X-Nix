@@ -1,5 +1,5 @@
 // X-Nix's server as the tests build it: the base app's server with X-Nix's routes, on parts a test makes, signed in
-// from an accounts list as the old server took one.
+// as the install's one owner, from an accounts list as the old server took one.
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -15,7 +15,6 @@ import { EventStream } from "@x-tech-laboratories/x-app/server/events";
 import { app } from "../../src/app.ts";
 import type { AgentPool } from "../../src/server/agents/agent.ts";
 import { create_hub, type Hub } from "../../src/server/agents/hub.ts";
-import { roles } from "../../src/server/auth.ts";
 import { fleet_settings } from "../../src/server/config.ts";
 import { Fleet } from "../../src/server/fleet.ts";
 import type { Poller } from "../../src/server/poller.ts";
@@ -36,7 +35,7 @@ export interface TestAppOptions {
   logger?: boolean;
   server_name?: string;
   accounts: Map<string, string>;
-  sign_in?: { session_seconds?: number | null; remembered_seconds?: number | null; token_days?: number | null; admin_second_factor?: boolean };
+  sign_in?: { session_seconds?: number | null; remembered_seconds?: number | null; token_days?: number | null; second_factor_required?: boolean };
   store: Store;
   poller: Poller;
   hub?: Hub;
@@ -61,6 +60,12 @@ const no_backups: BackupMethods = {
 
 // ── App ──────────────────────────────────────────────────────────────────────
 
+// The install's one owner from an accounts list of `name → hash`, as the accounts file's first line gives it.
+export function owner_password_of(accounts: Map<string, string>): { hash: string; identity: string } | null {
+  const [first] = accounts;
+  return first === undefined ? null : { hash: first[1], identity: first[0] };
+}
+
 export async function build_app(options: TestAppOptions): Promise<FastifyInstance> {
   const { store, poller, agents } = options;
   const server_name = options.server_name ?? "workstation";
@@ -77,8 +82,8 @@ export async function build_app(options: TestAppOptions): Promise<FastifyInstanc
     ...(options.github_app ? { github_app: options.github_app } : {}),
   } as unknown as NixWorld;
   const accounts = new AccountStore({
-    database: new DatabaseSync(":memory:"), app_name: "X-Nix", roles: [...roles], token_prefix: "xn", declared: options.accounts,
-    declared_tokens: read_declared_tokens(options.tokens, { scopes: app.declared_tokens!.scopes }).filter((token) => token.role !== null),
+    database: new DatabaseSync(":memory:"), app_name: "X-Nix", token_prefix: "xn", owner_password: owner_password_of(options.accounts),
+    declared_tokens: read_declared_tokens(options.tokens, { scopes: app.declared_tokens!.scopes }).filter((token) => token.signs_in),
     ...(options.sign_in?.token_days !== undefined ? { longest_token_days: options.sign_in.token_days } : {}),
   });
   const database = new DatabaseSync(":memory:");
@@ -92,7 +97,7 @@ export async function build_app(options: TestAppOptions): Promise<FastifyInstanc
     routes: nix_routes,
     ...(options.sign_in?.session_seconds !== undefined ? { session_seconds: options.sign_in.session_seconds } : {}),
     ...(options.sign_in?.remembered_seconds !== undefined ? { remembered_seconds: options.sign_in.remembered_seconds } : {}),
-    ...(options.sign_in?.admin_second_factor ? { second_factor_from: "admin" } : {}),
+    ...(options.sign_in?.second_factor_required ? { second_factor_required: true } : {}),
   });
   return server;
 }

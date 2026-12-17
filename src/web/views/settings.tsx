@@ -81,7 +81,7 @@ function History() {
     },
   });
   return (
-    <SettingRow label="Clear history" hint="Deletes all finished jobs, builds, events, fleet runs and chart samples at once. Admins only.">
+    <SettingRow label="Clear history" hint="Deletes all finished jobs, builds, events, fleet runs and chart samples at once.">
       <button className="danger" onClick={clear}>Clear history</button>
     </SettingRow>
   );

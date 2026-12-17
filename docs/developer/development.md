@@ -9,7 +9,7 @@ sidebar:
 ```sh
 nix develop                              # or nix-shell: Node 24 and the tools
 npm install
-npm run hash-password -- admin           # writes password.hash, which dev:server reads
+npm run hash-password                    # writes the owner's password.hash, which dev:server reads
 npm run dev:server                       # the API on http://127.0.0.1:7720, against config.example.json
 npm run dev:web                          # the page, reaching the API through Vite's proxy
 ```
@@ -30,7 +30,7 @@ machine to see readings.
 | `npm test`              | `vitest run`.                                           |
 | `npm run coverage`      | The tests with coverage; raises the floor in `config/vitest.config.ts`, which only rises. |
 | `npm run lint`          | `oxlint` with `.oxlintrc.json`: the correctness rules as errors and the suspicious ones as warnings, with the TypeScript, unicorn, React (hooks included), jsx-a11y, promise, import and vitest plugins. A few rules that only misfire here are off, each named in the file. |
-| `npm run hash-password` | Adds a user to the password file.                       |
+| `npm run hash-password` | Writes the owner's password to the password file.       |
 
 The agent runs from source with `node src/agent/main.ts` and `X_NIX_AGENT_URL`, `X_NIX_AGENT_KEY_FILE`,
 `X_NIX_AGENT_HOST` and `X_NIX_AGENT_STATE_DIR` set.

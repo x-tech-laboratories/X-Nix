@@ -49,14 +49,14 @@ the module, `database` and `backups_folder` are required.
 
 | Key                  | Default            | Meaning                                                                       |
 | -------------------- | ------------------ | ----------------------------------------------------------------------------- |
-| `database`           | required           | The SQLite database. Its folder also holds `accounts.db` (users, sessions and tokens) and the built-in agent's state. |
+| `database`           | required           | The SQLite database. Its folder also holds `accounts.db` (the owner's sessions and tokens) and the built-in agent's state. |
 | `backups_folder`     | required           | Where backups of the database go.                                             |
 | `session_seconds`    | until the browser closes | How long a sign-in without Keep me signed in lasts at most. The module's `signIn.sessionLifetime`. |
 | `remembered_seconds` | 400 days           | How long a sign-in with Keep me signed in lasts. The module's `signIn.rememberedLifetime`. |
 | `token_days`         | no limit           | The longest a token lasts, in days. The module's `signIn.tokenLifetime`.      |
-| `second_factor_from` | none               | The lowest role that must set up a second factor before it changes anything, such as `admin`. The module's `signIn.adminSecondFactor`. |
-| `admin_name`         | `admin`            | The user a line holding only a hash in the password file signs in as.         |
-| `proxy_user_header`  | none               | Sign in whoever a reverse proxy names in this header, such as `Remote-User`; only from `trusted_proxies`. |
+| `second_factor_required` | `false`        | The owner must set up a second factor before they change anything. The module's `signIn.adminSecondFactor`. An older config's `second_factor_from` still turns it on. |
+| `admin_name`         | `admin`            | The owner's name, for single sign-on and the proxy, when the password file holds only a hash. |
+| `proxy_user_header`  | none               | Sign the owner in when a reverse proxy names them in this header, such as `Remote-User`; only from `trusted_proxies`. |
 | `trusted_proxies`    | `127.0.0.1`, `::1` | The proxies whose `proxy_user_header` is believed.                            |
 | `tokens`             | none               | Read-only tokens declared for other apps; see [Tokens](/user/users-and-access/#tokens). |
 
@@ -67,7 +67,7 @@ the module, `database` and `backups_folder` are required.
   "session_seconds": 43200,
   "remembered_seconds": 2592000,
   "token_days": 90,
-  "second_factor_from": "admin"
+  "second_factor_required": true
 }
 ```
 

@@ -28,9 +28,10 @@
     "@fastify/static": "^11.0.0",
     "@fastify/websocket": "^11.3.8",
     "@modelcontextprotocol/server": "^2.5.0",
-    "@x-tech-laboratories/halon": "^0.45.0",
-    "@x-tech-laboratories/x-app": "^0.170.0",
-    "@x-tech-laboratories/x-app-agent": "^0.136.1",
+    "@peculiar/x509": "^3.1.0",
+    "@x-tech-laboratories/halon": "^0.50.7",
+    "@x-tech-laboratories/x-app": "^0.207.0",
+    "@x-tech-laboratories/x-app-agent": "^0.142.0",
     "fastify": "^5.12.9",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
