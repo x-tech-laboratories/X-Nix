@@ -19,7 +19,7 @@ describe("the fleet's freeze", () => {
     const text = text_of(await render_loaded(<FrozenBanner />));
 
     expect(text).toContain("The fleet is frozen by ada since");
-    expect(text).toContain(": release week. No automatic switch, scheduled Build, Build all or flake update starts until an admin thaws it");
+    expect(text).toContain(": release week. No automatic switch, scheduled Build, Build all or flake update starts until the owner thaws it");
   });
 
   it("shows nothing while the fleet is not frozen", async () => {

@@ -1,5 +1,5 @@
 // X-Nix's routes as the calls of its route table, which the page makes and MCP offers at /api/mcp, each run as the
-// caller with their own sign-in, so a viewer's token can read and only an admin's can act. Installing onto a machine
+// caller with their own sign-in, so a read-only token only reads and the owner's other tokens act too. Installing onto a machine
 // wipes its disks, so that is left to the page; so are file downloads and the account routes, which X-App keeps from
 // tokens, and the backups, which the base app offers itself.
 

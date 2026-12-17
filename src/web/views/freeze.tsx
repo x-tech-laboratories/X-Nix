@@ -1,4 +1,4 @@
-// The fleet's freeze: a banner over every page while an admin has frozen the fleet, and the button on the Hosts page that
+// The fleet's freeze: a banner over every page while the owner has frozen the fleet, and the button on the Hosts page that
 // freezes it with a reason or thaws it.
 
 import { Dialog, open_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
@@ -22,7 +22,7 @@ export function FreezeNotice({ freeze }: { freeze: FleetFreeze }) {
   return (
     <div className="banner tone-fill-warn" role="note">
       <strong>The fleet is frozen</strong> by {freeze.by} since <Age epoch={freeze.since_epoch} />{freeze.reason ? <>: {freeze.reason}</> : null}. No automatic
-      switch, scheduled Build, Build all or flake update starts until an admin thaws it; people and fleet runs still can.
+      switch, scheduled Build, Build all or flake update starts until the owner thaws it; people and fleet runs still can.
     </div>
   );
 }
