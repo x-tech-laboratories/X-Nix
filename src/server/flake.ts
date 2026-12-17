@@ -836,7 +836,8 @@ export class Flake {
     const opened = succeeded || held ? opened_pull_request(finished.output) : undefined;
     const watching = opened === undefined ? {} : { watched_pull_request: { number: opened, update_job_id: job.id, ...(held ? { held } : {}) } };
     this.store.save_evaluation(this.id, { ...this.state(), last_update: { job_id: job.id, succeeded, finished_epoch: this.now(), summary }, ...watching });
-    this.store.add_event(this.id, this.now(), succeeded ? "info" : "error", succeeded ? `Update finished: ${summary}` : `Update failed: ${summary}`);
+    const stopped = finished.state === "stopped";
+    this.store.add_event(this.id, this.now(), succeeded || stopped ? "info" : "error", succeeded ? `Update finished: ${summary}` : `Update ${stopped ? "stopped" : "failed"}: ${summary}`);
     const read = await this.read(succeeded ? "update" : "read", succeeded ? job.id : null);
     // An update that moved the flake made the revision the read finds.
     if (succeeded && read.changed && read.revision !== null) this.store.set_job_revision(job.id, read.revision.id);
@@ -844,7 +845,6 @@ export class Flake {
     // A direct push or write landed what the update carried; one that opened a pull request lands as that merges.
     if (succeeded && opened === undefined) this.landed();
     else if (!succeeded) {
-      const stopped = (finished.error ?? "").startsWith("Stopped by");
       this.put_back(stopped ? `update #${job.id} was stopped` : held ? `the candidate of update #${job.id} did not build` : `update #${job.id} failed`, !stopped);
     }
     // A pull request whose candidate's Builds passed is set to merge now rather than on the next cycle.
@@ -924,7 +924,7 @@ export class Flake {
     const failed = results.filter((entry) => entry.result !== "built").map((entry) => `${entry.id} (${entry.result})`);
     const built = results.filter((entry) => entry.result === "built").map((entry) => entry.id);
     const summary = `${built.length} of ${results.length} Builds passed${built.length > 0 ? `: ${built.join(", ")}` : ""}`;
-    if (memory.stopped_by !== null) return this.end_builds(parent, memory, "failed", `Stopped by ${memory.stopped_by}: ${summary}`);
+    if (memory.stopped_by !== null) return this.end_builds(parent, memory, "stopped", `Stopped by ${memory.stopped_by}: ${summary}`);
     if (failed.length > 0) {
       const left = memory.lands ? `left on ${memory.branch}` : "left in its pull request, which is not set to merge";
       return this.end_builds(parent, memory, "failed", `The new lock does not build for ${failed.join(", ")}, so it does not land; it is ${left}`);
@@ -944,7 +944,7 @@ export class Flake {
     if (followed.outcome !== "ended") return;
     const finished = this.store.job(child.id)!;
     const what = child.kind === "land" ? "Land" : `${child.target}: Build`;
-    this.store.append_output(parent.id, `${what} #${child.id} ${finished.state === "succeeded" ? "passed" : `failed: ${finished.error ?? "the job failed"}`}\n`);
+    this.store.append_output(parent.id, `${what} #${child.id} ${finished.state === "succeeded" ? "passed" : `${finished.state}: ${finished.error ?? "the job failed"}`}\n`);
     if (child.kind === "build") builder?.ended(finished);
   }
 
@@ -999,7 +999,7 @@ export class Flake {
   }
 
   // Ends the update once its Builds, and its Land, have.
-  private async end_builds(parent: Job, memory: UpdateBuildsMemory | null, state: "succeeded" | "failed", summary: string): Promise<void> {
+  private async end_builds(parent: Job, memory: UpdateBuildsMemory | null, state: "succeeded" | "failed" | "stopped", summary: string): Promise<void> {
     this.store.append_output(parent.id, `${summary}\n`);
     this.store.set_progress(parent.id, summary);
     this.store.finish_job(parent.id, state, state === "succeeded" ? 0 : null, state === "succeeded" ? null : summary, this.now());
@@ -1040,7 +1040,7 @@ function candidate_of(job: JobWithOutput | null): { commit: string; branch: stri
 function candidate_result(child: Job | null): CandidateResult {
   if (child === null || child.state === "running") return "not started";
   if (child.state === "succeeded") return "built";
-  return child.error?.startsWith("Stopped") === true ? "stopped" : "failed";
+  return child.state === "stopped" || child.state === "superseded" ? "stopped" : "failed";
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────

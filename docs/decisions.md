@@ -211,3 +211,26 @@ after the builds by having the update job wait for them, which holds one agent r
 For a push, landing with a second full update after the Builds, which could take inputs that moved since and land a
 lock nothing built. Having a newer revision of the branch supersede the Builds, which would throw away a check of a
 lock that a moved branch does not change.
+
+## A stopped or superseded job is no failure, and has a state of its own
+
+Decided 2026-12-17 (the user's choice). Replaces ending such jobs `failed`, told apart only by their error starting
+"Stopped by" or "Superseded by revision".
+
+A job ends `succeeded`, `failed`, `stopped` or `superseded`. `stopped` is a job a person stopped, on its page, through a
+fleet run's Stop, or before it started; `superseded` is one newer work made stale: a newer revision, or a person's
+newer switch taking its place before it started. Only `failed` is a failure. The page shows Stopped and Superseded in
+grey, as a state ended on purpose rather than one that needs a look, told apart by their words; charts draw them in two
+greys. A fleet run skips a host whose job was stopped and ends `stopped` when it skipped any host and none failed; it
+tries a superseded host again, as before. A Build all or an update a person stopped ends `stopped`. Jobs kept from
+before are moved to the new states by their errors.
+
+**Why.** Every reader of a job's state had to remember to read its error as well, and the ones that did not counted a
+person's Stop or a newer revision as a failure. A state of its own says it once. Grey, not amber: the job did what the
+person asked; a host left behind its target shows that on its own status.
+
+**Ruled out.** Keeping `failed` with the error prefix and fixing each reader, which the next new reader gets wrong
+again. Amber for Stopped, which reads as something to look at when nothing is wrong. Changing what an evaluation, a
+system build or a cache entry keeps when its job was stopped: those rows keep their own states, so a stopped Build is
+still not built, and its retry waits as a failed one's does.
+

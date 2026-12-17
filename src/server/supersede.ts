@@ -16,7 +16,7 @@
 //      checks again after that): its agent is asked to stop it through the switch's gate, which the switch takes
 //      before it begins to change the host, so the stop either comes first or is refused. A run that has said nothing of a build phase (an older agent) or has gone past
 //      it is never stopped, and neither is a switch a person asked for.
-//   4. A stopped job ends "Superseded by revision …", naming the revision on the job, which nothing reads as a failure;
+//   4. A stopped job ends superseded, "Superseded by revision …", naming the revision on the job: no failure;
 //      what it was doing is absent again, at R2, and the owners' absences start it from there.
 //
 // A job is older than R2 when its revision is placed earlier on the branch or was abandoned; a job whose revision is not
@@ -189,7 +189,7 @@ export function note_stopped(store: Store, flake_id: string, job: Job, max_delay
 // ── Stopping ─────────────────────────────────────────────────────────────────
 
 // How the reason of a job a newer revision stopped begins.
-export const superseded_prefix = "Superseded by revision";
+const superseded_prefix = "Superseded by revision";
 
 export function superseded_reason(revision: string): string {
   return `${superseded_prefix} ${short_revision(revision)}`;
@@ -198,7 +198,7 @@ export function superseded_reason(revision: string): string {
 // Ends a superseded job at once, naming the revision that superseded it, so its owner never reads it as a failure.
 export function end_superseded(store: Store, job: Job, by: FlakeRevision, reason: string, now: number): void {
   store.append_output(job.id, `${reason}; stopped so the new revision runs in its place\n`);
-  store.finish_job(job.id, "failed", null, reason, now);
+  store.finish_job(job.id, "superseded", null, reason, now);
   store.set_superseded_by(job.id, by.id);
   store.add_event(job.deployment_id, now, "info", `Job #${job.id} (${job.kind}) stopped: ${reason.toLowerCase()}`);
 }

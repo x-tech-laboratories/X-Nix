@@ -45,6 +45,9 @@ export const outcome_parts: [state: JobState, label: string, color: string][] = 
   ["succeeded", "succeeded", "var(--status-success)"],
   ["failed", "failed", "var(--status-danger)"],
   ["running", "running", "var(--accent)"],
+  // Neither is a failure, so both are grey, one darker than the other to tell them apart.
+  ["stopped", "stopped", "var(--text-tertiary)"],
+  ["superseded", "superseded", "var(--border-hover)"],
 ];
 
 const outcome_legend = outcome_parts.map(([, label, color]): [string, string] => [label, color]);

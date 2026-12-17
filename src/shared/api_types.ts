@@ -26,7 +26,9 @@ export const job_kinds = [
 ] as const;
 export type JobKind = (typeof job_kinds)[number];
 
-export const job_states = ["running", "succeeded", "failed"] as const;
+// How a job ended, or that it still runs. A job a person stopped ends stopped, and one newer work made stale (a newer
+// revision, or a person's newer action taking its place) ends superseded; neither is a failure.
+export const job_states = ["running", "succeeded", "failed", "stopped", "superseded"] as const;
 export type JobState = (typeof job_states)[number];
 
 export interface Job {

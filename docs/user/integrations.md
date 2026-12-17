@@ -137,8 +137,8 @@ scrape_configs:
 | `x_nix_agent_gone_since_timestamp_seconds` | `host` | Since when an absent agent has been gone. |
 | `x_nix_agents` | `state` (`connected`, `gone`) | How many declared agents are in each state. |
 | `x_nix_jobs_running` | `kind` | Running jobs of each kind. |
-| `x_nix_job_duration_seconds` (summary: `_count`, `_sum`) | `kind`, `outcome` | Finished jobs and the seconds they took together. |
-| `x_nix_rollbacks` | `deployment`, `how` (`manual`, `automatic`), `outcome` | Rollbacks someone started, and guarded switches that rolled themselves back. |
+| `x_nix_job_duration_seconds` (summary: `_count`, `_sum`) | `kind`, `outcome` (`succeeded`, `failed`, `stopped`, `superseded`) | Finished jobs and the seconds they took together. |
+| `x_nix_rollbacks` | `deployment`, `how` (`manual`, `automatic`), `outcome` | Rollbacks someone started that ended (one stopped is not counted), and guarded switches that rolled themselves back. |
 | `x_nix_fleet_runs` | `state` | Fleet runs in each state (`running`, `succeeded`, `failed`, `stopped`). |
 | `x_nix_fleet_frozen` | | 1 while the owner has [frozen the fleet](/user/fleet/#freezing-the-fleet), else 0. |
 | `x_nix_last_successful_poll_timestamp_seconds` | `owner`, `kind` | When each host's, flake's, deployment's and cache's last cycle ended without an error. |

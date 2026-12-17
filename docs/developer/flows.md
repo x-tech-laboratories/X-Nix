@@ -8,10 +8,12 @@ How each long-running process in X-Nix moves, from the outside in. File names po
 
 ## A job's life
 
-Every job, of any kind, moves through the same three states. The owner creates the row when it starts the run, and
-finishes it when the run's exit status arrives or the start fails.
+Every job, of any kind, moves through the same states. The owner creates the row when it starts the run, and finishes
+it when the run's exit status arrives or the start fails, as `succeeded` or `failed`; a job a person stopped ends
+`stopped`, and one newer work made stale ends `superseded`. Neither of those two is a failure: the page shows both in
+grey, a fleet run skips or retries the host, and a Build all or update a person stopped ends `stopped` too.
 
-![A job's states: running, then succeeded or failed](/assets/diagrams/job-states.png)
+![A job's states: running, then succeeded, failed, stopped or superseded](/assets/diagrams/job-states.png)
 
 ## Agent connection and login
 
@@ -358,7 +360,7 @@ read from the `evaluations` table each time. When an update or a read moves a fl
    evaluation of it names a system the kept job builds, until the host runs that revision or a later one, the build
    fails or the automatic switch to it locks (`landing_revision` in `deployment/targets.ts`); then the deployment
    catches up with the newest.
-7. **Stopping** (`stop_superseded`, `end_superseded`): the run is stopped and the job ends `failed` with "Superseded by
+7. **Stopping** (`stop_superseded`, `end_superseded`): the run is stopped and the job ends `superseded` with "Superseded by
    revision …", naming the revision in `jobs.superseded_by_revision_id`; a job whose run is still starting, or ended
    before the stop reached it, is left alone. A waiting switch is ended without a run to stop, its `switch_wait`
    cleared. A stopped Build's `running` rows are deleted, and a stopped push's entries become `unknown`. Nothing starts
@@ -425,7 +427,7 @@ an older agent, which ignores `candidate`, builds inside the update and lands as
    Builds passed is tended at once, which sets it to merge.
 
 `Flake.stop_before_start` (through `POST /api/jobs/:id/stop`) stops such an update: it notes who stopped it, stops its
-running children and starts no more, and the update ends as `Stopped by …` on the step that finds none running.
+running children and starts no more, and the update ends `stopped`, "Stopped by …", on the step that finds none running.
 Nothing supersedes the Builds: they are not any deployment's or cache's jobs, and no newer update starts while they run.
 
 ## Cache check and Build all
@@ -502,7 +504,8 @@ servers.
 
 ![What the fleet runner does every 5 seconds](/assets/diagrams/fleet-run-cycle.png)
 
-A host whose job ended "Superseded by revision …" goes back to `queued` with the job appended to
+A host whose job ended `stopped` is `skipped`, and a run with a skipped host and none failed ends `stopped`. A host
+whose job ended `superseded` goes back to `queued` with the job appended to
 `FleetHost.superseded_jobs` (`retry_superseded`). It starts again, through `Deployment.act()` with the last superseded
 job as `parent_job_id`, once its deployment's `Evaluation.flake_revision` is no longer that job's revision, or
 `sync_timeout` after it was superseded (`retry_ready`); until then it keeps its stage unfinished, so a staged run's next

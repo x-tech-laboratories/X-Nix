@@ -158,7 +158,7 @@ describe("stopping a job that waits on its host to wake", () => {
     pool.add("tide", fake_agent("tide", operations));
 
     expect(outcome).toEqual({ ok: true, message: `Stopped job #${job_id} before it started`, job_id });
-    expect(store.job(job_id)).toMatchObject({ state: "failed", error: "Stopped by admin", finished_epoch: 200 });
+    expect(store.job(job_id)).toMatchObject({ state: "stopped", error: "Stopped by admin", finished_epoch: 200 });
     expect(store.events("tide-deploy").map((event) => event.message)).toEqual([`admin stopped job #${job_id} (build) before its host woke`]);
     expect(pool.is_starting("run-1")).toBe(false);
     expect(operations).toEqual([]);

@@ -25,7 +25,7 @@ export type Translate = (job: Job, chunk: string, ended: boolean) => string;
 
 // Copies the run's new output into the job and finishes the job once the run has ended; `describe` names a failing exit
 // code its owner knows better, such as a timeout, and `translate` rewrites output such as nix's structured log. A run
-// someone stopped fails as stopped by them, whatever its exit code.
+// someone stopped ends stopped, by them, whatever its exit code.
 //
 // A run that succeeded leaves its job running, with no run of its own, when `goes_on` says the job goes on past it.
 export async function follow(
@@ -40,7 +40,7 @@ export async function follow(
       const by = agents.stopped_by(job.run_id!, true);
       if (by === null && state === "succeeded" && goes_on?.(job.id) === true) store.detach_run(job.id);
       else if (by === null) store.finish_job(job.id, state, exit_code, error, now());
-      else store.finish_job(job.id, "failed", exit_code, `Stopped by ${by}`, now());
+      else store.finish_job(job.id, "stopped", exit_code, `Stopped by ${by}`, now());
     },
   };
   const followed = await follow_run(agents.get(job.agent), job.run_id!, job.output_offset, sink, {
@@ -365,7 +365,7 @@ export async function start_run(
 }
 
 // Shows a job as waking its host until its run starts, and fails it with why when the run never does; a job stopped
-// while it waited fails as stopped, and stop_job has already noted that in the history.
+// while it waited ends stopped, and stop_job has already noted that in the history.
 export function track_wake(
   store: Store, job_id: number, host: string, waking: Promise<void>, now: () => number, on_failure: (error: string) => void = () => {},
 ): void {
@@ -374,7 +374,7 @@ export function track_wake(
     const message = error instanceof Error ? error.message : String(error);
     store.append_output(job_id, `${message}\n`);
     if (error instanceof StoppedBeforeStart) {
-      store.finish_job(job_id, "failed", null, `Stopped by ${error.by}`, now());
+      store.finish_job(job_id, "stopped", null, `Stopped by ${error.by}`, now());
       return;
     }
     store.finish_job(job_id, "failed", null, "The job could not be started", now());

@@ -236,7 +236,7 @@ from `R1` to `R2`:
    deployments share is stopped only when none of them still needs it.
 3. Every waiting or building switch of an older revision is stopped. A switch past its pre-switch checks, which run
    before its build and again after it (its activation has begun), is never stopped; it ends, and the host is then simply behind `R2`.
-4. The stopped jobs end as "Superseded by revision …", which nothing reads as a failure, and their absences move to
+4. The stopped jobs end `superseded`, "Superseded by revision …", which is no failure, and their absences move to
    `R2`.
 
 `max_supersede_delay` stays as the guard against a flake that moves faster than it builds: once the chain of a

@@ -263,7 +263,7 @@ describe("build all", () => {
     const parent = started.job_id!;
     expect(await harness.cache.stop_before_start(999, "ada")).toBeNull();
     expect(await harness.cache.stop_before_start(parent, "ada")).toMatchObject({ ok: true, job_id: parent });
-    expect(harness.store.job(parent)).toMatchObject({ state: "failed", error: "Stopped by ada: 0 of 3 targets built (stopped or not started: Alpha, Beta, kernel)" });
+    expect(harness.store.job(parent)).toMatchObject({ state: "stopped", error: "Stopped by ada: 0 of 3 targets built (stopped or not started: Alpha, Beta, kernel)" });
     expect(harness.agent.long_runs).toHaveLength(1);
     expect(harness.cache.reading()?.build_all?.results.map((result) => result.result)).toEqual(["stopped", "not_started", "not_started"]);
   });
