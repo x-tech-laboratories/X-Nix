@@ -408,7 +408,7 @@ describe("/api/jobs/:id/stop", () => {
     const harness = make_deployment();
     const flake = new Flake(flake_settings({ id: "config", url: "github:owner/config", push_ssh_key: "/k", check_update: "build", input_check_interval: null }), {
       store: harness.store, agents: harness.agents, now: () => clock.now, checked_attributes: () => ["host"],
-      candidate_builders: () => [{ id: "host-deploy", agent: () => null, host_name: () => "host", operation: () => ({ kind: "programs", steps: [{ argv: ["nix", "build"] }] }), ended: () => {} }],
+      candidate_builders: () => [{ id: "host-deploy", agent: () => null, host_name: () => "host", priority: () => 0, operation: () => ({ kind: "programs", steps: [{ argv: ["nix", "build"] }] }), ended: () => {} }],
     });
     harness.agent.answers.push(["flake metadata", metadata()]);
     const { inject } = await start_app(harness, [], [flake], [], harness.agents);

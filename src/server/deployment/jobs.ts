@@ -126,6 +126,8 @@ export interface CandidateBuilder {
   // The agent the Build runs on now, the server's own for null, and that host's name.
   agent(): string | null;
   host_name(agent: string | null): string;
+  // The deployment's build_priority, which orders the Builds waiting for a host.
+  priority(): number;
   // What the Build runs, or null when the deployment's flake cannot be fixed at a commit.
   operation(commit: string): Operation | null;
   // Keeps what a finished Build built, as the deployment's own Build does, so the landed revision's build finds it.
@@ -136,6 +138,7 @@ export function candidate_builder(d: DeploymentCore): CandidateBuilder {
   return {
     id: d.id,
     agent: () => d.agent_for("build"),
+    priority: () => d.settings.build_priority,
     host_name: (agent) => d.host_name(agent),
     operation: (commit) => candidate_build_operation(d, commit),
     ended: (job) => candidate_build_ended(d, job),

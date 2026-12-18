@@ -155,6 +155,8 @@ export interface DeploymentSettings {
   build_agents: string[];
   build_args: string[];
   build_root_dir: string | null;
+  // Which waiting build takes a free slot on a build host first: the higher, the sooner (see deployment/build_gate.ts).
+  build_priority: number;
   // The cache's URL, taken from the cache the deployment names when it names one.
   cache_url: string | null;
   // The declared cache that builds the deployment's system, or null when it builds on its own.
@@ -706,6 +708,8 @@ export function deployment_settings(
   // A switch of the server's own host is confirmed only once the server and its agent are back, so the default rollback waits longer there.
   const default_confirm_timeout = activates_own_host && values.magic_rollback == null ? "2m" : "30s";
   if (pin !== null && !is_pin(pin)) throw new ConfigError(`\`pin\` of ${read.owner} must be a commit hash or a tag name`);
+  const build_priority = values.build_priority ?? 0;
+  if (typeof build_priority !== "number" || !Number.isInteger(build_priority)) throw new ConfigError(`\`build_priority\` of ${read.owner} must be a whole number`);
   if (pin !== null && pinned_flake(flake, pin) === null) throw new ConfigError(`\`pin\` of ${read.owner} needs a git or forge flake, not ${flake}`);
   const settings: DeploymentSettings = {
     id,
@@ -731,6 +735,7 @@ export function deployment_settings(
     build_agents: build_agents.length > 0 || switch_agent === null ? build_agents : [switch_agent],
     build_args: read.list("build_args", ["--keep-going", "--print-build-logs"]),
     build_root_dir: read.text("build_root_dir"),
+    build_priority,
     cache_url,
     cache_id,
     switch_agent,

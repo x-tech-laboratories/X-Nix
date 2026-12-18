@@ -864,7 +864,7 @@ describe("an update with check_update build", () => {
   // A deployment's Build of the candidate on the host named, which keeps each Build that ended.
   function builder(id: string, host: string | null, ended: string[] = [], fixed = true): CandidateBuilder {
     return {
-      id, agent: () => host, host_name: (agent) => agent ?? "host",
+      id, agent: () => host, host_name: (agent) => agent ?? "host", priority: () => 0,
       operation: (at) => (fixed ? { kind: "programs", steps: [{ argv: ["nix", "build", `github:owner/config?rev=${at}#${id}`] }] } : null),
       ended: (job) => void ended.push(`${id} ${job.state}`),
     };

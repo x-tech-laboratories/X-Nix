@@ -67,6 +67,7 @@ import type { Job } from "./store.ts";
 import type { ActionId } from "../shared/action_ids.ts";
 import type { ActionOutcome, DiffOutcome, Evaluation, GenerationSize, ScheduledKind } from "../shared/api_types.ts";
 import { resolve_build_absence, target_view } from "./deployment/absences.ts";
+import { build_host_gate, deployment_waiter_key } from "./deployment/build_gate.ts";
 import { DeploymentCore, type AutoSwitchHold, type CoreOptions } from "./deployment/core.ts";
 import { launch_scheduled, scheduled_due } from "./deployment/daily.ts";
 import { next_deadline } from "./deployment/deadlines.ts";
@@ -324,6 +325,8 @@ export class Deployment extends DeploymentCore {
       const step = held ? null : waiting_build(this);
       if (held) release_held_build(this);
       else save_wait(this, null);
+      // Its build no longer waits, so it keeps no lower-priority build from a free slot.
+      build_host_gate.forget(deployment_waiter_key(this.id));
       const reason = `${by} stopped it before it started`;
       this.store.append_output(job_id, `${reason}\n`);
       this.store.finish_job(job_id, "stopped", null, reason, this.now());

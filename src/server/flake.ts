@@ -954,12 +954,15 @@ export class Flake {
     const children = this.store.child_jobs(parent.id);
     const started = new Set(children.flatMap((child) => (child.kind === "build" && child.target !== null ? [child.target] : [])));
     const unreachable_hosts = new Set<string>();
-    for (const id of memory.deployments) {
+    // The highest build_priority goes first, as the build host's gate would let it.
+    const ranked = [...memory.deployments].sort((a, b) => (builders.get(b)?.priority() ?? 0) - (builders.get(a)?.priority() ?? 0));
+    for (const id of ranked) {
       const builder = builders.get(id);
       if (builder === undefined || started.has(id)) continue;
       const agent = builder.agent();
       const host = builder.host_name(agent);
-      if (unreachable_hosts.has(host) || build_host_gate.blocker(this.store, host, this.agents.own_host) !== null) continue;
+      const waiter = { key: `flake:${this.id}:${id}`, name: id, priority: builder.priority(), now: this.now(), asks_within: this.settings.job_poll };
+      if (unreachable_hosts.has(host) || build_host_gate.blocker(this.store, host, this.agents.own_host, waiter) !== null) continue;
       const operation = builder.operation(memory.commit);
       const request = { owner: this.id, kind: "build" as const, noun: `build of ${id}`, agent, trigger: parent.trigger, parent_job_id: parent.id, target: id };
       if (operation === null) {

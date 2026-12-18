@@ -6,7 +6,7 @@
 import { new_run_id, start_run, track_wake, fail_unstarted } from "../runs.ts";
 import type { Job } from "../store.ts";
 import { with_marker_token } from "../../shared/operations.ts";
-import { build_host_gate } from "./build_gate.ts";
+import { build_host_gate, deployment_waiter } from "./build_gate.ts";
 import type { DeploymentCore } from "./core.ts";
 import { deployment_build_operation, launched_revision, note_build_started } from "./jobs.ts";
 
@@ -14,7 +14,7 @@ import { deployment_build_operation, launched_revision, note_build_started } fro
 export function hold_build(d: DeploymentCore, trigger: string): { job_id: number; blocker: string } | null {
   const agent = d.agent_for("build");
   const host = d.host_name(agent);
-  const blocker = build_host_gate.blocker(d.store, host, d.agents.own_host);
+  const blocker = build_host_gate.blocker(d.store, host, d.agents.own_host, deployment_waiter(d, d.settings.job_poll));
   if (blocker === null) return null;
   const job_id = d.store.create_job({
     deployment_id: d.id, kind: "build", command: JSON.stringify(deployment_build_operation(d)), agent, run_id: null, trigger, started_epoch: d.now(),
@@ -30,7 +30,7 @@ export function hold_build(d: DeploymentCore, trigger: string): { job_id: number
 // Starts a held Build's run once nothing else builds on its host, building what the deployment builds by then.
 export async function advance_held_build(d: DeploymentCore, job: Job): Promise<void> {
   const host = d.host_name(job.agent);
-  const blocker = build_host_gate.blocker(d.store, host, d.agents.own_host);
+  const blocker = build_host_gate.blocker(d.store, host, d.agents.own_host, deployment_waiter(d, d.settings.job_poll));
   if (blocker !== null) return d.store.set_progress(job.id, `Waiting to build on ${host}: ${blocker}`);
   const operation = with_marker_token(deployment_build_operation(d));
   const run_id = new_run_id(d.id, "build", d.now());

@@ -18,7 +18,7 @@ import { short_revision } from "../nixos/flake.ts";
 import { retry_due, running_build_of, store_path_attempts } from "../store_paths.ts";
 import type { CacheEntry, SystemBuild } from "../store.ts";
 import type { DeploymentTarget, RevisionEvaluation } from "../../shared/api_types.ts";
-import { build_host_gate } from "./build_gate.ts";
+import { build_host_gate, deployment_waiter } from "./build_gate.ts";
 import type { DeploymentCore } from "./core.ts";
 import { sync_pending } from "./evaluation.ts";
 import { launch_guarded, operation_for, record_failed_launch } from "./jobs.ts";
@@ -72,7 +72,8 @@ export function held_by_cache(d: DeploymentCore, out_path: string): CacheEntry |
 type Absence = { due: true; out_path: string; host: string; row: RevisionEvaluation } | { due: false; note: string };
 
 // Whether the target's system must be built now, and where; or what makes it not absent, or what it waits on.
-// `learn` keeps a host running the target as having built it, which a page's view leaves out.
+// `learn` keeps a host running the target as having built it, and the deployment as waiting for its build host, which
+// a page's view leaves out.
 export function build_absence(d: DeploymentCore, learn = true): Absence {
   const row = target_system(d);
   if (row === null) return { due: false, note: "The target revision has no evaluated system yet" };
@@ -102,7 +103,7 @@ export function build_absence(d: DeploymentCore, learn = true): Absence {
   const job = d.running_job();
   if (job !== null) return { due: false, note: `Waits for job #${job.id} (${job.kind}) to end` };
   if (sync_pending(d)) return { due: false, note: "Waits for the evaluation" };
-  const blocker = build_host_gate.blocker(d.store, host, d.agents.own_host);
+  const blocker = build_host_gate.blocker(d.store, host, d.agents.own_host, deployment_waiter(d, d.settings.interval, learn));
   if (blocker !== null) return { due: false, note: `Waits to build on ${host}: ${blocker}` };
   return { due: true, out_path, host, row };
 }

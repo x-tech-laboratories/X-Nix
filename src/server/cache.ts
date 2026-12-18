@@ -45,7 +45,7 @@ import { build_verdict, evaluation_verdict, settle_verdict, stop_superseded, typ
 import { follow_job, launch_job, record_failed_job, stop_job, type Launched } from "./runs.ts";
 import { clip, last_output_line } from "../shared/text.ts";
 import type { Job, JobKind, JobWithOutput, Store } from "./store.ts";
-import { build_host_gate } from "./deployment/build_gate.ts";
+import { build_host_gate, type BuildWaiter } from "./deployment/build_gate.ts";
 import { serving_caches, target_system } from "./deployment/absences.ts";
 import type { DeploymentCore } from "./deployment/core.ts";
 import { job_host, learn_from_report, note_builds_started, push_retry_in_seconds, retry_at, retry_due, running_build_of } from "./store_paths.ts";
@@ -488,7 +488,7 @@ export class Cache {
       const host = agent ?? this.agents.own_host;
       const failed = this.store.system_build(wanted.out_path, host);
       if (failed?.state === "failed" && !retry_due(failed.attempts, failed.finished_epoch ?? failed.started_epoch, push_retry_in_seconds, now)) continue;
-      if (build_host_gate.blocker(this.store, host, this.agents.own_host) !== null) continue;
+      if (build_host_gate.blocker(this.store, host, this.agents.own_host, this.target_waiter(wanted.name, this.settings.interval)) !== null) continue;
       const row = this.reading()?.rows.find((candidate) => candidate.name === wanted.name);
       const launched = await build_host_gate.hold(host, () => this.launch("build-target", build_operation(this.settings, wanted.name, row?.drv ?? null), "revision", agent, parent ?? wanted.cause));
       if (launched.unreachable) continue;
@@ -707,6 +707,17 @@ export class Cache {
     note_builds_started(this.store, job_id, agent ?? this.agents.own_host, rows.map((row) => ({ out_path: row.target! })), this.now());
   }
 
+  // A target's build_priority: the highest of the deployments whose configuration it is, else 0.
+  private target_priority(name: string): number {
+    const priorities = this.deployments().filter((d) => d.attribute() === name).map((d) => d.settings.build_priority);
+    return priorities.length === 0 ? 0 : Math.max(...priorities);
+  }
+
+  // A target's build as a waiter for a slot on the build host; asks_within is how often the cache's cycle asks again.
+  private target_waiter(name: string, asks_within: number): BuildWaiter {
+    return { key: `cache:${this.id}:${name}`, name, priority: this.target_priority(name), now: this.now(), asks_within };
+  }
+
   // The store path a target builds, as far as the cache knows: the target system of a deployment it serves that names
   // it, once evaluated, else what its last check named.
   private known_path(name: string): string | null {
@@ -773,15 +784,16 @@ export class Cache {
     const ranked: (string | null)[] = this.settings.hosts.length === 0 ? [null] : this.settings.hosts;
     const up = ranked.filter((host) => this.agents.connected(host));
     const hosts = up.length > 0 ? up : [this.host()];
+    // The highest build_priority goes first, as the build host's gate would let it.
     const queue = pending.filter((name) => {
       const path = this.known_path(name);
       return path === null || running_build_of(this.store, path) === null;
-    });
+    }).sort((a, b) => this.target_priority(b) - this.target_priority(a));
     for (const agent of hosts) {
       const host = agent ?? this.agents.own_host;
       if (queue.length === 0) return;
       if (children.some((child) => child.state === "running" && (child.agent ?? this.agents.own_host) === host)) continue;
-      if (build_host_gate.blocker(this.store, host, this.agents.own_host) !== null) continue;
+      if (build_host_gate.blocker(this.store, host, this.agents.own_host, this.target_waiter(queue[0]!, this.settings.job_poll)) !== null) continue;
       const name = queue.shift()!;
       const drv = this.reading()?.rows.find((candidate) => candidate.name === name)?.drv ?? null;
       const operation = build_operation(this.settings, name, drv);

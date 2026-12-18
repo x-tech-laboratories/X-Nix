@@ -83,7 +83,7 @@ server's `main.ts` and the page's `pages.tsx`.
 | `deployment/switch_wait.ts` | A switch that builds elsewhere first, then waits for the cache, before its own run.  |
 | `deployment/force_start.ts` | Force starting a held Build or a waiting switch, freezing its host's other runs; thawing them after. |
 | `deployment/held_build.ts` | A Build held as a job without a run while its host builds another system.             |
-| `deployment/build_gate.ts` | One system build at a time per host, across every deployment.                         |
+| `deployment/build_gate.ts` | `max_concurrent_builds` system builds per host, across every deployment, free slots by `build_priority`. |
 | `deployment/switch_run.ts` | Polling a running job; confirming or rolling back a guarded switch; judging how it ended. |
 | `deployment/superseding.ts` | Applying supersede.ts to the deployment's own evaluation, waiting switch and Builds. |
 | `deployment/daily.ts` | The deployment's daily Build.                                                              |
