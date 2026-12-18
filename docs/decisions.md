@@ -234,3 +234,20 @@ again. Amber for Stopped, which reads as something to look at when nothing is wr
 system build or a cache entry keeps when its job was stopped: those rows keep their own states, so a stopped Build is
 still not built, and its retry waits as a failed one's does.
 
+
+## Waiting builds take a free build slot by build_priority
+
+Decided 2026-12-18 (the user's choice). Replaces giving a freed slot to whichever waiting build polled first.
+
+A deployment's `build_priority`, a whole number, 0 by default, orders the builds waiting for a slot on a host: when one
+frees, a lower-priority build stays waiting while as many higher-priority ones wait there as slots are free. The gate
+keeps each build it turned away as waiting until it starts, is stopped, or has not asked for twice its own poll
+interval and a minute. A cache's own builds take the priority of the deployment whose configuration they build. A
+running build is never stopped for a higher-priority one.
+
+**Why.** An hours-long emulated build of a phone took the only slot on the shared builder as often as the desktops and
+servers, whose builds matter sooner.
+
+**Ruled out.** Preempting a running build, which throws hours of work away. A queue that hands slots out in order,
+which needs every waiter to keep its place across restarts and reloads; waiters that ask again every cycle rebuild it
+on their own.

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { AgentPool } from "../src/server/agents/agent.ts";
 import { Cache } from "../src/server/cache.ts";
-import { cache_settings, flake_settings, host_settings } from "../src/server/config.ts";
+import { cache_settings, deployment_settings, flake_settings, host_settings } from "../src/server/config.ts";
 import type { Deployment } from "../src/server/deployment.ts";
 import { build_absence } from "../src/server/deployment/absences.ts";
 import { build_host_gate } from "../src/server/deployment/build_gate.ts";
@@ -337,6 +337,79 @@ describe("building the target revision's system", () => {
     } finally {
       build_host_gate.set_limits([]);
     }
+  });
+
+  it("gives a free build slot to the highest-priority waiting build first", () => {
+    const harness = declared();
+    const host = "priority-host";
+    const waiter = (key: string, priority: number, now = clock.now, record = true) => ({ key, name: key, priority, now, asks_within: 30, record });
+    const other = harness.store.create_job({ deployment_id: "other", kind: "build", command: "{}", agent: host, run_id: "r", trigger: "t", started_epoch: clock.now });
+    try {
+      // Both wait while another system builds; the page's view of the low one only asks.
+      expect(build_host_gate.blocker(harness.store, host, "server", waiter("high", 40))).toBe(`job #${other} of other is building there`);
+      expect(build_host_gate.blocker(harness.store, host, "server", waiter("low", 0))).toBe(`job #${other} of other is building there`);
+      expect(build_host_gate.blocker(harness.store, host, "server", waiter("viewer", 50, clock.now, false))).toBe(`job #${other} of other is building there`);
+      harness.store.finish_job(other, "succeeded", 0, null, clock.now);
+      // The low one asks first once the slot frees, yet the high one gets it; a running build is never stopped for it.
+      expect(build_host_gate.blocker(harness.store, host, "server", waiter("low", 0))).toBe("a higher-priority build (high) is waiting there");
+      expect(build_host_gate.blocker(harness.store, host, "server", waiter("equal", 40))).toBeNull();
+      expect(build_host_gate.blocker(harness.store, host, "server", waiter("high", 40))).toBeNull();
+      expect(build_host_gate.blocker(harness.store, host, "server", waiter("low", 0))).toBeNull();
+
+      // A high one that stops asking for twice its asks_within, and a minute more, no longer holds the slot back.
+      expect(build_host_gate.blocker(harness.store, host, "server", waiter("gone", 40))).toBeNull();
+      const busy = harness.store.create_job({ deployment_id: "other", kind: "build", command: "{}", agent: host, run_id: "r2", trigger: "t", started_epoch: clock.now });
+      build_host_gate.blocker(harness.store, host, "server", waiter("gone", 40));
+      harness.store.finish_job(busy, "succeeded", 0, null, clock.now);
+      expect(build_host_gate.blocker(harness.store, host, "server", waiter("low", 0, clock.now + 120))).toBe("a higher-priority build (gone) is waiting there");
+      expect(build_host_gate.blocker(harness.store, host, "server", waiter("low", 0, clock.now + 121))).toBeNull();
+
+      // One stopped before it started is forgotten at once.
+      const again = harness.store.create_job({ deployment_id: "other", kind: "build", command: "{}", agent: host, run_id: "r3", trigger: "t", started_epoch: clock.now });
+      build_host_gate.blocker(harness.store, host, "server", waiter("stopped", 40));
+      harness.store.finish_job(again, "succeeded", 0, null, clock.now);
+      expect(build_host_gate.blocker(harness.store, host, "server", waiter("low", 0))).toBe("a higher-priority build (stopped) is waiting there");
+      build_host_gate.forget("stopped");
+      expect(build_host_gate.blocker(harness.store, host, "server", waiter("low", 0))).toBeNull();
+
+      // With two slots free, one waiting high build leaves the other slot to a lower one.
+      build_host_gate.set_limits([{ id: host, max_concurrent_builds: 2 }]);
+      const first = harness.store.create_job({ deployment_id: "a", kind: "build", command: "{}", agent: host, run_id: "r4", trigger: "t", started_epoch: clock.now });
+      const second = harness.store.create_job({ deployment_id: "b", kind: "build", command: "{}", agent: host, run_id: "r5", trigger: "t", started_epoch: clock.now });
+      build_host_gate.blocker(harness.store, host, "server", waiter("high", 40));
+      harness.store.finish_job(first, "succeeded", 0, null, clock.now);
+      expect(build_host_gate.blocker(harness.store, host, "server", waiter("low", 0))).toBe("a higher-priority build (high) is waiting there");
+      harness.store.finish_job(second, "succeeded", 0, null, clock.now);
+      expect(build_host_gate.blocker(harness.store, host, "server", waiter("low", 0))).toBeNull();
+    } finally {
+      build_host_gate.forget("high");
+      build_host_gate.set_limits([]);
+    }
+  });
+
+  it("reads a deployment's build_priority, 0 by default", () => {
+    expect(deployment_settings({ id: "a" }).build_priority).toBe(0);
+    expect(deployment_settings({ id: "a", build_priority: 40 }).build_priority).toBe(40);
+    expect(deployment_settings({ id: "a", build_priority: -5 }).build_priority).toBe(-5);
+    expect(() => deployment_settings({ id: "a", build_priority: 1.5 })).toThrow(/build_priority/);
+    expect(() => deployment_settings({ id: "a", build_priority: "high" })).toThrow(/build_priority/);
+  });
+
+  it("holds a lower-priority deployment's build absence for a higher-priority Build waiting on the host", async () => {
+    const harness = declared({ build_priority: 0 });
+    const other = harness.store.create_job({ deployment_id: "other", kind: "build", command: "{}", agent: null, run_id: "r", trigger: "t", started_epoch: clock.now });
+    build_host_gate.blocker(harness.store, "host", "host", { key: "deployment:odin", name: "odin", priority: 40, now: clock.now, asks_within: 30 });
+    harness.store.finish_job(other, "succeeded", 0, null, clock.now);
+    try {
+      place(harness.store, "a", 1);
+      await evaluate(harness, "a");
+      expect(harness.deployment.running_job()).toBeNull();
+      expect(build_absence(harness.deployment)).toEqual({ due: false, note: "Waits to build on host: a higher-priority build (odin) is waiting there" });
+    } finally {
+      build_host_gate.forget("deployment:odin");
+    }
+    await harness.deployment.cycle();
+    running_build(harness);
   });
 
   it("builds nothing for a deployment that does not evaluate per revision", async () => {

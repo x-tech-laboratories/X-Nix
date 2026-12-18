@@ -193,9 +193,17 @@ twice that, and after three attempts waits for a revision with another system or
 shows where it is built and which caches hold it. `build_at` and Build by hand still run as before. A switch building
 elsewhere skips its build when a cache serving the deployment already holds the system.
 
-Only one whole system builds on a machine at a time, since a fleet's systems change together and building them all at
-once runs the machine out of memory. A Build, daily or by hand, or a switch's build waits while another one runs there,
-showing "Waiting to build on …" in its job, and starts once that build ends; Stop ends a waiting Build before it starts.
+Only one whole system builds on a machine at a time, or as many as its host's `max_concurrent_builds` (see
+[Hosts](/user/hosts/#settings)), since a fleet's systems change together and building them all at once runs the
+machine out of memory. A Build, daily or by hand, a switch's build or the build of a target system no cache holds waits
+while the machine has no slot free, showing "Waiting to build on …" in its job, and starts once a build there ends;
+Stop ends a waiting Build before it starts. When a slot frees, the waiting build of the deployment with the highest
+`build_priority` takes it first, so a slow build of a small device can be kept from holding back the servers: a
+lower-priority one waits with "a higher-priority build (…) is waiting there" until it has started. Builds of equal
+priority start in no set order. A running build is never stopped for a higher-priority one, and a waiting build that
+stops asking for longer than twice its deployment's `job_poll` (`interval` for a build absence), plus a minute, no
+longer holds the slot back. A cache's own builds and Build all take the `build_priority` of the deployment whose
+configuration they build, else 0, and Build all and an update's build check start their highest-priority Builds first.
 
 **Force start**, on a waiting job's page, starts it now instead. Every other evaluation, update, check, build, push or
 media build running on that host is frozen first, with the Nix daemon's processes building for it, and resumes where it
@@ -416,6 +424,7 @@ named `configuration`; a switch to a `target_host` always switches.
 | `build_agent`       | the switch agent                  | The host that runs Build, or a list of them most preferred first.    |
 | `build_args`        | `--keep-going --print-build-logs` | Arguments for Build.                                                 |
 | `build_root_dir`    | none                              | Keep each build as one garbage-collector root here.                  |
+| `build_priority`    | `0`                               | A whole number: which waiting build takes a free build slot on its host first, the higher the sooner. |
 | `cache`             | none                              | The id of the cache that builds this host's system; it gives the `cache_url`, and takes the place of `build_at`, `build_agent` and `build_root_dir`. |
 | `cache_url`         | none                              | Without `cache`, the cache a build skips what it holds of, and a switch built on another host fetches from. |
 | `switch_agent`      | the host                          | The host that runs switch.                                           |

@@ -411,8 +411,8 @@ an older agent, which ignores `candidate`, builds inside the update and lands as
      calls the builder's `ended`, which notes the built store path in `system_builds` on its host, writes what a cache's
      build reported into the cache's entries, and has the serving caches reconcile;
    - unless stopped or the fleet is frozen, starts the Build of each deployment without one (`start_builds`): on the
-     host `d.agent_for("build")` picks, one per host per step and only when `build_host_gate` finds nothing else
-     building there, held through the gate while it launches. The child is a `build` job owned by the flake, with the
+     host `d.agent_for("build")` picks, highest `build_priority` first, one per host per step and only when
+     `build_host_gate` finds a slot free there for it, held through the gate while it launches. The child is a `build` job owned by the flake, with the
      update as `parent_job_id`, the deployment id as `target`, the update's trigger, and the deployment's build at the
      candidate (`candidate_build_operation`: its cache's `cache_build` with the flake fixed at the commit, which pushes,
      else its own `build` with `root_link` suffixed `.update`). A deployment whose flake cannot be fixed at a commit,
@@ -451,8 +451,8 @@ its children, so the cache starts no check, push or other build, and every cycle
 2. Skip each target not yet started whose known store path (`known_path`: the target system of a served deployment
    naming it, else the last check's row) has a `present` entry, noting it in the parent's output.
 3. Start the next targets (`start_children`): on each of the cache's hosts that is connected (else the one it would
-   wake) with no running child of this Build all and no other system build (`build_host_gate`), one `build-target`
-   job running `build_operation`, with the parent as `parent_job_id` and the parent's trigger. A target whose path
+   wake) with no running child of this Build all and a slot free (`build_host_gate`), one `build-target` job,
+   highest `build_priority` first, running `build_operation`, with the parent as `parent_job_id` and the parent's trigger. A target whose path
    another job is building waits; one whose run could not start is kept as a failed child; an unreachable host starts
    nothing until a later step.
 4. Once no child runs and every target is started or skipped (or a person stopped it), `finish_parent` ends it:

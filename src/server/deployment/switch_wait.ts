@@ -27,7 +27,7 @@ import type { ActionId } from "../../shared/action_ids.ts";
 import type { ActionOutcome, SwitchWait } from "../../shared/api_types.ts";
 import { operation_of, quote_markers, unfetchable_exit_code, with_marker_token, type Operation, type SwitchSource } from "../../shared/operations.ts";
 import { held_by_cache, serving_caches } from "./absences.ts";
-import { build_host_gate } from "./build_gate.ts";
+import { build_host_gate, deployment_waiter } from "./build_gate.ts";
 import { begin_host_deployment } from "./host_deployments.ts";
 import type { DeploymentCore } from "./core.ts";
 import { sync_pending } from "./evaluation.ts";
@@ -90,7 +90,7 @@ async function advance_build(d: DeploymentCore, job: Job, waiting: SwitchWait): 
       return advance_push(d, job, d.evaluation().switch_wait!);
     }
     const host = d.host_name(d.agent_for("build"));
-    const blocker = build_host_gate.blocker(d.store, host, d.agents.own_host);
+    const blocker = build_host_gate.blocker(d.store, host, d.agents.own_host, deployment_waiter(d, d.settings.job_poll));
     if (blocker !== null) return d.store.set_progress(job.id, `Waiting to build on ${host}: ${blocker}`);
     // The build a switch starts for itself is its child.
     const launched = await launch_guarded(d, "build", deployment_build_operation(d), job.trigger, false, job.id);
