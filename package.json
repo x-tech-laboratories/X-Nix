@@ -20,31 +20,31 @@
     "typecheck": "tsc -b"
   },
   "dependencies": {
-    "@fastify/cookie": "^11.1.5",
+    "@fastify/cookie": "^11.1.6",
     "@fastify/cors": "^11.4.3",
     "@fastify/formbody": "^9.0.2",
     "@fastify/rate-limit": "^11.3.0",
     "@fastify/session": "^11.2.2",
     "@fastify/static": "^11.0.0",
     "@fastify/websocket": "^11.3.8",
-    "@modelcontextprotocol/server": "^2.5.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@peculiar/x509": "^3.1.0",
     "@x-tech-laboratories/halon": "^0.50.7",
     "@x-tech-laboratories/x-app": "^0.219.1",
     "@x-tech-laboratories/x-app-agent": "^0.150.0",
-    "fastify": "^5.12.9",
+    "fastify": "^5.12.10",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "@vitest/coverage-v8": "^5.1.2",
-    "oxlint": "^1.97.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.2",
+    "oxlint": "^1.98.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.1"
   }
 }
