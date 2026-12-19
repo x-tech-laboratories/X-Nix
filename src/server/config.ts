@@ -104,6 +104,9 @@ export interface FlakeSettings {
   input_check_interval: number | null;
   // The inputs that check watches; null watches every one.
   watch_inputs: string[] | null;
+  // Holds a move of an input taken at once until the GitHub Actions runs that publish its binary cache finished on the
+  // new commit; null takes it as soon as it moves.
+  wait_for_cache: WaitForCache | null;
   // A nix.conf file on the flake's host holding access-tokens, which nix reads when it reads or updates the flake. The
   // server's GitHub App supersedes it: a job handed the App's token for nix reads no file.
   access_tokens_file: string | null;
@@ -124,6 +127,16 @@ export interface FlakeSettings {
   require_sudo: boolean;
   nix_bin: string;
   nix_args: string[];
+}
+
+// The GitHub Actions workflows whose runs on an input's new commit publish its binary cache, and how long a move waits.
+export interface WaitForCache {
+  // Workflow file names, such as nix-cache.yml, or workflow names, such as "Nix cache".
+  workflows: string[];
+  // The longest a move is held, counted from when the input first moved past its lock; then it is taken anyway.
+  max_wait: number;
+  // How long after the new commit was first seen a matching run may take to appear; with none by then the move is taken.
+  grace: number;
 }
 
 export interface DeploymentSettings {
@@ -491,6 +504,7 @@ export function flake_settings(entry: unknown, index = 0): FlakeSettings {
     update_every: values.update_every === null ? null : read.duration("update_every", "1d"),
     input_check_interval: values.input_check_interval === null ? null : read.duration("input_check_interval", "1m"),
     watch_inputs: values.watch_inputs == null ? null : read.list("watch_inputs", []),
+    wait_for_cache: wait_for_cache_settings(values.wait_for_cache, read.owner),
     access_tokens_file: read.text("access_tokens_file"),
     github_app,
     push_ssh_key: read.text("push_ssh_key"),
@@ -506,6 +520,17 @@ export function flake_settings(entry: unknown, index = 0): FlakeSettings {
   };
 }
 
+// What wait_for_cache names: an object of a non-empty list of workflows, and max_wait and grace as durations.
+function wait_for_cache_settings(value: unknown, owner: string): WaitForCache | null {
+  if (value === undefined || value === null) return null;
+  const where = `\`wait_for_cache\` of ${owner}`;
+  if (typeof value !== "object" || Array.isArray(value)) throw new ConfigError(`${where} must be an object of workflows, max_wait and grace`);
+  const read = new Reader(value as Record<string, unknown>, where);
+  const workflows = read.list("workflows", []).filter((workflow) => workflow.trim() !== "");
+  if (workflows.length === 0) throw new ConfigError(`\`workflows\` of ${where} must name at least one workflow, such as "nix-cache.yml"`);
+  return { workflows, max_wait: read.duration("max_wait", "6h"), grace: read.duration("grace", "10m") };
+}
+
 // The GitHub App a flake names by its id and private key file, both or neither; the id may be a number or its digits.
 function github_app_settings(values: Record<string, unknown>, read: Reader): GithubApp | null {
   const id = values.github_app_id;
@@ -518,7 +543,7 @@ function github_app_settings(values: Record<string, unknown>, read: Reader): Git
 }
 
 // The settings that describe the flake rather than the host, which only a flake under flakes takes.
-const flake_only_keys = ["update_at", "update_every", "push_ssh_key", "github_app_id", "github_app_key_file", "commit_signing_key", "commit_author", "commit_message", "check_update", "land_update", "merge_pull_request", "max_input_age"];
+const flake_only_keys = ["update_at", "update_every", "push_ssh_key", "github_app_id", "github_app_key_file", "commit_signing_key", "commit_author", "commit_message", "check_update", "land_update", "merge_pull_request", "max_input_age", "wait_for_cache"];
 
 // The settings of a deployment's own build, which its cache takes over when it names one.
 const cache_only_keys = ["cache_url", "build_at", "build_agent", "build_root_dir"];

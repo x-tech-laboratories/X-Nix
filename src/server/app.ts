@@ -211,7 +211,7 @@ function flake_view(flake: Flake, poller: Poller, head_watch: HeadWatchView): Fl
     commit_author: settings.commit_author,
     commit_message: settings.commit_message,
     max_input_age: settings.max_input_age,
-    reading: flake.reading(),
+    reading: flake.reading_view(),
     last_update: state.last_update ?? null,
     running_job: flake.running_job(),
     deployments: users(poller.deployments.values()),

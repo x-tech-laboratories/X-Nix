@@ -163,6 +163,11 @@ export class Webhook {
       if (!can_update(flake.settings)) continue;
       const inputs = flake.watched_inputs().filter((input) => input_follows_push(push, input.remote!)).map((input) => input.name).join(", ");
       if (inputs === "") continue;
+      // A flake that waits for its inputs' caches takes the move once the head watch or input check finds it ready.
+      if (flake.settings.wait_for_cache !== null) {
+        this.options.store.add_event(flake.id, this.now(), "info", `Push to ${inputs} received; the move is taken once its cache is published`);
+        continue;
+      }
       updating.push(flake.id);
       this.options.store.add_event(flake.id, this.now(), "info", `Push to ${inputs} received; updating the flake`);
       this.debounce.schedule(`${flake.id} inputs`, () => this.options.update?.(flake, inputs));

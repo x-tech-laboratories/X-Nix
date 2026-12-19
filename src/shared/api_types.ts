@@ -863,6 +863,20 @@ export interface InputHeadView extends InputHead {
   pace: "at_once" | "scheduled" | "by_hand";
   // When the scheduled update takes it, or null when it is not waiting on one.
   due_epoch: number | null;
+  // Why a move taken at once is held for its binary cache (wait_for_cache), or null when it is not held.
+  held: CacheHold | null;
+}
+
+// A move held until the GitHub Actions runs publishing the input's binary cache finished on its new commit.
+export interface CacheHold {
+  // waiting: no matching run on the commit yet; running: one is queued or running; failed: one failed or was cancelled.
+  state: "waiting" | "running" | "failed";
+  // In a few words, such as "nix-cache.yml is in progress".
+  reason: string;
+  // When the input first moved past its lock.
+  since_epoch: number;
+  // When the move is taken anyway (max_wait), or, while no run appeared, when it is taken without one (grace).
+  until_epoch: number;
 }
 
 // How the server watches branch heads through its GitHub App.

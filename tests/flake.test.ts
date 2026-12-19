@@ -4,7 +4,7 @@ import { AgentError, AgentPool } from "../src/server/agents/agent.ts";
 import { flake_settings } from "../src/server/config.ts";
 import type { CandidateBuilder } from "../src/server/deployment/jobs.ts";
 import { Flake, pending_retry_cap_in_seconds, type FlakeGithub, type WatchedHeads } from "../src/server/flake.ts";
-import type { JobToken } from "../src/server/github_app.ts";
+import type { JobToken, WorkflowRun } from "../src/server/github_app.ts";
 import type { Operation } from "../src/shared/operations.ts";
 import { stop_job } from "../src/server/runs.ts";
 import { Store } from "../src/server/store.ts";
@@ -807,6 +807,216 @@ describe("a watched input's move", () => {
     expect(flake.pending_moves()).toEqual([{ name: "home", revision: "2".repeat(40) }]);
     expect(flake.state().pending_retry).toEqual({ failures: 0, epoch: null });
     expect(messages(store).filter((message) => message.includes("still pending, as"))).toHaveLength(1);
+  });
+});
+
+// ── Waiting for caches ───────────────────────────────────────────────────────
+
+// A GitHub whose Actions runs on every commit are `runs`, or whose lookup throws `error`; `asked` counts the lookups.
+function actions(): { github: FlakeGithub; runs: WorkflowRun[]; error: { message: string | null }; asked: string[] } {
+  const runs: WorkflowRun[] = [];
+  const error = { message: null as string | null };
+  const asked: string[] = [];
+  const github: FlakeGithub = {
+    connected: () => false, job_token: async () => null,
+    workflow_runs: async (repository, commit) => {
+      asked.push(`${repository}@${commit}`);
+      if (error.message !== null) throw new Error(error.message);
+      return runs;
+    },
+  };
+  return { github, runs, error, asked };
+}
+
+function cache_run(status: string, conclusion: string | null = null, path = ".github/workflows/nix-cache.yml"): WorkflowRun {
+  return { name: "Nix cache", path, status, conclusion, created_at: "2026-12-18T10:00:00Z" };
+}
+
+describe("waiting for an input's cache", () => {
+  const a1 = "a".repeat(40);
+  const h1 = "1".repeat(40);
+  const current = "0".repeat(40);
+  const messages = (store: Store) => store.events("config").map((event) => event.message);
+  const wait_for_cache = { workflows: ["nix-cache.yml", "cross.yml"] };
+  const held = (flake: Flake, name = "nixpkgs") => flake.input_heads().find((head) => head.name === name)?.held ?? null;
+
+  it("reads its setting, with max_wait 6h and grace 10m by default, and refuses one naming no workflow", () => {
+    expect(flake_settings({ id: "config", url: "/etc/nixos" }).wait_for_cache).toBeNull();
+    expect(flake_settings({ id: "config", url: "/etc/nixos", wait_for_cache }).wait_for_cache).toEqual({ workflows: ["nix-cache.yml", "cross.yml"], max_wait: 6 * 3600, grace: 600 });
+    expect(flake_settings({ id: "config", url: "/etc/nixos", wait_for_cache: { workflows: ["cross.yml"], max_wait: "2h", grace: "5m" } }).wait_for_cache)
+      .toEqual({ workflows: ["cross.yml"], max_wait: 7200, grace: 300 });
+    expect(() => flake_settings({ id: "config", url: "/etc/nixos", wait_for_cache: { workflows: [] } })).toThrow(/at least one workflow/);
+    expect(() => flake_settings({ id: "config", url: "/etc/nixos", wait_for_cache: ["nix-cache.yml"] })).toThrow(/must be an object/);
+  });
+
+  it("holds a move while its cache run is running, asking at most every minute, and takes it once the run passed", async () => {
+    const gh = actions();
+    gh.runs.push(cache_run("in_progress"), cache_run("completed", "failure", ".github/workflows/ci.yml"));
+    const { flake, agent, store, pass } = make_flake({ watch_inputs: ["nixpkgs"], wait_for_cache }, [], () => {}, gh.github);
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(gh.asked).toEqual([`NixOS/nixpkgs@${a1}`]);
+    expect(flake.running_job()).toBeNull();
+    expect(flake.pending_moves()).toEqual([]);
+    expect(held(flake)).toEqual({ state: "running", reason: `nix-cache.yml running on ${a1.slice(0, 12)}`, since_epoch: clock.now, until_epoch: clock.now + 6 * 3600 });
+    expect(flake.reading_view()!.messages.map((message) => message.text)).toContain(`nixpkgs waits for its cache: nix-cache.yml running on ${a1.slice(0, 12)}; taken within 6 hours at the latest`);
+    expect(messages(store)).toContain(`nixpkgs: moved to ${a1.slice(0, 12)}; waiting for its cache (nix-cache.yml running on ${a1.slice(0, 12)})`);
+
+    pass(30);
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(gh.asked).toHaveLength(1);
+
+    gh.runs[0] = cache_run("completed", "success");
+    pass(30);
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(gh.asked).toHaveLength(2);
+    expect(held(flake)).toBeNull();
+    expect(flake.running_job()).toMatchObject({ kind: "update", trigger: "input nixpkgs" });
+    expect(carried_inputs(agent.last_run()!)).toEqual(["nixpkgs"]);
+    expect(messages(store)).toContain(`nixpkgs: cache runs on ${a1.slice(0, 12)} passed (nix-cache.yml)`);
+  });
+
+  it("keeps holding a move whose cache run failed, warning once", async () => {
+    const gh = actions();
+    gh.runs.push(cache_run("completed", "failure", ".github/workflows/cross.yml"));
+    const { flake, store, pass } = make_flake({ watch_inputs: ["nixpkgs"], wait_for_cache }, [], () => {}, gh.github);
+    await flake.cycle();
+    for (let poll = 0; poll < 3; poll += 1) {
+      await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+      pass(3600);
+    }
+    expect(flake.running_job()).toBeNull();
+    expect(held(flake)).toMatchObject({ state: "failed", reason: `cross.yml failure on ${a1.slice(0, 12)}` });
+    expect(messages(store).filter((message) => message.includes("did not pass"))).toEqual([`nixpkgs: cache run for ${a1.slice(0, 12)} did not pass (cross.yml failure); holding`]);
+  });
+
+  it("takes a move once no matching run appeared within grace", async () => {
+    const gh = actions();
+    const { flake, store, pass } = make_flake({ watch_inputs: ["nixpkgs"], wait_for_cache }, [], () => {}, gh.github);
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(held(flake)).toMatchObject({ state: "waiting", until_epoch: clock.now + 600 });
+    pass(599);
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(flake.running_job()).toBeNull();
+    pass(1);
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(flake.running_job()).toMatchObject({ trigger: "input nixpkgs" });
+    expect(messages(store)).toContain(`nixpkgs: no nix-cache.yml, cross.yml run appeared on ${a1.slice(0, 12)} within 10 minutes; taking it`);
+  });
+
+  it("counts a lookup that fails as no run, logging it once", async () => {
+    const gh = actions();
+    gh.error.message = "GitHub answered 403";
+    const { flake, store, pass } = make_flake({ watch_inputs: ["nixpkgs"], wait_for_cache }, [], () => {}, gh.github);
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    pass(120);
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(flake.running_job()).toBeNull();
+    expect(messages(store).filter((message) => message.includes("could not ask GitHub"))).toHaveLength(1);
+    pass(600);
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(flake.running_job()).toMatchObject({ trigger: "input nixpkgs" });
+  });
+
+  it("takes a move held past max_wait anyway, with a warning", async () => {
+    const gh = actions();
+    gh.runs.push(cache_run("queued"));
+    const { flake, store, pass } = make_flake({ watch_inputs: ["nixpkgs"], wait_for_cache: { ...wait_for_cache, max_wait: "2h" } }, [], () => {}, gh.github);
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    pass(7199);
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(flake.running_job()).toBeNull();
+    pass(1);
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(flake.running_job()).toMatchObject({ trigger: "input nixpkgs" });
+    expect(store.events("config").find((event) => event.message.includes("taking it anyway"))).toMatchObject({
+      level: "warning", message: `nixpkgs: held 2 hours for its cache at ${a1.slice(0, 12)} (nix-cache.yml queued on ${a1.slice(0, 12)}); taking it anyway`,
+    });
+  });
+
+  it("takes a move of an input outside GitHub at once", async () => {
+    const gh = actions();
+    const { flake, pass } = make_flake({ watch_inputs: ["home"], wait_for_cache }, [], () => {}, gh.github);
+    await flake.cycle();
+    pass(1);
+    await flake.take_watched_heads(watched({ nixpkgs: current, home: h1 }));
+    expect(gh.asked).toEqual([]);
+    expect(flake.running_job()).toMatchObject({ trigger: "input home" });
+  });
+
+  it("leaves a held input out of an update another input, a person or the schedule starts", async () => {
+    const gh = actions();
+    gh.runs.push(cache_run("in_progress"));
+    const { flake, agent, store } = make_flake({ watch_inputs: ["nixpkgs", "home"], wait_for_cache }, [], () => {}, gh.github);
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(flake.running_job()).toBeNull();
+
+    // home moves: its update carries home only, and leaves nixpkgs at its lock.
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: h1 }));
+    expect(flake.running_job()).toMatchObject({ trigger: "input home" });
+    expect(carried_inputs(agent.last_run()!)).toEqual(["home"]);
+    expect(flake.state().input_heads_tried).toEqual({ home: h1 });
+    agent.end(agent.last_run()!, "", 0);
+    await flake.cycle();
+
+    // An update naming no input names every input but the held one.
+    await flake.update();
+    expect(carried_inputs(agent.last_run()!)).toEqual(["home"]);
+    expect(messages(store)).toContain("The update leaves nixpkgs at its lock, waiting for its cache");
+  });
+
+  it("leaves a held input out of the daily update", async () => {
+    const gh = actions();
+    gh.runs.push(cache_run("in_progress"));
+    const { flake, agent, store } = make_flake({ watch_inputs: ["nixpkgs"], update_at: "02:00", wait_for_cache }, [], () => {}, gh.github);
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    rewind_update(flake, store);
+    await flake.cycle();
+    expect(flake.running_job()).toMatchObject({ trigger: "schedule" });
+    expect(carried_inputs(agent.last_run()!)).toEqual(["home"]);
+  });
+
+  it("skips an update whose every input is held", async () => {
+    const gh = actions();
+    gh.runs.push(cache_run("in_progress"));
+    const { flake, agent } = make_flake({ watch_inputs: ["nixpkgs"], wait_for_cache }, [], () => {}, gh.github);
+    agent.answers.unshift(["flake metadata", metadata({ inputs: { nixpkgs: clock.now - 86400 }, originals: { nixpkgs: originals.nixpkgs } })]);
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1 }));
+    const outcome = await flake.update();
+    expect(outcome).toMatchObject({ ok: false, message: "Not updating: nixpkgs waits for its cache", job_id: null });
+    expect(agent.long_runs).toHaveLength(0);
+  });
+
+  it("keeps a held move held, and a ready one ready, across a restart of the server", async () => {
+    const gh = actions();
+    gh.runs.push(cache_run("in_progress"));
+    const { flake, agent, store, pass } = make_flake({ watch_inputs: ["nixpkgs", "home"], wait_for_cache }, [], () => {}, gh.github);
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+
+    const restart = () => new Flake(flake.settings, { store, agents: new AgentPool("host", agent), now: () => clock.now + 30, github: gh.github });
+    const restarted = restart();
+    expect(restarted.held_inputs()).toEqual(new Set(["nixpkgs"]));
+    await restarted.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(gh.asked).toHaveLength(1);
+    expect(restarted.running_job()).toBeNull();
+
+    // Once found ready, a later restart does not hold it again, even with GitHub out of reach.
+    gh.runs[0] = cache_run("completed", "success");
+    pass(60);
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    agent.end(agent.last_run()!, "error: cannot write lock\n", 1);
+    await flake.cycle();
+    gh.error.message = "fetch failed";
+    const again = restart();
+    expect(again.held_inputs()).toEqual(new Set());
+    expect(again.pending_moves()).toEqual([{ name: "nixpkgs", revision: a1 }]);
   });
 });
 

@@ -200,6 +200,10 @@ function UpstreamHead({ head }: { head: InputHead | null }) {
   const title = `${head.revision} from ${via}${head.committed_epoch === null ? "" : `, committed ${stamp(head.committed_epoch)}`}`;
   if (!head.moved) return <span title={title}>current</span>;
   const since = head.moved_epoch === null ? "" : ` ${age(head.moved_epoch)}`;
+  if (head.held !== null) {
+    const tone = head.held.state === "failed" ? "tone-bad" : "tone-warn";
+    return <span className={tone} title={title}>moved{since} to <code>{short_revision(head.revision)}</code>; waiting for its cache: {head.held.reason}, taken {until(head.held.until_epoch)} at the latest</span>;
+  }
   const taken = head.pace === "at_once" ? "updating at once" : head.pace === "by_hand" ? "updated by hand" : head.due_epoch === null ? "updated on schedule" : `updates ${until(head.due_epoch)}`;
   return <span className="tone-warn" title={title}>moved{since} to <code>{short_revision(head.revision)}</code>; {taken}</span>;
 }
