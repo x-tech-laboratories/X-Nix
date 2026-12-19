@@ -36,7 +36,8 @@ installed on, such as nixpkgs, which X-Nix tries on nixpkgs itself; where GitHub
 with `git ls-remote` instead.
 
 - **Make one on the page.** Settings → GitHub → **Make GitHub App** opens GitHub in your browser to make
-  a private App with no webhook, allowed to read and write contents and pull requests and to read checks. Give an
+  a private App with no webhook, allowed to read and write contents and pull requests and to read checks and Actions (for
+  [`wait_for_cache`](/user/flakes/#waiting-for-caches)). Give an
   organisation to make it under one you administer. GitHub sends your browser back to X-Nix, which keeps the App's id
   and private key in the state folder (`github-app.json`, `github-app.pem`, readable only by the server), then sends
   you on to install it on your repositories. Only your browser makes those trips, so this works on a server GitHub

@@ -28,6 +28,18 @@ export interface JobToken {
   nix: boolean;
 }
 
+// One GitHub Actions run on a commit: its workflow's name and file, and how far it got.
+export interface WorkflowRun {
+  name: string;
+  // The workflow file's path in the repository, such as .github/workflows/nix-cache.yml.
+  path: string;
+  // queued, in_progress, completed, waiting, requested or pending.
+  status: string;
+  // success, failure, cancelled, skipped and the like once completed, else null.
+  conclusion: string | null;
+  created_at: string;
+}
+
 export interface GithubAppOptions {
   // The App the environment names, or null.
   environment: { app_id: string; key_file: string } | null;
@@ -42,13 +54,13 @@ export interface GithubAppOptions {
 // ── Manifest ─────────────────────────────────────────────────────────────────
 
 // The App the page asks GitHub to make: allowed to read and write contents and pull requests (to push the flake's lock
-// and open its update's pull request) and to read checks.
+// and open its update's pull request), to read checks, and to read Actions (the runs wait_for_cache waits for).
 function x_nix_manifest(server_name: string): GithubAppManifest {
   return {
     name: `X-Nix ${server_name}`,
     redirect_path: "/api/github/app/created",
     setup_path: "/#/settings",
-    permissions: { contents: "write", pull_requests: "write", checks: "read", metadata: "read" },
+    permissions: { contents: "write", pull_requests: "write", checks: "read", actions: "read", metadata: "read" },
   };
 }
 
@@ -96,4 +108,34 @@ export class GithubApp extends XAppGithubApp {
     if (!["ahead", "behind", "identical", "diverged"].includes(answer.status)) throw new GithubAppError(`GitHub answered an unknown comparison status ${answer.status}`);
     return { status: answer.status as Comparison["status"], ahead_by: answer.ahead_by, behind_by: answer.behind_by };
   }
+
+  // The GitHub Actions runs on a commit of a repository, newest first: asked with a token of the App when one reaches the
+  // repository, else, or when GitHub refuses that token (an App made before it asked to read Actions), anonymously, which
+  // answers for a public repository. Throws when GitHub answers neither.
+  async workflow_runs(repository: string, commit: string): Promise<WorkflowRun[]> {
+    const path = `/repos/${repository_path(repository)}/actions/runs?head_sha=${encodeURIComponent(commit)}&per_page=100`;
+    const token = this.connected() ? await this.job_token(repository).catch(() => null) : null;
+    if (token !== null) {
+      try {
+        return runs_of(await this.request<RunsAnswer>(path, { bearer: token.token }));
+      } catch (error) {
+        if (!(error instanceof GithubAppError)) throw error;
+      }
+    }
+    return runs_of(await this.request<RunsAnswer>(path));
+  }
+}
+
+interface RunsAnswer {
+  workflow_runs?: { name?: unknown; path?: unknown; status?: unknown; conclusion?: unknown; created_at?: unknown }[];
+}
+
+function runs_of(answer: RunsAnswer): WorkflowRun[] {
+  return (answer.workflow_runs ?? []).map((run) => ({
+    name: typeof run.name === "string" ? run.name : "",
+    path: typeof run.path === "string" ? run.path : "",
+    status: typeof run.status === "string" ? run.status : "",
+    conclusion: typeof run.conclusion === "string" ? run.conclusion : null,
+    created_at: typeof run.created_at === "string" ? run.created_at : "",
+  }));
 }

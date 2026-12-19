@@ -306,6 +306,15 @@ The watchdog's own states:
    `interval × 2^(failures − 1)`, at most `pending_retry_cap_in_seconds` (a day), and the cycle's `retry_pending`
    starts an update of the pending moves once it is due and the fleet is not frozen; after a person's stop or close
    `epoch` is null and the moves wait for the next update. `idle_interval` wakes the flake for the retry.
+
+   With `wait_for_cache`, `take_input_heads` first calls `judge_caches`, which asks `FlakeGithub.workflow_runs`
+   (`GithubApp.workflow_runs`: the REST Actions runs on the head, with the App's token, else anonymously) at most every
+   `cache_check_interval_in_seconds` per input, and keeps a `CacheWait` per input in `cache_waits` (`waiting`,
+   `running`, `failed` or `ready`, for one head). `held_inputs` are the inputs taken at once past their lock at a head
+   not `ready`; `pending_moves` leaves them out, `take_input_heads` does not start for them, and `start_update` and
+   `launch_scheduled` drop them from the inputs they name, naming every other root input instead of none when any is
+   held, so no update carries them. Grace runs from the head's `seen_epoch`, `max_wait` from its `moved_epoch`; once either ran out the
+   head is judged again at once. `Flake.reading_view` adds a message per held input, and `input_heads` a `held`.
 7. The cycle's `check_inputs` asks with `git ls-remote` the watched inputs GitHub did not cover, every
    `input_check_interval`, and the refused ones every five minutes (`refused_checked_epoch`).
 8. Inputs not taken at once wait: `inputs_update_due_epoch` is `inputs_updated_epoch` (or the earliest `moved_epoch`)

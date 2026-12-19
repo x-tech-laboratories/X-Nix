@@ -127,7 +127,8 @@ Update runs when you press it, daily at `update_at`, when an input check or the 
 finds an input moved, every `update_every` for the inputs that waited, and on a push to an input's repository through
 the [push webhook](/user/integrations/#push-webhook). An update started by an input that moved updates only the inputs
 that moved (`nix flake update <input>…`), so an upstream input such as nixpkgs never rides along with a change being
-landed; one you start, a daily one and one from the webhook update every input.
+landed; one you start, a daily one and one from the webhook update every input, except a move held by
+[`wait_for_cache`](#waiting-for-caches).
 
 The flake warns when updates run by themselves with `check_update` set to `none` while deployments naming it switch
 automatically, since nothing then stands between an upstream commit and those hosts. It also notes, without raising its
@@ -199,6 +200,48 @@ moves pending:
 A move is never tried again just because the head watch or the input check sees it once more, so an update that keeps
 failing does not run in a loop. Pending moves are worked out from the last head seen and the lock, and kept with the
 retry's count and time in the flake's state, so a restart of the server keeps them.
+
+### Waiting for caches
+
+An input whose repository publishes a Nix binary cache from a GitHub Actions workflow on every push to its branch
+takes that workflow 10 to 60 minutes to fill the cache. A move taken at once locks the new commit before then, and the
+hosts build its packages themselves, an aarch64 host under emulation for hours. `wait_for_cache` holds such a move
+until the cache is published:
+
+```nix
+wait_for_cache = {
+  workflows = [ "nix-cache.yml" "cross.yml" ];
+  max_wait = "6h";
+  grace = "10m";
+};
+```
+
+`workflows` names the workflows whose runs on the input's new commit publish its cache, by file name (or path) or by
+the workflow's name. For a move of an input taken at once whose remote is on GitHub, X-Nix asks GitHub for the Actions
+runs on the new commit (`GET /repos/{owner}/{repo}/actions/runs?head_sha=`), at most once a minute per input, and
+takes the latest run of each named workflow:
+
+- **One is queued or running:** the move is held.
+- **All passed** (or were skipped): the move is taken, as without `wait_for_cache`.
+- **One failed or was cancelled:** the move stays held, and the flake's history warns once, such as "x-de: cache run
+  for 1a2b3c4d5e6f did not pass (cross.yml failure); holding". A later commit that passes is taken.
+- **None appeared within `grace`** (default `10m`) of the commit first being seen: the move is taken, as for a
+  repository with no such workflow or one whose workflow did not run for that commit. A lookup GitHub refuses counts
+  as no run, logged once, so it delays a move by `grace` at most.
+- **Held for `max_wait`** (default `6h`) since the input first moved past its lock: the move is taken anyway, with a
+  warning.
+
+An input outside GitHub is taken at once. A held move rides along with no other update: an update started by another
+input, a retry, the daily update and one you start name every other input and leave the held one at its lock, and
+one with nothing else to update is skipped. A push webhook for a held flake's input updates nothing; the head watcher
+or the input check takes the move once it is ready. The flake's page shows a held input as "waiting for its cache"
+with why and the latest time it is taken, and its messages list each one. What GitHub answered is kept in the flake's
+state, so a restart of the server keeps a held move held and a ready one ready. Durations use the
+[usual format](/user/configuration/), such as `30m`, `6h` or `1d`.
+
+The server's GitHub App asks with its token where it reaches the repository; an App made before X-Nix asked for the
+**Actions: read** permission is refused for a private repository until you grant it on GitHub. A public repository is
+asked without a token when the App's is refused.
 
 ## The server's GitHub App
 
@@ -282,6 +325,7 @@ services.x-nix.flakes.fleet = {
 | `update_every`         | `1d`                          | How often the inputs not taken at once that the [head watcher](#branch-heads-on-github) saw move are updated together, when `update_at` is not set; `null` leaves them to you. |
 | `input_check_interval` | `1m`                          | How often each watched input's remote is asked whether it moved; `null` never asks, and the head watcher then takes no input at once. |
 | `watch_inputs`         | every input                   | The inputs that the check and the push webhook watch, by name. |
+| `wait_for_cache`       | none                          | `{ workflows, max_wait, grace }`: hold a move taken at once until the GitHub Actions runs named in `workflows` finished on the new commit; `max_wait` (default `6h`) and `grace` (default `10m`) bound the wait. See [waiting for caches](#waiting-for-caches). |
 | `access_tokens_file`   | none                          | A nix.conf file on the flake's host holding `access-tokens`; superseded by the [server's GitHub App](#the-servers-github-app). |
 | `github_app_id`        | none                          | The id of a [flake's own GitHub App](#a-flakes-own-github-app) that opens a `pull_request` update's pull request; superseded by the server's App. |
 | `github_app_key_file`  | none                          | That App's private key file on the flake's host.           |

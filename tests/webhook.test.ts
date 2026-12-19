@@ -175,6 +175,25 @@ describe("the webhook", () => {
     expect(store.events("local").some((event) => event.message === "Push to tools received; updating the flake")).toBe(true);
   });
 
+  it("leaves a flake that waits for its inputs' caches to take the move once its cache is published", async () => {
+    const store = new Store(":memory:");
+    const agent = new FakeAgent();
+    agent.answers.push(["flake metadata", metadata({ originals: { tools: { type: "github", owner: "owner", repo: "tools" } }, inputs: { tools: 1 } })]);
+    const waiting = new Flake(flake_settings({ id: "waiting", url: "/etc/nixos", wait_for_cache: { workflows: ["nix-cache.yml"] } }), { store, agents: new AgentPool("host", agent) });
+    await waiting.cycle();
+    const updated: string[] = [];
+    const webhook = new Webhook({
+      secret, debounce_in_seconds: 0, store, deployments: new Map(), evaluate: () => {},
+      flakes: new Map([[waiting.id, waiting]]), update: (flake: Flake, inputs: string) => updated.push(`${flake.id}: ${inputs}`),
+    });
+    const body = push_payload("main", "owner/tools");
+
+    webhook.receive("192.0.2.1", { "x-github-event": "push", "x-hub-signature-256": sign(body) }, Buffer.from(body));
+
+    expect(updated).toEqual([]);
+    expect(store.events("waiting").map((event) => event.message)).toContain("Push to tools received; the move is taken once its cache is published");
+  });
+
   it("answers a ping, ignores other events, and turns away an address after ten unsigned deliveries", () => {
     const { webhook, evaluated } = make_webhook();
     expect(webhook.receive("192.0.2.1", { "x-github-event": "ping", authorization: `Bearer ${secret}` }, Buffer.from("{}")).status).toBe(200);

@@ -19,6 +19,10 @@
 // until an update carrying it lands (see Pending moves below), and a move of any other input is noted and updated with
 // the others every `update_every`. The inputs GitHub answered for are no longer asked with
 // `git ls-remote`, and those it refused are asked that way every few minutes instead.
+//
+// With `wait_for_cache`, a move of an input taken at once is held until the GitHub Actions runs that publish the input's
+// binary cache finished well on its new commit, so hosts substitute the new packages rather than build them (see Waiting
+// for caches below).
 
 // ── Imports ──────────────────────────────────────────────────────────────────
 
@@ -33,7 +37,8 @@ import { build_host_gate } from "./deployment/build_gate.ts";
 import { build_translation } from "./live_builds.ts";
 import { candidate_line, type RemoteHeads, type TendedPullRequest } from "../shared/operations.ts";
 import { clip, last_output_line } from "../shared/text.ts";
-import type { JobToken } from "./github_app.ts";
+import type { JobToken, WorkflowRun } from "./github_app.ts";
+import { input_branch } from "./head_watch.ts";
 import {
   builds_candidate, can_update, land_operation, metadata_operation, pushes_to_github, remote_heads_operation, tend_pull_request_operation, tends_pull_request, update_operation,
   wants_run_token, type AppAccess,
@@ -42,7 +47,7 @@ import { github_repository, parse_metadata, resolve_ref, short_revision, type Lo
 import { follow_job, launch_job, record_failed_job, stop_job, type LaunchRequest, type Launched } from "./runs.ts";
 import { sighting_of, type Sighting } from "./revisions.ts";
 import type { FlakeRevision, Job, JobWithOutput, RevisionSource, Store } from "./store.ts";
-import type { FlakeReading, InputHead, InputHeadView, UpdateOutcome, Message } from "../shared/api_types.ts";
+import type { CacheHold, FlakeReading, InputHead, InputHeadView, UpdateOutcome, Message } from "../shared/api_types.ts";
 import { array_of, is_number, is_string, record_of, shape } from "../shared/guards.ts";
 export type { FlakeReading, UpdateOutcome } from "../shared/api_types.ts";
 
@@ -57,6 +62,12 @@ export const pending_retry_cap_in_seconds = 86400;
 
 // How often the inputs GitHub would not answer for are asked with `git ls-remote` instead.
 export const refused_check_interval_in_seconds = 300;
+
+// How often GitHub is asked, at most, how the cache runs of an input's held move stand.
+export const cache_check_interval_in_seconds = 60;
+
+// How a completed run may end and still count as done: it published its cache, or it had nothing to do.
+const passed_conclusions = ["success", "skipped", "neutral"];
 
 // What the flake remembers between cycles.
 export interface FlakeState {
@@ -92,6 +103,20 @@ export interface FlakeState {
   watched_pull_request?: { number: number | null; update_job_id: number; held?: boolean } | null;
   // The running update whose candidate its Builds build, kept so a restart of the server carries it on.
   update_builds?: UpdateBuildsMemory | null;
+  // How the cache runs of each input's latest head stood when last asked (wait_for_cache), by input name, kept so a
+  // restart of the server neither takes a held move early nor holds a ready one again.
+  cache_waits?: Record<string, CacheWait>;
+}
+
+// What the flake last found of the runs publishing an input's cache on one head: ready once they passed, or once grace
+// or max_wait ran out; else waiting for a run to appear, running, or failed.
+interface CacheWait {
+  revision: string;
+  state: "waiting" | "running" | "failed" | "ready";
+  reason: string;
+  checked_epoch: number;
+  // Why GitHub could not be asked about this head, so one failure is logged once.
+  error: string | null;
 }
 
 // When the pending moves are carried again after an update carrying them did not land.
@@ -153,6 +178,8 @@ interface ReadOutcome {
 export interface FlakeGithub {
   connected(): boolean;
   job_token(repository: string | null, lasting?: number): Promise<JobToken | null>;
+  // The GitHub Actions runs on a commit of a repository, newest first; throws when GitHub would not say.
+  workflow_runs?(repository: string, commit: string): Promise<WorkflowRun[]>;
 }
 
 const flake_job_kinds: Job["kind"][] = ["update"];
@@ -466,15 +493,18 @@ export class Flake {
     await this.take_input_heads(found);
   }
 
-  // Notes each input's head, and updates at once the inputs taken at once that moved past their locked revision and
-  // were not carried at that head already, with every other move still pending (start_update). Nothing starts while an
-  // update runs or the fleet is frozen, so a later poll or check takes the move once it can.
+  // Notes each input's head, and updates at once the inputs taken at once that moved past their locked revision, were
+  // not carried at that head already and are not held for their cache, with every other move still pending
+  // (start_update). Nothing starts while an update runs or the fleet is frozen, so a later poll or check takes the move
+  // once it can.
   private async take_input_heads(found: FoundHead[]): Promise<void> {
     const locked = new Map((this.reading()?.inputs ?? []).map((input) => [input.name, input.revision]));
     this.note_input_heads(found, locked);
+    await this.judge_caches();
     if (this.running_job() !== null || fleet_frozen(this.store) !== null || !can_update(this.settings, this.app())) return;
     const tried = this.state().input_heads_tried ?? {};
-    const moved = found.filter((head) => locked.has(head.name) && head.revision !== locked.get(head.name) && head.revision !== tried[head.name] && this.takes_at_once(head.name));
+    const held = this.held_inputs();
+    const moved = found.filter((head) => locked.has(head.name) && head.revision !== locked.get(head.name) && head.revision !== tried[head.name] && this.takes_at_once(head.name) && !held.has(head.name));
     if (moved.length === 0) return;
     const names = moved.map((head) => head.name);
     this.store.add_event(this.id, this.now(), "info", `${names.join(", ")} moved upstream; updating`);
@@ -573,12 +603,14 @@ export class Flake {
   // day, while a person's stop or close waits for the next move or update. A carried head is never started for again
   // by the head watch or input check alone, so nothing loops.
 
-  // The inputs taken at once whose noted head is past their locked revision, with that head.
+  // The inputs taken at once whose noted head is past their locked revision, with that head; a move held for its cache
+  // is not pending until it is ready.
   pending_moves(): { name: string; revision: string }[] {
     const heads = this.state().input_heads ?? {};
+    const held = this.held_inputs();
     return (this.reading()?.inputs ?? []).flatMap((input) => {
       const head = heads[input.name];
-      return head !== undefined && head.revision !== input.revision && this.takes_at_once(input.name) ? [{ name: input.name, revision: head.revision }] : [];
+      return head !== undefined && head.revision !== input.revision && this.takes_at_once(input.name) && !held.has(input.name) ? [{ name: input.name, revision: head.revision }] : [];
     });
   }
 
@@ -630,6 +662,7 @@ export class Flake {
   // Each input's latest head and when its move is taken, for the flake's page.
   input_heads(): InputHeadView[] {
     const heads = this.state().input_heads ?? {};
+    const holds = this.cache_holds();
     const due = this.inputs_update_due_epoch();
     const daily = this.settings.update_at !== null && can_update(this.settings, this.app()) ? latest_slot(this.settings.update_at, this.now()) + 86400 : null;
     return (this.reading()?.inputs ?? []).flatMap((input): InputHeadView[] => {
@@ -637,7 +670,7 @@ export class Flake {
       if (head === undefined) return [];
       const moved = head.revision !== input.revision;
       const pace = this.takes_at_once(input.name) ? "at_once" : daily !== null || (this.settings.update_every !== null && can_update(this.settings, this.app())) ? "scheduled" : "by_hand";
-      return [{ ...head, name: input.name, moved, pace, due_epoch: moved && pace === "scheduled" ? daily ?? due : null }];
+      return [{ ...head, name: input.name, moved, pace, due_epoch: moved && pace === "scheduled" ? daily ?? due : null, held: holds.get(input.name) ?? null }];
     });
   }
 
@@ -648,6 +681,157 @@ export class Flake {
     this.store.save_evaluation(this.id, { ...state, input_check_error: error });
     if (error !== null) this.store.add_event(this.id, this.now(), "warning", `Could not check the inputs: ${error}`);
     else this.store.add_event(this.id, this.now(), "info", "Checking the inputs works again");
+  }
+
+  // ── Waiting for caches ───────────────────────────────────────────────────
+  //
+  // With wait_for_cache, a move of an input taken at once whose remote is on GitHub is held until the GitHub Actions
+  // runs on its new head that wait_for_cache names (by workflow file name or workflow name, the latest run of each) all
+  // finished well: while one is queued or running, and while one failed or was cancelled (logged once), the move is
+  // neither updated nor carried by any other update, the daily one and one a person starts included, which name every
+  // other input instead. With no matching run within `grace` of the head first being seen, the move is taken, as for a
+  // repository whose cache workflow did not run on that commit; a lookup that fails counts as no run, so a GitHub that
+  // will not answer delays a move by `grace` and no more. Once `max_wait` has passed since the input first moved past
+  // its lock, the move is taken anyway, with a warning. An input outside GitHub is taken at once. What GitHub answered
+  // is kept with the head, and asked again at most every minute, so a restart of the server holds what was held.
+
+  // Whether a move of the input waits for its cache.
+  private waits_for_cache(name: string): boolean {
+    return this.settings.wait_for_cache !== null && this.takes_at_once(name);
+  }
+
+  // The inputs whose move is held now: waiting for their cache, past their lock at a head not found ready.
+  held_inputs(): Set<string> {
+    if (this.settings.wait_for_cache === null) return new Set();
+    const heads = this.state().input_heads ?? {};
+    const waits = this.state().cache_waits ?? {};
+    return new Set((this.reading()?.inputs ?? []).flatMap((input) => {
+      const head = heads[input.name];
+      if (head === undefined || head.revision === input.revision || !this.waits_for_cache(input.name)) return [];
+      const wait = waits[input.name];
+      return wait?.revision === head.revision && wait.state === "ready" ? [] : [input.name];
+    }));
+  }
+
+  // Asks GitHub how the cache runs on each held head stand, at most every minute per input, and keeps the answers,
+  // forgetting those of inputs no longer past their lock.
+  private async judge_caches(): Promise<void> {
+    const wait = this.settings.wait_for_cache;
+    const kept = this.state().cache_waits ?? {};
+    if (wait === null) {
+      if (Object.keys(kept).length > 0) this.store.save_evaluation(this.id, { ...this.state(), cache_waits: {} });
+      return;
+    }
+    const heads = this.state().input_heads ?? {};
+    const next: Record<string, CacheWait> = {};
+    let changed = false;
+    for (const input of this.reading()?.inputs ?? []) {
+      const head = heads[input.name];
+      if (head === undefined || head.revision === input.revision || !this.waits_for_cache(input.name)) {
+        changed ||= kept[input.name] !== undefined;
+        continue;
+      }
+      const previous = kept[input.name]?.revision === head.revision ? kept[input.name]! : null;
+      // A move whose grace or max_wait ran out is judged again at once, so it is taken on time.
+      const out_of_time = this.now() >= (head.moved_epoch ?? head.seen_epoch) + wait.max_wait || (previous?.state === "waiting" && this.now() >= head.seen_epoch + wait.grace);
+      const recent = previous !== null && this.now() - previous.checked_epoch < cache_check_interval_in_seconds;
+      if (previous !== null && (previous.state === "ready" || (recent && !out_of_time))) {
+        next[input.name] = previous;
+        continue;
+      }
+      next[input.name] = await this.judge_cache(input, head, previous);
+      changed = true;
+    }
+    if (changed) this.store.save_evaluation(this.id, { ...this.state(), cache_waits: next });
+  }
+
+  // How the cache runs on one input's head stand now, logging what changed.
+  private async judge_cache(input: LockedInput, head: InputHead, previous: CacheWait | null): Promise<CacheWait> {
+    const wait = this.settings.wait_for_cache!;
+    const short = short_revision(head.revision);
+    const since = head.moved_epoch ?? head.seen_epoch;
+    const now = this.now();
+    const event = (level: "info" | "warning", text: string) => this.store.add_event(this.id, now, level, `${input.name}: ${text}`);
+    const ready = (reason: string, error: string | null = null): CacheWait => ({ revision: head.revision, state: "ready", reason, checked_epoch: now, error });
+    if (now - since >= wait.max_wait) {
+      event("warning", `held ${format_duration(wait.max_wait)} for its cache at ${short}${previous === null ? "" : ` (${previous.reason})`}; taking it anyway`);
+      return ready(`max_wait of ${format_duration(wait.max_wait)} passed`);
+    }
+    const branch = input.remote == null ? null : input_branch(input.remote);
+    if (branch === null) return ready("not on GitHub");
+    let runs: WorkflowRun[] = [];
+    let error: string | null = null;
+    try {
+      if (this.github?.workflow_runs === undefined) throw new Error("the server has no GitHub client");
+      runs = await this.github.workflow_runs(`${branch.owner}/${branch.name}`, head.revision);
+    } catch (failure) {
+      error = clip(failure instanceof Error ? failure.message : String(failure), 300);
+    }
+    if (error !== null && error !== previous?.error) event("warning", `could not ask GitHub for the cache runs on ${short}: ${error}`);
+    const matching = latest_matching(runs, wait.workflows);
+    const workflows = wait.workflows.join(", ");
+    if (matching.length === 0) {
+      if (now - head.seen_epoch >= wait.grace) {
+        event("info", `no ${workflows} run appeared on ${short} within ${format_duration(wait.grace)}; taking it`);
+        return ready(`no ${workflows} run`, error);
+      }
+      const held: CacheWait = { revision: head.revision, state: "waiting", reason: `no ${workflows} run on ${short} yet`, checked_epoch: now, error };
+      if (previous === null) event("info", `moved to ${short}; waiting for its cache (${held.reason})`);
+      return held;
+    }
+    const names = (some: WorkflowRun[]) => some.map(run_label).join(", ");
+    const running = matching.filter((run) => run.status !== "completed");
+    if (running.length > 0) {
+      const held: CacheWait = { revision: head.revision, state: "running", reason: `${running.map((run) => `${run_label(run)} ${run.status === "in_progress" ? "running" : run.status}`).join(", ")} on ${short}`, checked_epoch: now, error };
+      if (previous === null || previous.state === "ready") event("info", `moved to ${short}; waiting for its cache (${held.reason})`);
+      return held;
+    }
+    const failed = matching.filter((run) => !passed_conclusions.includes(run.conclusion ?? ""));
+    if (failed.length > 0) {
+      const reason = failed.map((run) => `${run_label(run)} ${run.conclusion ?? "failed"}`).join(", ");
+      if (previous?.state !== "failed") event("warning", `cache run for ${short} did not pass (${reason}); holding`);
+      return { revision: head.revision, state: "failed", reason: `${reason} on ${short}`, checked_epoch: now, error };
+    }
+    if (previous !== null) event("info", `cache runs on ${short} passed (${names(matching)})`);
+    return ready(`${names(matching)} passed`, error);
+  }
+
+  // Every root input of the lock that follows no other, but those named.
+  private inputs_but(names: string[]): string[] {
+    return (this.reading()?.inputs ?? []).filter((input) => input.follows === null && !names.includes(input.name)).map((input) => input.name);
+  }
+
+  // Why each held move is held and until when, by input name.
+  private cache_holds(): Map<string, CacheHold> {
+    const wait = this.settings.wait_for_cache;
+    const holds = new Map<string, CacheHold>();
+    if (wait === null) return holds;
+    const heads = this.state().input_heads ?? {};
+    const waits = this.state().cache_waits ?? {};
+    for (const name of this.held_inputs()) {
+      const head = heads[name]!;
+      const kept = waits[name]?.revision === head.revision ? waits[name]! : null;
+      const state = kept === null || kept.state === "ready" ? "waiting" : kept.state;
+      const since_epoch = head.moved_epoch ?? head.seen_epoch;
+      const until_epoch = since_epoch + wait.max_wait;
+      holds.set(name, {
+        state, reason: kept?.reason ?? `not asked yet about ${short_revision(head.revision)}`, since_epoch,
+        until_epoch: state === "waiting" ? Math.min(until_epoch, head.seen_epoch + wait.grace) : until_epoch,
+      });
+    }
+    return holds;
+  }
+
+  // The last reading with a note for each held move, as the flake's page and list_flakes show it.
+  reading_view(): FlakeReading | null {
+    const reading = this.reading();
+    const holds = this.cache_holds();
+    if (reading === null || holds.size === 0) return reading;
+    const notes = [...holds].map(([name, hold]): Message => ({
+      level: hold.state === "failed" ? "warning" : "info",
+      text: `${name} waits for its cache: ${hold.reason}; taken within ${format_duration(Math.max(0, hold.until_epoch - this.now()))} at the latest`,
+    }));
+    return { ...reading, messages: [...reading.messages, ...notes] };
   }
 
   // ── Pull request upkeep ──────────────────────────────────────────────────
@@ -737,14 +921,23 @@ export class Flake {
       this.store.add_event(this.id, this.now(), "info", `Scheduled update skipped: ${frozen}`);
       return;
     }
-    const launched = await this.launch("schedule");
+    // A move held for its cache stays at its lock: the daily update names every other input instead.
+    const held = [...this.held_inputs()];
+    const inputs = held.length === 0 ? [] : this.inputs_but(held);
+    if (held.length > 0 && inputs.length === 0) {
+      this.store.save_evaluation(this.id, { ...this.state(), scheduled_update: slot });
+      this.store.add_event(this.id, this.now(), "info", `Scheduled update skipped: ${held.join(", ")} ${held.length === 1 ? "waits" : "wait"} for ${held.length === 1 ? "its" : "their"} cache`);
+      return;
+    }
+    if (held.length > 0) this.store.add_event(this.id, this.now(), "info", `The update leaves ${held.join(", ")} at ${held.length === 1 ? "its" : "their"} lock, waiting for ${held.length === 1 ? "its" : "their"} cache`);
+    const launched = await this.launch("schedule", inputs);
     // A host that never answered started nothing, so a later cycle may try again.
     if (launched.unreachable) {
       this.store.add_event(this.id, this.now(), "warning", `Could not start the scheduled update: ${launched.error}`);
       return;
     }
     this.store.save_evaluation(this.id, { ...this.state(), scheduled_update: slot });
-    if (launched.job_id === null) this.record_failed_launch("schedule", launched.error);
+    if (launched.job_id === null) this.record_failed_launch("schedule", launched.error, inputs);
     else this.store.add_event(this.id, this.now(), "info", "Scheduled update started");
   }
 
@@ -765,8 +958,17 @@ export class Flake {
     }
     const refusal = this.update_refusal();
     if (refusal !== null) return { ok: false, message: refusal, job_id: null };
-    const inputs = named.length === 0 ? [] : [...new Set([...named, ...this.pending_moves().map((move) => move.name)])];
-    const also = inputs.filter((name) => !named.includes(name));
+    // A move held for its cache rides along with no update: one naming no input names every other one instead, leaving
+    // the held ones at their lock.
+    const held = [...this.held_inputs()];
+    const ready = named.filter((name) => !held.includes(name));
+    const inputs = named.length === 0 ? (held.length === 0 ? [] : this.inputs_but(held)) : ready.length === 0 ? [] : [...new Set([...ready, ...this.pending_moves().map((move) => move.name)])];
+    if (held.length > 0 && inputs.length === 0) {
+      this.store.add_event(this.id, this.now(), "info", `Update on ${trigger} skipped: ${held.join(", ")} ${held.length === 1 ? "waits" : "wait"} for ${held.length === 1 ? "its" : "their"} cache`);
+      return { ok: false, message: `Not updating: ${held.join(", ")} ${held.length === 1 ? "waits" : "wait"} for ${held.length === 1 ? "its" : "their"} cache`, job_id: null };
+    }
+    if (held.length > 0) this.store.add_event(this.id, this.now(), "info", `The update leaves ${held.join(", ")} at ${held.length === 1 ? "its" : "their"} lock, waiting for ${held.length === 1 ? "its" : "their"} cache`);
+    const also = named.length === 0 ? [] : inputs.filter((name) => !named.includes(name));
     if (also.length > 0) this.store.add_event(this.id, this.now(), "info", `The update also carries ${also.join(", ")}, still pending`);
     const launched = await this.launch(trigger, inputs);
     if (launched.job_id === null) {
@@ -1055,6 +1257,25 @@ function opened_pull_request(output: string): number | null | undefined {
   if (line === null) return undefined;
   const number = /\/pull\/(\d+)$/.exec(line[1]!)?.[1];
   return number === undefined ? null : Number(number);
+}
+
+// The latest run of each workflow wait_for_cache names, matched by its file's name (or path) or its name.
+function latest_matching(runs: WorkflowRun[], workflows: string[]): WorkflowRun[] {
+  const latest = new Map<string, WorkflowRun>();
+  for (const run of runs) {
+    const path = run.path.replace(/@.*$/, "");
+    const file = path.split("/").at(-1) ?? path;
+    if (!workflows.some((workflow) => workflow === file || workflow === path || workflow === run.name)) continue;
+    const key = path || run.name;
+    const known = latest.get(key);
+    if (known === undefined || run.created_at > known.created_at) latest.set(key, run);
+  }
+  return [...latest.values()];
+}
+
+// A run as the flake's events name it: its workflow's file name, else its name.
+function run_label(run: WorkflowRun): string {
+  return run.path.replace(/@.*$/, "").split("/").at(-1) || run.name;
 }
 
 function capitalise(text: string): string {

@@ -67,7 +67,7 @@ describe("the manifest", () => {
   it("asks for a private App with no webhook that may push contents and open pull requests, sent back to the page's address", () => {
     expect(app_manifest("fleet", "https://nix.example")).toEqual({
       name: "X-Nix fleet", url: "https://nix.example", redirect_url: "https://nix.example/api/github/app/created", setup_url: "https://nix.example/#/settings",
-      public: false, default_permissions: { contents: "write", pull_requests: "write", checks: "read", metadata: "read" }, default_events: [],
+      public: false, default_permissions: { contents: "write", pull_requests: "write", checks: "read", actions: "read", metadata: "read" }, default_events: [],
     });
     expect(String(app_manifest("a-very-long-server-name-indeed-yes", "https://nix.example").name).length).toBeLessThanOrEqual(34);
   });
@@ -389,5 +389,33 @@ describe("comparing two commits", () => {
     const { app } = environment_app({ ...installed, [`GET ${path}`]: { status: "sideways", ahead_by: 0, behind_by: 0 } });
     expect(await app.compare("elsewhere/config", base, head)).toBeNull();
     await expect(app.compare("someone/config", base, head)).rejects.toThrow("unknown comparison status sideways");
+  });
+});
+
+// ── Workflow runs ────────────────────────────────────────────────────────────
+
+describe("a commit's workflow runs", () => {
+  const commit = "c".repeat(40);
+  const runs = (repository: string) => `GET /repos/${repository}/actions/runs?head_sha=${commit}&per_page=100`;
+  const installed = {
+    "GET /repos/someone/config/installation": { id: 11 },
+    "GET /app/installations?per_page=100": installations_answer,
+    "POST /app/installations/11/access_tokens": token_answer,
+    "POST /graphql": { data: { repository: null }, errors: [{ message: "Could not resolve" }] },
+  };
+  const answer = { total_count: 1, workflow_runs: [{ id: 7, name: "Nix cache", path: ".github/workflows/nix-cache.yml", status: "completed", conclusion: "success", created_at: "2026-12-18T10:00:00Z" }] };
+  const expected = [{ name: "Nix cache", path: ".github/workflows/nix-cache.yml", status: "completed", conclusion: "success", created_at: "2026-12-18T10:00:00Z" }];
+
+  it("asks with the installation's token where the App reaches the repository", async () => {
+    const { app, github } = environment_app({ ...installed, [runs("someone/config")]: answer });
+    expect(await app.workflow_runs("someone/config", commit)).toEqual(expected);
+    expect(github.calls.find((call) => call.path.includes("/actions/runs"))?.authorization).toBe("Bearer ghs_installation");
+  });
+
+  it("asks anonymously where no token reaches the repository, and throws when GitHub will not answer", async () => {
+    const { app, github } = environment_app({ ...installed, [runs("elsewhere/x-de")]: answer });
+    expect(await app.workflow_runs("elsewhere/x-de", commit)).toEqual(expected);
+    expect(github.calls.find((call) => call.path.includes("/actions/runs"))?.authorization).toBeNull();
+    await expect(app.workflow_runs("elsewhere/private", commit)).rejects.toThrow(/404/);
   });
 });
