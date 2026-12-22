@@ -205,6 +205,18 @@ function remote_of(original: Record<string, unknown>): InputRemote | null {
   return { url: before(url, "?"), ref };
 }
 
+// A reference fixing a locked input at the commit, as an update pins it to with `--override-input`: a forge input as
+// owner/repo/commit on its own host, a Git one as its remote's URL with its ref and the commit; null for any other.
+export function pin_reference(input: LockedInput, revision: string): string | null {
+  if (!/^[0-9a-f]{40}$/.test(revision) || input.remote == null) return null;
+  const forge = /^(github|gitlab|sourcehut):([^/]+\/[^/]+)$/.exec(input.source ?? "");
+  if (forge !== null) {
+    const host = new URL(input.remote.url).host;
+    return `${forge[1]}:${forge[2]}/${revision}${host === forge_hosts[`${forge[1]}:`] ? "" : `?host=${host}`}`;
+  }
+  return `git+${input.remote.url}?${input.remote.ref === null ? "" : `ref=${encodeURIComponent(input.remote.ref)}&`}rev=${revision}`;
+}
+
 // The refs to ask a remote for to learn where the ref points, a tag's peeled commit among them.
 export function refs_to_ask(ref: string | null): string[] {
   if (ref === null) return ["HEAD"];

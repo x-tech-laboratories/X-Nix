@@ -127,8 +127,8 @@ Update runs when you press it, daily at `update_at`, when an input check or the 
 finds an input moved, every `update_every` for the inputs that waited, and on a push to an input's repository through
 the [push webhook](/user/integrations/#push-webhook). An update started by an input that moved updates only the inputs
 that moved (`nix flake update <input>…`), so an upstream input such as nixpkgs never rides along with a change being
-landed; one you start, a daily one and one from the webhook update every input, except a move held by
-[`wait_for_cache`](#waiting-for-caches).
+landed; one you start, a daily one and one from the webhook update every input, except an input
+[`wait_for_cache`](#waiting-for-caches) has not found ready to move.
 
 The flake warns when updates run by themselves with `check_update` set to `none` while deployments naming it switch
 automatically, since nothing then stands between an upstream commit and those hosts. It also notes, without raising its
@@ -233,7 +233,12 @@ takes the latest run of each named workflow:
 
 An input outside GitHub is taken at once. A held move rides along with no other update: an update started by another
 input, a retry, the daily update and one you start name every other input and leave the held one at its lock, and
-one with nothing else to update is skipped. A push webhook for a held flake's input updates nothing; the head watcher
+one with nothing else to update is skipped. An update locks each input where its remote points when the update runs,
+which may be a newer commit than the one found ready, so a move taken is pinned at that commit
+(`nix flake update --override-input <input> <reference at the commit>`, which keeps the lock's `original` as
+`flake.nix` declares it), and an input `wait_for_cache` covers that was at its lock when last seen is left out of
+every update, the daily one and one you start included, since its remote may have moved since. Such an input is only
+ever locked where it was, or at a commit whose cache was found ready; a newer commit is waited for in turn. A push webhook for a held flake's input updates nothing; the head watcher
 or the input check takes the move once it is ready. The flake's page shows a held input as "waiting for its cache"
 with why and the latest time it is taken, and its messages list each one. What GitHub answered is kept in the flake's
 state, so a restart of the server keeps a held move held and a ready one ready. Durations use the

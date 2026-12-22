@@ -329,6 +329,20 @@ export function input_names(inputs: unknown): string[] {
   return Array.isArray(inputs) ? inputs.filter((name): name is string => typeof name === "string" && /^[A-Za-z0-9_][A-Za-z0-9_'-]*$/.test(name)) : [];
 }
 
+// A flake reference fixing an input at one commit, which an update may pin the input to: a forge's owner/repo/commit,
+// or a Git URL with its ref and commit. nix keeps the input's `original` as the flake declares it, so the lock stays
+// current for later evaluations.
+const pin_reference = /^(?:(?:github|gitlab|sourcehut):[A-Za-z0-9._~-]+\/[A-Za-z0-9._-]+\/[0-9a-f]{40}(?:\?host=[A-Za-z0-9.-]+)?|git\+(?:https?|ssh|git):\/\/[^\s?#]+\?(?:ref=[^\s&#]+&)?rev=[0-9a-f]{40})$/;
+
+// The `--override-input` arguments that lock each pinned input at its commit, leaving out any pin whose name is not an
+// input's or whose reference is not one fixed at a commit, so none is ever read as one of nix's options.
+export function pin_args(pins: unknown): string[] {
+  if (typeof pins !== "object" || pins === null || Array.isArray(pins)) return [];
+  return Object.entries(pins).flatMap(([name, reference]) => (
+    input_names([name]).length === 1 && typeof reference === "string" && pin_reference.test(reference) ? ["--override-input", name, reference] : []
+  ));
+}
+
 // Clones a github: flake, updates its lock, and pushes a commit back once the check passes.
 export interface GithubUpdateOperation extends NixSettings {
   kind: "github_update";
@@ -349,6 +363,9 @@ export interface GithubUpdateOperation extends NixSettings {
   signing_key?: string | null;
   // The inputs to update; absent or empty updates every input.
   inputs?: string[];
+  // The commit each input named here is locked at, as a reference fixed at that commit, rather than its remote's head;
+  // absent or empty pins none. An older agent ignores it.
+  pins?: Record<string, string>;
   // Leaves the checked commit on this branch as a candidate the server builds before it lands, rather than landing it:
   // the check only evaluates, whatever `check.build` says, the commit is pushed to the branch and named on a line
   // "Candidate <commit> on <branch>", and a pull request is opened or updated from it but not set to merge. Absent or
@@ -434,6 +451,8 @@ export interface LocalUpdateOperation extends NixSettings {
   check: UpdateCheck;
   // The inputs to update; absent or empty updates every input.
   inputs?: string[];
+  // As GithubUpdateOperation's.
+  pins?: Record<string, string>;
 }
 
 // Writes the file that confirms a guarded switch to its watchdog.

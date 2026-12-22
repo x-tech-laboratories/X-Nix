@@ -43,7 +43,7 @@ import {
   builds_candidate, can_update, land_operation, metadata_operation, pushes_to_github, remote_heads_operation, tend_pull_request_operation, tends_pull_request, update_operation,
   wants_run_token, type AppAccess,
 } from "./nixos/commands.ts";
-import { github_repository, parse_metadata, resolve_ref, short_revision, type LockedInput } from "./nixos/flake.ts";
+import { github_repository, parse_metadata, pin_reference, resolve_ref, short_revision, type LockedInput } from "./nixos/flake.ts";
 import { follow_job, launch_job, record_failed_job, stop_job, type LaunchRequest, type Launched } from "./runs.ts";
 import { sighting_of, type Sighting } from "./revisions.ts";
 import type { FlakeRevision, Job, JobWithOutput, RevisionSource, Store } from "./store.ts";
@@ -694,6 +694,11 @@ export class Flake {
   // will not answer delays a move by `grace` and no more. Once `max_wait` has passed since the input first moved past
   // its lock, the move is taken anyway, with a warning. An input outside GitHub is taken at once. What GitHub answered
   // is kept with the head, and asked again at most every minute, so a restart of the server holds what was held.
+  //
+  // An update locks what each input's remote points at when it runs, which may be past the head judged. So every update
+  // pins each waiting input it moves at the head found ready (update_plan), and leaves out every other one, a held one
+  // and one at its lock when last seen alike, even an update naming no input: such an input is only ever locked where it
+  // was, or at a head whose cache was found ready. A head that moved on since is judged afresh by the next poll.
 
   // Whether a move of the input waits for its cache.
   private waits_for_cache(name: string): boolean {
@@ -794,6 +799,54 @@ export class Flake {
     }
     if (previous !== null) event("info", `cache runs on ${short} passed (${names(matching)})`);
     return ready(`${names(matching)} passed`, error);
+  }
+
+  // What an update of the inputs named, or of every input when none is, names and pins. Without wait_for_cache it names
+  // those, with every pending move, or none for every input. With it, each waiting input whose head was found ready is
+  // pinned at that head, and every other waiting input is left out: held, at its lock when last seen, or with no
+  // reference that fixes it at a commit. `inputs` empty with `skip` false updates every input.
+  private update_plan(named: string[]): { inputs: string[]; pins: Record<string, string>; held: string[]; skip: boolean } {
+    const pending = this.pending_moves().map((move) => move.name);
+    if (this.settings.wait_for_cache === null) return { inputs: named.length === 0 ? [] : [...new Set([...named, ...pending])], pins: {}, held: [], skip: false };
+    const heads = this.state().input_heads ?? {};
+    const waits = this.state().cache_waits ?? {};
+    const held = this.held_inputs();
+    const pins: Record<string, string> = {};
+    const kept: string[] = [];
+    for (const input of this.reading()?.inputs ?? []) {
+      if (input.follows !== null || !this.waits_for_cache(input.name)) continue;
+      const head = heads[input.name];
+      const ready = head !== undefined && head.revision !== input.revision && !held.has(input.name) && waits[input.name]?.revision === head.revision;
+      const pin = ready ? pin_reference(input, head.revision) : null;
+      if (pin === null) kept.push(input.name);
+      else pins[input.name] = pin;
+    }
+    const inputs = named.length === 0
+      ? (kept.length === 0 ? [] : this.inputs_but(kept))
+      : [...new Set([...named, ...(named.some((name) => !kept.includes(name)) ? pending : [])])].filter((name) => !kept.includes(name));
+    const moved = inputs.length === 0 ? Object.keys(pins) : inputs.filter((name) => pins[name] !== undefined);
+    return { inputs, pins: Object.fromEntries(moved.map((name) => [name, pins[name]!])), held: [...held], skip: inputs.length === 0 && (named.length > 0 || kept.length > 0) };
+  }
+
+  // Logs what an update leaves out and pins for wait_for_cache, or why it is skipped, saying what started it; answers why
+  // it is skipped, or null when it goes ahead.
+  private note_plan(trigger: string, plan: { pins: Record<string, string>; held: string[]; skip: boolean }): string | null {
+    const held = plan.held;
+    const waits = held.length === 1 ? "waits" : "wait";
+    const its = held.length === 1 ? "its" : "their";
+    if (plan.skip) {
+      const why = held.length > 0 ? `${held.join(", ")} ${waits} for ${its} cache` : "no input it names may move before its cache is found ready";
+      this.store.add_event(this.id, this.now(), "info", `${trigger === "schedule" ? "Scheduled update" : `Update on ${trigger}`} skipped: ${why}`);
+      return why;
+    }
+    if (held.length > 0) this.store.add_event(this.id, this.now(), "info", `The update leaves ${held.join(", ")} at ${its} lock, waiting for ${its} cache`);
+    const pinned = Object.keys(plan.pins);
+    const heads = this.state().input_heads ?? {};
+    if (pinned.length > 0) {
+      const at = pinned.map((name) => `${name} at ${short_revision(heads[name]?.revision ?? "")}`).join(", ");
+      this.store.add_event(this.id, this.now(), "info", `The update pins ${at}, where ${pinned.length === 1 ? "its cache was" : "their caches were"} found ready`);
+    }
+    return null;
   }
 
   // Every root input of the lock that follows no other, but those named.
@@ -921,23 +974,21 @@ export class Flake {
       this.store.add_event(this.id, this.now(), "info", `Scheduled update skipped: ${frozen}`);
       return;
     }
-    // A move held for its cache stays at its lock: the daily update names every other input instead.
-    const held = [...this.held_inputs()];
-    const inputs = held.length === 0 ? [] : this.inputs_but(held);
-    if (held.length > 0 && inputs.length === 0) {
+    // A move held for its cache stays at its lock: the daily update names every other input instead (update_plan).
+    const plan = this.update_plan([]);
+    const inputs = plan.inputs;
+    if (this.note_plan("schedule", plan) !== null) {
       this.store.save_evaluation(this.id, { ...this.state(), scheduled_update: slot });
-      this.store.add_event(this.id, this.now(), "info", `Scheduled update skipped: ${held.join(", ")} ${held.length === 1 ? "waits" : "wait"} for ${held.length === 1 ? "its" : "their"} cache`);
       return;
     }
-    if (held.length > 0) this.store.add_event(this.id, this.now(), "info", `The update leaves ${held.join(", ")} at ${held.length === 1 ? "its" : "their"} lock, waiting for ${held.length === 1 ? "its" : "their"} cache`);
-    const launched = await this.launch("schedule", inputs);
+    const launched = await this.launch("schedule", inputs, plan.pins);
     // A host that never answered started nothing, so a later cycle may try again.
     if (launched.unreachable) {
       this.store.add_event(this.id, this.now(), "warning", `Could not start the scheduled update: ${launched.error}`);
       return;
     }
     this.store.save_evaluation(this.id, { ...this.state(), scheduled_update: slot });
-    if (launched.job_id === null) this.record_failed_launch("schedule", launched.error, inputs);
+    if (launched.job_id === null) this.record_failed_launch("schedule", launched.error, inputs, plan.pins);
     else this.store.add_event(this.id, this.now(), "info", "Scheduled update started");
   }
 
@@ -959,20 +1010,16 @@ export class Flake {
     const refusal = this.update_refusal();
     if (refusal !== null) return { ok: false, message: refusal, job_id: null };
     // A move held for its cache rides along with no update: one naming no input names every other one instead, leaving
-    // the held ones at their lock.
-    const held = [...this.held_inputs()];
-    const ready = named.filter((name) => !held.includes(name));
-    const inputs = named.length === 0 ? (held.length === 0 ? [] : this.inputs_but(held)) : ready.length === 0 ? [] : [...new Set([...ready, ...this.pending_moves().map((move) => move.name)])];
-    if (held.length > 0 && inputs.length === 0) {
-      this.store.add_event(this.id, this.now(), "info", `Update on ${trigger} skipped: ${held.join(", ")} ${held.length === 1 ? "waits" : "wait"} for ${held.length === 1 ? "its" : "their"} cache`);
-      return { ok: false, message: `Not updating: ${held.join(", ")} ${held.length === 1 ? "waits" : "wait"} for ${held.length === 1 ? "its" : "their"} cache`, job_id: null };
-    }
-    if (held.length > 0) this.store.add_event(this.id, this.now(), "info", `The update leaves ${held.join(", ")} at ${held.length === 1 ? "its" : "their"} lock, waiting for ${held.length === 1 ? "its" : "their"} cache`);
+    // the held ones at their lock, and each waiting input it moves is pinned at the head found ready (update_plan).
+    const plan = this.update_plan(named);
+    const inputs = plan.inputs;
+    const skipped = this.note_plan(trigger, plan);
+    if (skipped !== null) return { ok: false, message: `Not updating: ${skipped}`, job_id: null };
     const also = named.length === 0 ? [] : inputs.filter((name) => !named.includes(name));
     if (also.length > 0) this.store.add_event(this.id, this.now(), "info", `The update also carries ${also.join(", ")}, still pending`);
-    const launched = await this.launch(trigger, inputs);
+    const launched = await this.launch(trigger, inputs, plan.pins);
     if (launched.job_id === null) {
-      const job_id = this.record_failed_launch(trigger, launched.error, inputs);
+      const job_id = this.record_failed_launch(trigger, launched.error, inputs, plan.pins);
       return { ok: false, message: `Could not start the update: ${launched.error}`, job_id };
     }
     this.store.add_event(this.id, this.now(), "info", "Update started");
@@ -983,7 +1030,7 @@ export class Flake {
 
   // Starts the update, handing its run the server App's token on stdin when it reaches GitHub through the App; the token
   // is taken to last the update's whole timeout where GitHub allows, as the push comes last.
-  private async launch(trigger: string, inputs: string[] = []): Promise<Launched> {
+  private async launch(trigger: string, inputs: string[] = [], pins: Record<string, string> = {}): Promise<Launched> {
     const token = await this.run_token(this.settings.update_timeout);
     const access: AppAccess | null = token === null ? null : { repository: token.repository, nix: token.nix };
     this.launch_access = access;
@@ -994,23 +1041,24 @@ export class Flake {
     }
     const stdin = token !== null && wants_run_token(this.settings, access) ? token.token : null;
     const pending = this.pending_moves();
-    const launched = await launch_job(this.store, this.agents, this.now, { ...this.update_request(trigger, inputs, access), stdin });
-    // Every update carries the pending moves: one naming inputs names them all (start_update), and one naming none updates every input.
-    if (launched.job_id !== null) this.carry(pending);
+    const launched = await launch_job(this.store, this.agents, this.now, { ...this.update_request(trigger, inputs, access, pins), stdin });
+    // Every update carries the pending moves it names: one naming inputs names them all (update_plan), and one naming none
+    // updates every input.
+    if (launched.job_id !== null) this.carry(inputs.length === 0 ? pending : pending.filter((move) => inputs.includes(move.name)));
     else if (!launched.unreachable) this.put_back("the update could not start", true);
     return launched;
   }
 
   // Keeps an update that could not start in the history, with why.
-  private record_failed_launch(trigger: string, error: string, inputs: string[] = []): number {
-    return record_failed_job(this.store, this.now, this.update_request(trigger, inputs, this.launch_access), error);
+  private record_failed_launch(trigger: string, error: string, inputs: string[] = [], pins: Record<string, string> = {}): number {
+    return record_failed_job(this.store, this.now, this.update_request(trigger, inputs, this.launch_access, pins), error);
   }
 
   // The update's job; its operation says how it reaches GitHub, while the token itself only ever travels on the run's stdin.
   // With check_update "build", a github: flake's update leaves a candidate for the deployments' Builds, when any names it.
-  private update_request(trigger: string, inputs: string[], access: AppAccess | null): LaunchRequest {
+  private update_request(trigger: string, inputs: string[], access: AppAccess | null, pins: Record<string, string> = {}): LaunchRequest {
     const candidate = builds_candidate(this.settings, access?.repository === true) && this.candidate_builders(this).length > 0;
-    const operation = update_operation(this.settings, this.checked_attributes(this), inputs, access, candidate);
+    const operation = update_operation(this.settings, this.checked_attributes(this), inputs, access, candidate, pins);
     return { owner: this.id, kind: "update", noun: "update", agent: this.settings.host, operation, trigger };
   }
 

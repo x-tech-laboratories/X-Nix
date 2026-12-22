@@ -828,6 +828,11 @@ function actions(): { github: FlakeGithub; runs: WorkflowRun[]; error: { message
   return { github, runs, error, asked };
 }
 
+// The commit each input an update's run pins is locked at, by input name.
+function pins_of(run: { command: string }): Record<string, string> {
+  return JSON.parse(/"pins":(\{[^}]*\})/.exec(run.command)?.[1] ?? "{}") as Record<string, string>;
+}
+
 function cache_run(status: string, conclusion: string | null = null, path = ".github/workflows/nix-cache.yml"): WorkflowRun {
   return { name: "Nix cache", path, status, conclusion, created_at: "2026-12-18T10:00:00Z" };
 }
@@ -991,6 +996,76 @@ describe("waiting for an input's cache", () => {
     const outcome = await flake.update();
     expect(outcome).toMatchObject({ ok: false, message: "Not updating: nixpkgs waits for its cache", job_id: null });
     expect(agent.long_runs).toHaveLength(0);
+  });
+
+  it("pins a move it takes at the head whose cache was found ready, not wherever the remote points when the update runs", async () => {
+    const gh = actions();
+    gh.runs.push(cache_run("completed", "success"));
+    const { flake, agent, store } = make_flake({ watch_inputs: ["nixpkgs"], wait_for_cache }, [], () => {}, gh.github);
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(flake.running_job()).toMatchObject({ trigger: "input nixpkgs" });
+    expect(carried_inputs(agent.last_run()!)).toEqual(["nixpkgs"]);
+    expect(pins_of(agent.last_run()!)).toEqual({ nixpkgs: `github:NixOS/nixpkgs/${a1}` });
+    expect(messages(store)).toContain(`The update pins nixpkgs at ${a1.slice(0, 12)}, where its cache was found ready`);
+
+    // A retry of the move after a failed update pins it again.
+    agent.end(agent.last_run()!, "error: cannot write lock\n", 1);
+    await flake.cycle();
+    rewind_update(flake, store, 0);
+    store.save_evaluation(flake.id, { ...flake.state(), pending_retry: { failures: 1, epoch: clock.now - 1 } });
+    await flake.cycle();
+    expect(flake.running_job()).toMatchObject({ trigger: "retry of nixpkgs" });
+    expect(pins_of(agent.last_run()!)).toEqual({ nixpkgs: `github:NixOS/nixpkgs/${a1}` });
+  });
+
+  it("leaves a waiting input at its lock out of an update naming every input, as its remote may have moved since it was seen", async () => {
+    const gh = actions();
+    const { flake, agent } = make_flake({ watch_inputs: ["nixpkgs"], wait_for_cache }, [], () => {}, gh.github);
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: current, home: current }));
+    expect(flake.held_inputs()).toEqual(new Set());
+
+    await flake.update();
+    expect(carried_inputs(agent.last_run()!)).toEqual(["home"]);
+    expect(pins_of(agent.last_run()!)).toEqual({});
+  });
+
+  it("leaves a waiting input at its lock out of the daily update", async () => {
+    const gh = actions();
+    const { flake, agent, store } = make_flake({ watch_inputs: ["nixpkgs"], update_at: "02:00", wait_for_cache }, [], () => {}, gh.github);
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: current, home: current }));
+    rewind_update(flake, store);
+    await flake.cycle();
+    expect(flake.running_job()).toMatchObject({ trigger: "schedule" });
+    expect(carried_inputs(agent.last_run()!)).toEqual(["home"]);
+  });
+
+  it("updates every input with a waiting input found ready pinned at its head", async () => {
+    const gh = actions();
+    gh.runs.push(cache_run("completed", "success"));
+    const { flake, agent } = make_flake({ watch_inputs: ["nixpkgs"], wait_for_cache }, [], () => {}, gh.github);
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    agent.end(agent.last_run()!, "error: cannot write lock\n", 1);
+    await flake.cycle();
+
+    await flake.update();
+    expect(carried_inputs(agent.last_run()!)).toEqual([]);
+    expect(pins_of(agent.last_run()!)).toEqual({ nixpkgs: `github:NixOS/nixpkgs/${a1}` });
+  });
+
+  it("leaves without wait_for_cache every input to its remote's head", async () => {
+    const { flake, agent } = make_flake({ watch_inputs: ["nixpkgs"] });
+    await flake.cycle();
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: current }));
+    expect(carried_inputs(agent.last_run()!)).toEqual(["nixpkgs"]);
+    expect(pins_of(agent.last_run()!)).toEqual({});
+    agent.end(agent.last_run()!, "", 0);
+    await flake.cycle();
+    await flake.update();
+    expect(carried_inputs(agent.last_run()!)).toEqual([]);
   });
 
   it("keeps a held move held, and a ready one ready, across a restart of the server", async () => {
