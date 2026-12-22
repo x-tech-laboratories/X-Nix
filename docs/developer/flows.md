@@ -313,7 +313,13 @@ The watchdog's own states:
    `running`, `failed` or `ready`, for one head). `held_inputs` are the inputs taken at once past their lock at a head
    not `ready`; `pending_moves` leaves them out, `take_input_heads` does not start for them, and `start_update` and
    `launch_scheduled` drop them from the inputs they name, naming every other root input instead of none when any is
-   held, so no update carries them. Grace runs from the head's `seen_epoch`, `max_wait` from its `moved_epoch`; once either ran out the
+   held, so no update carries them. `update_plan` builds what every update names: with `wait_for_cache`, each input
+   it covers whose head past its lock was found `ready` is pinned at that head (`pins`, a `pin_reference` from
+   nixos/flake.ts, which the agent passes as `--override-input`, as the remote may have moved on since), and every
+   other one it covers (held, at its lock when last seen, or with no reference fixing it at a commit) is left out,
+   so an update naming no input names every other root input instead. An unchecked local checkout's update that pins
+   goes through `local_update` with no attributes to check, as an agent policy refuses `--override-input` in a
+   program it runs. Grace runs from the head's `seen_epoch`, `max_wait` from its `moved_epoch`; once either ran out the
    head is judged again at once. `Flake.reading_view` adds a message per held input, and `input_heads` a `held`.
 7. The cycle's `check_inputs` asks with `git ls-remote` the watched inputs GitHub did not cover, every
    `input_check_interval`, and the refused ones every five minutes (`refused_checked_epoch`).

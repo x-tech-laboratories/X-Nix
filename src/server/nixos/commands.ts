@@ -144,22 +144,28 @@ export function builds_candidate(settings: FlakeSettings, app = false): boolean 
 // or pushed only once they pass. Stopped once it runs past `update_timeout`. With `access`, the run is handed the server
 // App's token on its stdin. With `candidate`, a github: flake's update evaluates and leaves its commit on update_branch
 // for the server's Builds rather than landing it; an older agent ignores that, builds as check_update "build" asked
-// before, and lands.
+// before, and lands. `pins` locks each input named there at a reference fixed at one commit rather than at its remote's
+// head (wait_for_cache); a local checkout's unchecked update that pins goes through local_update with nothing to check,
+// as an agent policy refuses `--override-input` in a program it runs.
 export function update_operation(
-  settings: FlakeSettings, attributes: string[] = [], inputs: string[] = [], access: AppAccess | null = null, candidate = false,
+  settings: FlakeSettings, attributes: string[] = [], inputs: string[] = [], access: AppAccess | null = null, candidate = false, pins: Record<string, string> = {},
 ): TimedOperation {
-  const update = untimed_update_operation(settings, attributes, input_names(inputs), access, candidate);
+  const update = untimed_update_operation(settings, attributes, input_names(inputs), access, candidate, pins);
   return timed(settings.update_timeout, wants_run_token(settings, access) ? with_run_token(access, update) : update);
 }
 
-function untimed_update_operation(settings: FlakeSettings, attributes: string[], inputs: string[], access: AppAccess | null, candidate: boolean): Operation {
-  const only = inputs.length === 0 ? {} : { inputs };
+function untimed_update_operation(
+  settings: FlakeSettings, attributes: string[], inputs: string[], access: AppAccess | null, candidate: boolean, pins: Record<string, string>,
+): Operation {
+  const pinned = Object.keys(pins).length > 0;
+  const only = { ...(inputs.length === 0 ? {} : { inputs }), ...(pinned ? { pins } : {}) };
   const check: UpdateCheck | null = settings.check_update === "none" || attributes.length === 0 ? null : { attributes, build: settings.check_update === "build" };
   // sudo keeps NIX_CONFIG only when asked, so the access tokens reach nix running as root.
   const keep_nix_config = settings.require_sudo && (settings.access_tokens_file !== null || access?.nix === true);
   const app_pushes = access?.repository === true;
-  if (!pushes_to_github(settings, app_pushes) && check !== null) {
-    return with_access_tokens(settings, { kind: "local_update", nix: nix(settings), path: local_path(settings.url)!, sudo: settings.require_sudo, keep_nix_config, check, ...only }, access);
+  if (!pushes_to_github(settings, app_pushes) && (check !== null || pinned)) {
+    const checked = check ?? { attributes: [], build: false };
+    return with_access_tokens(settings, { kind: "local_update", nix: nix(settings), path: local_path(settings.url)!, sudo: settings.require_sudo, keep_nix_config, check: checked, ...only }, access);
   }
   if (!pushes_to_github(settings, app_pushes)) {
     const argv = [...sudo(settings), ...(keep_nix_config ? ["--preserve-env=NIX_CONFIG"] : []), ...nix(settings), "flake", "update", ...inputs, "--flake", settings.url, "--refresh"];

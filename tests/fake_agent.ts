@@ -84,7 +84,12 @@ export function metadata(options: MetadataOptions = {}): RunResult {
   const last_modified = options.last_modified_epoch ?? clock.now - 7200;
   const inputs = options.inputs ?? { nixpkgs: clock.now - 86400 };
   const nodes: Record<string, unknown> = { root: { inputs: Object.fromEntries(Object.keys(inputs).map((name) => [name, name])) } };
-  for (const [name, stamp] of Object.entries(inputs)) nodes[name] = { locked: { lastModified: stamp, rev: options.locked?.[name] ?? "0".repeat(40) }, original: options.originals?.[name] ?? { type: "path", path: "/x" } };
+  for (const [name, stamp] of Object.entries(inputs)) {
+    const original = options.originals?.[name] ?? { type: "path", path: "/x" };
+    // nix locks a forge input by its type, owner and repo, as its original names them, and a Git one by its URL.
+    const { ref: _ref, ...source } = original;
+    nodes[name] = { locked: { ...source, lastModified: stamp, rev: options.locked?.[name] ?? "0".repeat(40) }, original };
+  }
   return result(0, JSON.stringify({
     lastModified: last_modified,
     locked: { [options.dirty ? "dirtyRev" : "rev"]: options.revision ?? "f".repeat(40), lastModified: last_modified, ...(options.nar_hash === undefined ? {} : { narHash: options.nar_hash }) },

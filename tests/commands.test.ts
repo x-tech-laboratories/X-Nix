@@ -13,9 +13,9 @@ import {
   build_operation, builds_candidate, cache_holds_operation, cache_switch_steps, can_update, eval_operation, metadata_operation, post_switch_argv, rebuild_steps, split_eval_output,
   land_operation, tend_pull_request_operation, update_operation, update_branch, wants_run_token,
 } from "../src/server/nixos/commands.ts";
-import { github_repository, local_path, short_revision } from "../src/server/nixos/flake.ts";
+import { github_repository, local_path, pin_reference, short_revision } from "../src/server/nixos/flake.ts";
 import { generation_of, parse_probe, reboot_required } from "../src/server/nixos/probe.ts";
-import { unfetchable_exit_code, type BuildOperation, type EvaluateOperation, type GithubTokenOperation, type GithubUpdateOperation, type LocalUpdateOperation, type Operation, type TendPullRequestOperation } from "../src/shared/operations.ts";
+import { pin_args, unfetchable_exit_code, type BuildOperation, type EvaluateOperation, type GithubTokenOperation, type GithubUpdateOperation, type LocalUpdateOperation, type Operation, type TendPullRequestOperation } from "../src/shared/operations.ts";
 import { current_closure, orbit_settings } from "./fake_agent.ts";
 import { fake_context } from "./helpers/agent_context.ts";
 import { defined } from "./helpers/defined.ts";
@@ -419,6 +419,51 @@ describe("the update", () => {
     const checked = fake_context(() => ({}));
     await local_update(checked.context, local);
     expect(checked.ran[0]!.slice(nix.length, nix.length + 3)).toEqual(["flake", "update", "nixpkgs"]);
+  });
+
+  it("pins inputs at a commit with --override-input, through local_update for an unchecked local checkout, on the agent too", async () => {
+    const rev = "a".repeat(40);
+    const pins = { nixpkgs: `github:NixOS/nixpkgs/${rev}` };
+    expect(update_operation(flake(), [], ["nixpkgs"], null, false, pins).operation).toEqual({
+      kind: "local_update", nix, path: "/etc/nixos", sudo: true, keep_nix_config: false, check: { attributes: [], build: false }, inputs: ["nixpkgs"], pins,
+    });
+    expect(update_operation(flake(), attributes, [], null, false, pins).operation).toMatchObject({ kind: "local_update", check: { attributes }, pins });
+    expect("pins" in update_operation(flake(), attributes).operation).toBe(false);
+
+    const operation = update_operation(flake(github), attributes, ["nixpkgs"], null, false, pins).operation as GithubUpdateOperation;
+    expect(operation.pins).toEqual(pins);
+    const { context, ran } = fake_context(() => ({}));
+    await github_update(context, operation);
+    expect(ran.find((argv) => argv.includes("update"))).toEqual([...nix, "flake", "update", "nixpkgs", "--override-input", "nixpkgs", pins.nixpkgs, "--refresh", "--flake", expect.stringContaining("repo")]);
+
+    const local = update_operation(flake({ require_sudo: false }), [], [], null, false, pins).operation as LocalUpdateOperation;
+    const checked = fake_context(() => ({}));
+    await local_update(checked.context, local);
+    expect(checked.ran[0]!.slice(nix.length, nix.length + 5)).toEqual(["flake", "update", "--override-input", "nixpkgs", pins.nixpkgs]);
+  });
+
+  it("passes only pins naming an input and fixing it at a commit", () => {
+    const rev = "b".repeat(40);
+    expect(pin_args({
+      nixpkgs: `github:NixOS/nixpkgs/${rev}`, home: `git+https://git.example.org/me/home.git?ref=main&rev=${rev}`, apps: `gitlab:me/apps/${rev}?host=git.example.org`,
+      "--impure": `github:a/b/${rev}`, branch: "github:NixOS/nixpkgs/nixos-26.05", option: "--override-flake", path: "path:/tmp/x", short: "github:a/b/abc",
+    })).toEqual([
+      "--override-input", "nixpkgs", `github:NixOS/nixpkgs/${rev}`, "--override-input", "home", `git+https://git.example.org/me/home.git?ref=main&rev=${rev}`,
+      "--override-input", "apps", `gitlab:me/apps/${rev}?host=git.example.org`,
+    ]);
+    expect(pin_args(null)).toEqual([]);
+    expect(pin_args(["nixpkgs"])).toEqual([]);
+  });
+
+  it("names a locked input at a commit as a reference of its own kind", () => {
+    const rev = "c".repeat(40);
+    const input = { name: "x", follows: null, revision: "0".repeat(40), last_modified_epoch: null };
+    expect(pin_reference({ ...input, source: "github:NixOS/nixpkgs", remote: { url: "https://github.com/NixOS/nixpkgs", ref: "nixos-26.05" } }, rev)).toBe(`github:NixOS/nixpkgs/${rev}`);
+    expect(pin_reference({ ...input, source: "gitlab:me/apps", remote: { url: "https://git.example.org/me/apps.git", ref: null } }, rev)).toBe(`gitlab:me/apps/${rev}?host=git.example.org`);
+    expect(pin_reference({ ...input, source: "https://git.example.org/me/home.git", remote: { url: "https://git.example.org/me/home.git", ref: "refs/heads/main" } }, rev))
+      .toBe(`git+https://git.example.org/me/home.git?ref=refs%2Fheads%2Fmain&rev=${rev}`);
+    expect(pin_reference({ ...input, source: "path:/x", remote: null }, rev)).toBeNull();
+    expect(pin_reference({ ...input, source: "github:NixOS/nixpkgs", remote: { url: "https://github.com/NixOS/nixpkgs", ref: null } }, "main")).toBeNull();
   });
 
   it("does not push a github: flake's lock that fails its check", async () => {
