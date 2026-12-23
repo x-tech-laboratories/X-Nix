@@ -23,6 +23,24 @@ function finished_job(store: Store, owner: string, kind: JobKind, epoch: number,
 
 // ── Output ───────────────────────────────────────────────────────────────────
 
+describe("writes of several statements", () => {
+  it("leave no fleet run behind when storing its document fails", () => {
+    const store = new Store(":memory:");
+    expect(() => store.create_fleet_run("running", { big: 1n })).toThrow(/BigInt/);
+    expect(store.fleet_run_totals()).toEqual([]);
+    expect(store.create_fleet_run("running", { a: 1 })).toBeGreaterThan(0);
+  });
+
+  it("join the transaction they are called inside", () => {
+    const store = new Store(":memory:");
+    expect(() => store.transaction(() => {
+      store.create_fleet_run("running", { a: 1 });
+      throw new Error("stop");
+    })).toThrow("stop");
+    expect(store.fleet_run_totals()).toEqual([]);
+  });
+});
+
 describe("a job's output", () => {
   // The limits scaled down a thousandfold, which cuts the same way without building megabytes of output.
   const limits: OutputLimits = { max_length: 16_000, head_length: 2_000, tail_length: 8_000 };
@@ -139,6 +157,12 @@ describe("pruning the history", () => {
     const ids = new Set<number>();
     collect_job_ids({ a: { job_id: 1, step_job_id: 2, held_build: 3, epoch: 4 }, hosts: [{ job_id: 5 }], stopped_jobs: [6, 7], note: "job" }, ids);
     expect([...ids].sort()).toEqual([1, 2, 3, 5, 6, 7]);
+  });
+
+  it("keeps the jobs an evaluation and a cache reading were found by", () => {
+    const ids = new Set<number>();
+    collect_job_ids({ evaluation: { target_found_by: 8 }, reading: { checked_by: 9, checked_epoch: 10 } }, ids);
+    expect([...ids].sort()).toEqual([8, 9]);
   });
 });
 

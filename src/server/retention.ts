@@ -90,7 +90,7 @@ export function keep_pruning(store: Store, retention_in_seconds: number | null, 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 // Adds every job id a stored document names: any number under a key naming a job, such as job_id, step_job_id,
-// held_build or stopped_jobs, however deeply it sits.
+// held_build, target_found_by, checked_by or stopped_jobs, however deeply it sits.
 export function collect_job_ids(document: unknown, ids: Set<number>, names_job = false): void {
   if (typeof document === "number") {
     if (names_job && Number.isInteger(document)) ids.add(document);
@@ -101,5 +101,5 @@ export function collect_job_ids(document: unknown, ids: Set<number>, names_job =
     return;
   }
   if (typeof document !== "object" || document === null) return;
-  for (const [key, value] of Object.entries(document)) collect_job_ids(value, ids, /job/.test(key) || key === "held_build");
+  for (const [key, value] of Object.entries(document)) collect_job_ids(value, ids, /job/.test(key) || key === "held_build" || key === "target_found_by" || key === "checked_by");
 }
