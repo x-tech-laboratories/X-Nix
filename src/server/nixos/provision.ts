@@ -173,11 +173,11 @@ export function install_snippets(
 ): { config_json: string; module_nix: string; host_nix: string } {
   const url = agent_url ?? "wss://x-nix.example/api/agent";
   const config_json = JSON.stringify({
-    agents: { [record.host]: record.public_line },
+    hosts: [{ id: record.host, ...(record.public_line ? { agent_key: record.public_line } : {}) }],
     deployments: [{ id: record.host, host: record.host, flake: record.flake, configuration: record.configuration }],
   }, null, 2);
   const module_nix = [
-    `services.x-nix.agents.${nix_attribute(record.host)} = ${nix_string(record.public_line ?? "")};`,
+    `services.x-nix.hosts.${nix_attribute(record.host)}.agent_key = ${nix_string(record.public_line ?? "")};`,
     `services.x-nix.deployments.${nix_attribute(record.host)} = {`,
     `  host = ${nix_string(record.host)};`,
     `  flake = ${nix_string(record.flake)};`,

@@ -367,9 +367,12 @@ describe("an install", () => {
     expect(view.key_accepted).toBe(true);
     expect(view.hardware_config).toBe("{ ... }: { }\n");
     expect(JSON.parse(view.snippets!.config_json)).toEqual({
-      agents: { freya: public_line },
+      hosts: [{ id: "freya", agent_key: public_line }],
       deployments: [{ id: "freya", host: "freya", flake: "github:owner/fleet", configuration: "freya" }],
     });
+    const config = parse_config(JSON.parse(view.snippets!.config_json), "odin");
+    expect(config.agents.get("freya")).toBe(public_line);
+    expect(view.snippets!.module_nix).toContain(`services.x-nix.hosts.freya.agent_key = "${public_line}";`);
     expect(view.snippets!.host_nix).toContain('keyFile = "/etc/x-nix-agent/key";');
     expect(harness.provisioner.busy()).toBe(false);
 
