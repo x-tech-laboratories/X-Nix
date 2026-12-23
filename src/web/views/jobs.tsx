@@ -155,6 +155,7 @@ export function JobView({ id }: { id: number }) {
         <Loaded resource={job}>
           {(found) => {
             const operation = operation_text(found.command);
+            const progress = live_progress(found.live);
             return (
               <JobDetails job={found} owner={<JobOwner job={found} />}
                 facts={[
@@ -167,7 +168,7 @@ export function JobView({ id }: { id: number }) {
                 ]}
                 command={operation === null ? undefined : { title: "Operation", text: operation }}>
                 {found.children.length > 0 && <Section title="Led to"><ChildJobs jobs={found.children} /></Section>}
-                {found.live && <LiveProgress progress={JSON.parse(found.live) as BuildProgress} running={found.state === "running"} />}
+                {progress && <LiveProgress progress={progress} running={found.state === "running"} />}
               </JobDetails>
             );
           }}
@@ -294,6 +295,16 @@ function PlanStatus({ row, running }: { row: PlanRow; running: boolean }) {
   // A path still waiting once the build has ended was never reached.
   if (state === "waiting" && !running) return <Badge tone="none">{kind === "build" ? "Not built" : "Not fetched"}</Badge>;
   return <><StateBadge labels={planned_labels} state={state} />{phase &&<span className="muted small"> {phase}</span>}</>;
+}
+
+// A job's live build progress, or null when it has none or its JSON is cut short.
+function live_progress(text: string | null): BuildProgress | null {
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as BuildProgress;
+  } catch {
+    return null;
+  }
 }
 
 // A job's operation laid out to read, or null for a job from before operations, whose command is a line of its own.

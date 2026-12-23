@@ -50,4 +50,5 @@ test("the map as a list names each box's state and details, linking to its page,
   expect(text).toContain("LOKI : not read yet; no deployment");
   expect(text).toContain("Main → Tide: Built, not pushed: warning");
   expect(renderToStaticMarkup(<MapList {...map} />)).toContain('href="#/hosts/tide"');
+  expect(renderToStaticMarkup(<MapList {...map} />)).toContain(`href="#/cache/${cache.id}"`);
 });
