@@ -209,10 +209,11 @@ function remote_of(original: Record<string, unknown>): InputRemote | null {
 // A reference fixing a locked input at the commit, as an update pins it to with `--override-input`: a forge input as
 // owner/repo/commit on its own host, a Git one as its remote's URL with its ref and the commit; null for any other.
 // Either keeps the directory the flake sits in, since nix reads flake.nix from the root of a reference that names none;
-// a directory that would need escaping in a reference gets no pin.
+// a directory that would need escaping in a reference gets no pin, nor does a remote saved before X-Nix kept its
+// directory, as it cannot say whether the flake sits at the root.
 export function pin_reference(input: LockedInput, revision: string): string | null {
-  if (!/^[0-9a-f]{40}$/.test(revision) || input.remote == null) return null;
-  const dir = input.remote.dir ?? null;
+  if (!/^[0-9a-f]{40}$/.test(revision) || input.remote == null || input.remote.dir === undefined) return null;
+  const dir = input.remote.dir;
   if (dir !== null && !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(dir)) return null;
   const forge = /^(github|gitlab|sourcehut):([^/]+\/[^/]+)$/.exec(input.source ?? "");
   if (forge !== null) {

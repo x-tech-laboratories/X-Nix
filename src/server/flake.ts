@@ -336,11 +336,19 @@ export class Flake {
     });
   }
 
-  // Whether `interval` has passed since the last read, or the last read predates the inputs' remotes.
+  // Whether `interval` has passed since the last read, or the last read is out of date (stale_reading).
   private read_due(): boolean {
     const reading = this.reading();
-    if (reading === null || reading.inputs.some((input) => input.remote === undefined)) return true;
+    if (reading === null || stale_reading(reading)) return true;
     return this.now() - reading.checked_epoch >= this.settings.interval;
+  }
+
+  // Reads the flake first when wait_for_cache may pin its inputs and the last reading cannot say where their flakes sit,
+  // so the update about to start pins them from a fresh reading rather than from one an earlier version saved.
+  private async read_if_stale(): Promise<void> {
+    const reading = this.reading();
+    if (this.settings.wait_for_cache === null || reading === null || !stale_reading(reading)) return;
+    if ((await this.read("read")).changed) this.on_updated(this, null);
   }
 
   // Whether the server holds a GitHub App, which may push a github: flake's lock in place of its push_ssh_key.
@@ -975,6 +983,7 @@ export class Flake {
       return;
     }
     // A move held for its cache stays at its lock: the daily update names every other input instead (update_plan).
+    await this.read_if_stale();
     const plan = this.update_plan([]);
     const inputs = plan.inputs;
     if (this.note_plan("schedule", plan) !== null) {
@@ -1011,6 +1020,7 @@ export class Flake {
     if (refusal !== null) return { ok: false, message: refusal, job_id: null };
     // A move held for its cache rides along with no update: one naming no input names every other one instead, leaving
     // the held ones at their lock, and each waiting input it moves is pinned at the head found ready (update_plan).
+    await this.read_if_stale();
     const plan = this.update_plan(named);
     const inputs = plan.inputs;
     const skipped = this.note_plan(trigger, plan);
@@ -1278,6 +1288,12 @@ export class Flake {
       return { ok: true, message: `Stopping update #${parent.id}: its running Builds are stopped and no more start`, job_id };
     });
   }
+}
+
+// Whether a reading was saved by an earlier version that left out what reading the lock now keeps: an input's remote
+// (absent where a fresh reading has null), or the directory its flake sits in (absent where a fresh one has null).
+function stale_reading(reading: FlakeReading): boolean {
+  return reading.inputs.some((input) => input.remote === undefined || (input.remote !== null && input.remote.dir === undefined));
 }
 
 // The candidate an update's run left, as its last lines name it, with whether it left it in a pull request; null when
