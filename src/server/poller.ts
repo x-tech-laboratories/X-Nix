@@ -146,8 +146,9 @@ export class Poller {
     this.cycles.start();
   }
 
-  stop(): void {
-    this.cycles.stop();
+  // Stops the timers and settles once the cycles already running have ended.
+  stop(): Promise<void> {
+    return this.cycles.stop();
   }
 
   // Runs a cycle now, as a person asking for fresh facts, and starts the timer over from it.

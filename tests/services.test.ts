@@ -117,15 +117,8 @@ describe("nix_services", () => {
   const settings: NixSettings = { server_name: "odin", webhook_secret_file: null, webhook_debounce_seconds: 10, server_key_file: null, history_retention_seconds: null, local_agent: false, github_app: null, head_poll_seconds: null, unknown_system: "hold" };
   let stop: (() => void | Promise<void>) | null = null;
 
-  // Each item's first cycle starts with the services and ends a few turns of the event loop later; the store closes on
-  // stopping, so the tests let those cycles end first.
   const fake_timers = (now?: number) => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"], ...(now === undefined ? {} : { now }) });
-  const settle = async () => {
-    for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve));
-  };
-
   afterEach(async () => {
-    await settle();
     await stop?.();
     stop = null;
     vi.useRealTimers();
@@ -197,7 +190,6 @@ describe("nix_services", () => {
     expect(announce).toHaveBeenCalledTimes(1);
 
     store.add_event("web", 1_800_000_000, "info", "three");
-    await settle();
     await services.stop();
     vi.advanceTimersByTime(1000);
     expect(announce).toHaveBeenCalledTimes(1);
@@ -237,7 +229,6 @@ describe("nix_services", () => {
     expect(defined(log.lines.at(-1))).toMatch(/^error: Kept the running config, as the config could not be read again: Could not read the config/);
     expect(deployment.settings.auto_switch).toBe(true);
 
-    await settle();
     await services.stop();
     stop = null;
     log.lines.length = 0;
