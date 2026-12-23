@@ -81,7 +81,7 @@ describe("/api/mcp", () => {
     expect(JSON.parse((shown.content as { text: string }[])[0]!.text)).toMatchObject({ id });
 
     const refused = await rpc(reader, "tools/call", { name: "refresh_deployment", arguments: { id } });
-    expect(refused).toEqual({ isError: true, content: [{ type: "text", text: "This token can only read." }] });
+    expect(refused).toEqual({ isError: true, content: [{ type: "text", text: "This token may not do refresh_deployment: it needs data:use. Change what the token may do on the account page." }] });
   });
 });
 
@@ -96,9 +96,9 @@ describe("/api/openapi.json", () => {
     const document = reply.json<{ openapi: string; info: { title: string }; paths: Record<string, Record<string, { operationId: string }>> }>();
     expect(document).toMatchObject({ openapi: "3.1.0", info: { title: "X-Nix" } });
     const operations = Object.values(document.paths).flatMap((verbs) => Object.values(verbs).map((operation) => operation.operationId));
-    // Every route the tools run, beside the base app's own calls: settings, transfer, devices' permissions and added plugins.
+    // Every route the tools run, beside the base app's own calls: settings, transfer, devices' permissions added plugins and About.
     expect(operations).toEqual(expect.arrayContaining(Object.keys(routes)));
-    expect(operations.filter((operation) => !Object.hasOwn(routes, operation)).every((operation) => /_settings?$|transfer|catalogue|_preview$|device|plugin/.test(operation))).toBe(true);
+    expect(operations.filter((operation) => !Object.hasOwn(routes, operation)).every((operation) => /_settings?$|transfer|catalogue|_preview$|device|plugin|^get_about$/.test(operation))).toBe(true);
     expect(document.paths["/api/deployments/{id}/actions/{action}"]!.post).toMatchObject({ operationId: "run_deployment_action" });
   });
 });

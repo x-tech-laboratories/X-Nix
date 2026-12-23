@@ -9,7 +9,7 @@
 
   outputs = { self, nixpkgs, flake-utils, x-app }:
     let
-      app = import ./app.nix;
+      app = import ./app.nix // { revision = self.rev or self.dirtyRev or null; };
     in
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (system:
       let
