@@ -863,8 +863,14 @@ export async function register_nix_routes(app: FastifyInstance, world: () => Nix
     const refusal = download_refusal(build, product);
     if (refusal !== null || product === undefined) return reply.code(404).send({ error: refusal ?? "No such product" });
     if (options.agents === undefined) return reply.code(503).send({ error: "No agents to read the product through" });
-    const agent = await options.agents.awake(build.agent);
-    const located = await locate_product(agent, build, product);
+    let agent: Awaited<ReturnType<typeof options.agents.awake>>;
+    let located: Awaited<ReturnType<typeof locate_product>>;
+    try {
+      agent = await options.agents.awake(build.agent);
+      located = await locate_product(agent, build, product);
+    } catch (error) {
+      return reply.code(502).send({ error: `Cannot reach the host that built ${product.name}: ${error instanceof Error ? error.message : String(error)}` });
+    }
     if ("error" in located) return reply.code(410).send({ error: `Cannot send ${product.name}: ${located.error}` });
     const file_name = product.name.replace(/[^\w.+-]/g, "_") || "product";
     return reply
