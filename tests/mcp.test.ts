@@ -96,9 +96,9 @@ describe("/api/openapi.json", () => {
     const document = reply.json<{ openapi: string; info: { title: string }; paths: Record<string, Record<string, { operationId: string }>> }>();
     expect(document).toMatchObject({ openapi: "3.1.0", info: { title: "X-Nix" } });
     const operations = Object.values(document.paths).flatMap((verbs) => Object.values(verbs).map((operation) => operation.operationId));
-    // Every route the tools run, beside the base app's settings calls.
+    // Every route the tools run, beside the base app's own calls: settings, transfer, devices' permissions and added plugins.
     expect(operations).toEqual(expect.arrayContaining(Object.keys(routes)));
-    expect(operations.filter((operation) => !Object.hasOwn(routes, operation)).every((operation) => /_settings?$/.test(operation))).toBe(true);
+    expect(operations.filter((operation) => !Object.hasOwn(routes, operation)).every((operation) => /_settings?$|transfer|catalogue|_preview$|device|plugin/.test(operation))).toBe(true);
     expect(document.paths["/api/deployments/{id}/actions/{action}"]!.post).toMatchObject({ operationId: "run_deployment_action" });
   });
 });
