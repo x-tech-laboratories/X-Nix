@@ -115,14 +115,23 @@ export function product_stream(agent: Agent, path: string, size: number): Readab
         this.push(null);
         return;
       }
-      void agent.run(piece_operation(path, block), { timeout_in_seconds: piece_timeout_in_seconds }).then((result) => {
-        if (result.exit_code !== 0) {
-          this.destroy(new Error(`Could not read ${path}: ${result.stderr.trim() || `status ${result.exit_code}`}`));
-          return;
-        }
-        block += blocks_per_piece;
-        this.push(Buffer.from(result.stdout, "base64"));
-      });
+      agent.run(piece_operation(path, block), { timeout_in_seconds: piece_timeout_in_seconds }).then(
+        (result) => {
+          if (result.exit_code !== 0) {
+            this.destroy(new Error(`Could not read ${path}: ${result.stderr.trim() || `status ${result.exit_code}`}`));
+            return;
+          }
+          const bytes = Buffer.from(result.stdout, "base64");
+          // An empty piece before the end would stall the stream, so it is an unexpected end instead.
+          if (bytes.length === 0) {
+            this.destroy(new Error(`Could not read ${path}: the host ended the file early`));
+            return;
+          }
+          block += blocks_per_piece;
+          this.push(bytes);
+        },
+        (error: unknown) => this.destroy(new Error(`Could not read ${path}: ${error instanceof Error ? error.message : String(error)}`)),
+      );
     },
   });
 }

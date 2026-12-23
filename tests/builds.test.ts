@@ -85,6 +85,14 @@ describe("products", () => {
     expect(Buffer.concat(chunks).equals(big)).toBe(true);
   });
 
+  it("stream ends with an error when the agent fails or answers an empty piece early", async () => {
+    const failing: Agent = { ...local_agent, run: async () => { throw new Error("agent dropped"); } } as Agent;
+    await expect((async () => { for await (const _ of product_stream(failing, "/x", 10)) void _; })()).rejects.toThrow("agent dropped");
+    const empty = new FakeAgent();
+    empty.command_result = result(0, "");
+    await expect((async () => { for await (const _ of product_stream(empty, "/x", 10)) void _; })()).rejects.toThrow("ended the file early");
+  });
+
   it("refuse non-store paths and invalid piece offsets or lengths on the agent", async () => {
     const out = fake_build();
     expect((await run(products_operation("/etc"), undefined)).exit_code).toBe(3);
@@ -195,5 +203,19 @@ describe("/api/builds", () => {
     expect((await get(`/api/builds/${id}/products/9`)).statusCode).toBe(404);
     expect((await get("/api/builds/999/products/0")).statusCode).toBe(404);
     expect((await app!.inject({ method: "GET", url: `/api/builds/${id}/products/0` })).statusCode).toBe(401);
+  });
+
+  it("answers 502 when the host cannot be reached for a download", async () => {
+    const store = new Store(":memory:");
+    const id = seed(store);
+    class Dropped extends ProductAgent {
+      override async run(): Promise<never> {
+        throw new Error("agent dropped");
+      }
+    }
+    const get = await start(store, new Dropped());
+    const response = await get(`/api/builds/${id}/products/0`);
+    expect(response.statusCode).toBe(502);
+    expect(response.json().error).toContain("agent dropped");
   });
 });
