@@ -638,6 +638,10 @@ export class Store {
   // run's own output continues, which a cut leaves alone.
   append_output(job_id: number, text: string, output_offset: number | null = null): void {
     if (text === "" && output_offset === null) return;
+    this.transaction(() => this.append_output_rows(job_id, text, output_offset));
+  }
+
+  private append_output_rows(job_id: number, text: string, output_offset: number | null): void {
     const progress = text.split("\n").map((line) => line.trim()).filter(Boolean).pop()?.slice(0, 200) ?? null;
     const stored = output_length_row.one(this.statement("SELECT output_length FROM jobs WHERE id = ?").get(job_id));
     if (stored === null) return;
@@ -1239,10 +1243,12 @@ export class Store {
 
   // Keeps a new fleet run, answering with its id; the run is stored whole as JSON beside its state.
   create_fleet_run(state: string, run: unknown): number {
-    const result = this.run("INSERT INTO fleet_runs (state, run) VALUES (?, '{}')", state);
-    const id = Number(result.lastInsertRowid);
-    this.save_fleet_run(id, state, { ...(run as object), id });
-    return id;
+    return this.transaction(() => {
+      const result = this.run("INSERT INTO fleet_runs (state, run) VALUES (?, '{}')", state);
+      const id = Number(result.lastInsertRowid);
+      this.save_fleet_run(id, state, { ...(run as object), id });
+      return id;
+    });
   }
 
   // A fleet run advanced with nothing new is left as it is.
@@ -1273,13 +1279,15 @@ export class Store {
   // Keeps one reading, once per time, dropping that owner's readings of it older than the retention. A reading taken on
   // every probe is also added to its hour's total, which long periods are charted from.
   add_sample(owner_id: string, metric: Metric, epoch: number, value: number): void {
-    const added = this.statement("INSERT OR IGNORE INTO samples (owner_id, metric, epoch, value) VALUES (?, ?, ?, ?)").run(owner_id, metric, epoch, value);
-    const oldest = epoch - sample_retention_in_seconds;
-    this.statement("DELETE FROM samples WHERE owner_id = ? AND metric = ? AND epoch < ?").run(owner_id, metric, oldest);
-    if (event_metrics.includes(metric) || Number(added.changes) === 0) return;
-    this.statement(`INSERT INTO sample_hours (owner_id, metric, hour, total, count) VALUES (?, ?, ?, ?, 1)
-      ON CONFLICT (owner_id, metric, hour) DO UPDATE SET total = total + excluded.total, count = count + 1`).run(owner_id, metric, epoch - (epoch % 3600), value);
-    this.statement("DELETE FROM sample_hours WHERE owner_id = ? AND metric = ? AND hour < ?").run(owner_id, metric, oldest - (oldest % 3600));
+    this.transaction(() => {
+      const added = this.statement("INSERT OR IGNORE INTO samples (owner_id, metric, epoch, value) VALUES (?, ?, ?, ?)").run(owner_id, metric, epoch, value);
+      const oldest = epoch - sample_retention_in_seconds;
+      this.statement("DELETE FROM samples WHERE owner_id = ? AND metric = ? AND epoch < ?").run(owner_id, metric, oldest);
+      if (event_metrics.includes(metric) || Number(added.changes) === 0) return;
+      this.statement(`INSERT INTO sample_hours (owner_id, metric, hour, total, count) VALUES (?, ?, ?, ?, 1)
+        ON CONFLICT (owner_id, metric, hour) DO UPDATE SET total = total + excluded.total, count = count + 1`).run(owner_id, metric, epoch - (epoch % 3600), value);
+      this.statement("DELETE FROM sample_hours WHERE owner_id = ? AND metric = ? AND hour < ?").run(owner_id, metric, oldest - (oldest % 3600));
+    });
   }
 
   // The readings oldest first.
@@ -1411,8 +1419,10 @@ export class Store {
     return Number(this.statement("DELETE FROM samples").run().changes);
   }
 
-  // Runs the work in one transaction, so a pruning pass is written at once or not at all.
+  // Runs the work in one transaction, so a pruning pass is written at once or not at all; work started inside a
+  // transaction joins it.
   transaction<Answer>(work: () => Answer): Answer {
+    if (this.database.isTransaction) return work();
     this.database.exec("BEGIN");
     try {
       const answer = work();
