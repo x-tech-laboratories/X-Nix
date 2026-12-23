@@ -14,6 +14,10 @@ permissions:
 jobs:
   ci:
     runs-on: ubuntu-latest
+    # pull-requests: read lets the merge queue run read the pull request's title to check it.
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # The tests parse each install medium's Nix expression with nix-instantiate.
