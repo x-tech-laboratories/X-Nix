@@ -5,7 +5,6 @@ import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
 import { Card, Cards, Crumbs, Facts, PageHeading, Section, Stack, Tile, Tiles, type Fact } from "@x-tech-laboratories/x-app/web/react/layout";
 import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
 import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
-import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 import { age, duration, stamp, until } from "@x-tech-laboratories/x-app/web/format";
 import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { link } from "@x-tech-laboratories/x-app/web/router";
@@ -14,7 +13,7 @@ import { api, type EventRow, type Flake, type FlakeRevisionView, type HeadWatch,
 import { Age, use_now } from "@x-tech-laboratories/x-app/web/react/time";
 import { StatusBadge } from "../ui.tsx";
 import { RolloutTracker } from "./rollout.tsx";
-import { JobsTable, MessagesList, error_toast, live, revision_label, short_revision, run_action, useBusy } from "./shared.tsx";
+import { JobsTable, MessagesList, live, refresh_action, revision_label, short_revision, run_action, useBusy } from "./shared.tsx";
 
 const status_tones: Record<Status, string> = { online: "good", info: "good", unavailable: "warn", warning: "warn", failed: "bad" };
 
@@ -78,11 +77,7 @@ export function FlakeView({ id }: { id: string }) {
   // One action at a time, so a double click never posts twice.
   const [busy, guard] = useBusy();
 
-  const run_refresh = () => guard(async () => {
-    toast("Reading the flake…");
-    await api(`${path}/refresh`, "POST").catch(error_toast);
-    await page.reload(true);
-  });
+  const run_refresh = () => guard(() => refresh_action(path, "Reading the flake…", () => page.reload(true)));
 
   const run_update = () => guard(async () => {
     await run_action(`${path}/update`, { done: () => page.reload(true) });

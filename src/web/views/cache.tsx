@@ -7,7 +7,6 @@ import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
 import { Card, Cards, Crumbs, Facts, PageHeading, Section, Stack, Tile, Tiles, type Fact } from "@x-tech-laboratories/x-app/web/react/layout";
 import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
 import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
-import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 import { age, bytes, duration } from "@x-tech-laboratories/x-app/web/format";
 import { EventsList } from "@x-tech-laboratories/x-app/web/react/events_list";
 import { link } from "@x-tech-laboratories/x-app/web/router";
@@ -17,7 +16,7 @@ import { ChartSummary, series_summary } from "./chart_text.tsx";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { StatusBadge, status_text } from "../ui.tsx";
 import { load_samples, points_of } from "./charts.tsx";
-import { FlakeLink, JobsTable, MessagesList, error_toast, live, revision_label, short_revision, run_action, useBusy } from "./shared.tsx";
+import { FlakeLink, JobsTable, MessagesList, live, refresh_action, revision_label, short_revision, run_action, useBusy } from "./shared.tsx";
 import { short_store_path } from "./system.tsx";
 
 const status_tones: Record<Status, string> = { online: "good", info: "good", unavailable: "warn", warning: "warn", failed: "bad" };
@@ -93,11 +92,7 @@ export function CacheView({ id }: { id: string }) {
   // One action at a time, so a double click never posts twice.
   const [busy, guard] = useBusy();
 
-  const run_refresh = () => guard(async () => {
-    toast("Checking every target…");
-    await api(`${path}/refresh`, "POST").catch(error_toast);
-    await page.reload(true);
-  });
+  const run_refresh = () => guard(() => refresh_action(path, "Checking every target…", () => page.reload(true)));
 
   const run_build_all = () => guard(async () => {
     await run_action(`${path}/build-all`, { done: () => page.reload(true) });

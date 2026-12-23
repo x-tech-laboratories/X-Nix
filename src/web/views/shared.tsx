@@ -71,6 +71,13 @@ export async function run_action<Outcome extends { message: string } = ActionOut
   return outcome;
 }
 
+// Tells what is being read, posts to a refresh route, tells why it failed when it did, then calls done.
+export async function refresh_action(path: string, intro: string, done: () => unknown): Promise<void> {
+  toast(intro);
+  await api(`${path}/refresh`, "POST").catch(error_toast);
+  await done();
+}
+
 // ── Deployments ──────────────────────────────────────────────────────────────
 
 // Whether the deployment runs what its flake describes, or a later revision, in words and a tone.
