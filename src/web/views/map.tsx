@@ -135,7 +135,7 @@ export function MapList({ columns, links }: { columns: FlowColumn[]; links: Flow
       {links.length > 0 && (
         <section>
           <h4>What builds what</h4>
-          <ul>{links.map((line, index) => <li key={index}>{line.title ?? `${line.from} → ${line.to}`}: {tone_words[line.tone ?? "unknown"]}</li>)}</ul>
+          <ul>{links.map((line) => <li key={`${line.from}>${line.to}>${line.title ?? ""}`}>{line.title ?? `${line.from} → ${line.to}`}: {tone_words[line.tone ?? "unknown"]}</li>)}</ul>
         </section>
       )}
     </details>

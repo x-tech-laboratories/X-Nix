@@ -16,7 +16,7 @@ import {
 } from "../api.ts";
 import { ChartTable } from "./chart_text.tsx";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
-import { DiffView, drift_state, error_toast, FlakeLink, JobsTable, MessagesList, TagChips, revision_label, run_action, good_toast } from "./shared.tsx";
+import { DiffView, drift_state, error_toast, FlakeLink, JobsTable, MessagesList, TagChips, revision_label, run_action, good_toast, useBusy } from "./shared.tsx";
 
 // ── Tab ──────────────────────────────────────────────────────────────────────
 
@@ -125,9 +125,10 @@ function SystemTiles({ deployment }: { deployment: Deployment }) {
 
 // The commit or tag the deployment is fixed at, saved once the field is left or Enter is pressed, with buttons to follow the head or go back to the settings.
 function PinForm({ deployment, done }: { deployment: Deployment; done: () => void }) {
-  const send = async (body: { pin?: string | null; reset?: boolean }) => {
+  const [saving, guard] = useBusy();
+  const send = (body: { pin?: string | null; reset?: boolean }) => guard(async () => {
     await run_action(`/api/deployments/${encodeURIComponent(deployment.id)}/pin`, { body, done, tell: good_toast });
-  };
+  });
   const where = deployment.pin_overridden ? "set here" : "from the settings";
   return (
     <Stack>
@@ -144,9 +145,9 @@ function PinForm({ deployment, done }: { deployment: Deployment; done: () => voi
             if (typed !== (deployment.pin ?? "")) void send({ pin: typed === "" ? null : typed });
           }} />
         </label>
-        <button type="button" disabled={deployment.pin === null} onClick={() => void send({ pin: null })}>Follow the branch head</button>
+        <button type="button" disabled={deployment.pin === null || saving} onClick={() => void send({ pin: null })}>Follow the branch head</button>
         {deployment.pin_overridden && (
-          <button type="button" onClick={() => void send({ reset: true })}>
+          <button type="button" disabled={saving} onClick={() => void send({ reset: true })}>
             {deployment.configured_pin === null ? "Use the settings (head)" : `Use the settings (${deployment.configured_pin})`}
           </button>
         )}
@@ -222,9 +223,10 @@ function safety_text(deployment: Deployment): string {
 function ChangesSection({ deployment, done }: { deployment: Deployment; done: () => void }) {
   const current = deployment.reading?.current ?? null;
   const target = deployment.evaluation.target;
+  const [comparing, guard] = useBusy();
   if (current === null || target === null || current === target) return null;
   const diff = deployment.evaluation.last_diff;
-  const compare = async () => {
+  const compare = () => guard(async () => {
     toast("Comparing the running closure with the flake's…");
     try {
       const outcome = await api<DiffOutcome>(`/api/deployments/${encodeURIComponent(deployment.id)}/diff`, "POST", { force: true });
@@ -233,10 +235,10 @@ function ChangesSection({ deployment, done }: { deployment: Deployment; done: ()
       error_toast(error);
     }
     done();
-  };
+  });
   const fresh = diff !== null && diff.from === current && diff.to === target;
   return (
-    <Section title="What a switch changes" tools={<button onClick={() => void compare()}>{fresh ? "Compare again" : "Compare now"}</button>}>
+    <Section title="What a switch changes" tools={<button disabled={comparing} onClick={() => void compare()}>{fresh ? "Compare again" : "Compare now"}</button>}>
       {fresh ? <DiffView diff={diff} /> : <Empty title="Not compared yet." hint="Compare the running closure with the flake's, or a Build on the host compares them once it ends." />}
     </Section>
   );
@@ -400,6 +402,7 @@ export async function clear_attempts(deployment_id: string, done: () => void): P
 
 // The automatic switch's attempts at the target's system, and once they locked it, the button that clears them.
 function AttemptsLine({ attempts, deployment_id, done }: { attempts: SwitchAttemptsView; deployment_id: string | null; done: () => void }) {
+  const [clearing, guard] = useBusy();
   const job = attempts.last_job_id === null ? <>the last</> : <>the last, <a href={link(["jobs", String(attempts.last_job_id)])}>job #{attempts.last_job_id}</a>,</>;
   return (
     <div className="toolbar">
@@ -411,7 +414,7 @@ function AttemptsLine({ attempts, deployment_id, done }: { attempts: SwitchAttem
           : attempts.retry_epoch !== null && <> Tried again {until(attempts.retry_epoch)}.</>}
       </p>
       {attempts.locked && deployment_id !== null && (
-        <button type="button" title="Forget the attempts, so X-Nix switches the host to this system automatically again" onClick={() => void clear_attempts(deployment_id, done)}>Clear</button>
+        <button type="button" title="Forget the attempts, so X-Nix switches the host to this system automatically again" disabled={clearing} onClick={() => void guard(() => clear_attempts(deployment_id, done))}>Clear</button>
       )}
     </div>
   );

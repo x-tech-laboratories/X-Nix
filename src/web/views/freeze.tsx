@@ -6,13 +6,14 @@ import { use_resource } from "@x-tech-laboratories/x-app/web/react/states";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { useState } from "react";
 import { api, type Fleet, type FleetFreeze } from "../api.ts";
-import { live, plain_toast, run_action } from "./shared.tsx";
+import { live, plain_toast, run_action, useBusy } from "./shared.tsx";
 
 const freeze_path = "/api/fleet/freeze";
 
-async function set_freeze(frozen: boolean, reason = ""): Promise<void> {
+async function set_freeze(frozen: boolean, reason = "", done?: () => unknown): Promise<void> {
   await run_action<{ message: string }>(freeze_path, {
     body: { frozen, reason },
+    done,
     tell: () => plain_toast({ message: frozen ? "Fleet frozen" : "Fleet thawed" }),
   });
 }
@@ -34,8 +35,9 @@ export function FrozenBanner() {
   return freeze === null ? null : <FreezeNotice freeze={freeze} />;
 }
 
-function FreezeDialog({ close }: { close: () => void }) {
+function FreezeDialog({ close, done }: { close: () => void; done?: () => unknown }) {
   const [reason, set_reason] = useState("");
+  const [, guard] = useBusy();
   return (
     <Dialog
       title="Freeze the fleet"
@@ -43,7 +45,7 @@ function FreezeDialog({ close }: { close: () => void }) {
       on_close={close}
       form={{ submit_label: "Freeze", danger: true, on_submit: (event) => {
         event.preventDefault();
-        void set_freeze(true, reason).then(close);
+        void guard(() => set_freeze(true, reason, done)).then(close);
       } }}
     >
       <label className="field">
@@ -55,7 +57,9 @@ function FreezeDialog({ close }: { close: () => void }) {
 }
 
 // Freezes the fleet with a reason, or thaws a frozen one.
-export function FreezeButton({ freeze }: { freeze: FleetFreeze | null }) {
-  if (freeze !== null) return <button type="button" onClick={() => void set_freeze(false)}>Thaw the fleet</button>;
-  return <button type="button" className="danger" onClick={() => open_dialog((close) => <FreezeDialog close={close} />)}>Freeze the fleet</button>;
+// Calls done once the fleet's freeze has changed, so the page shows it at once.
+export function FreezeButton({ freeze, done }: { freeze: FleetFreeze | null; done?: () => unknown }) {
+  const [thawing, guard] = useBusy();
+  if (freeze !== null) return <button type="button" disabled={thawing} onClick={() => void guard(() => set_freeze(false, "", done))}>Thaw the fleet</button>;
+  return <button type="button" className="danger" onClick={() => open_dialog((close) => <FreezeDialog close={close} done={done} />)}>Freeze the fleet</button>;
 }

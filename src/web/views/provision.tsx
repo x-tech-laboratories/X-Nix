@@ -5,7 +5,7 @@
 import { confirm_dialog } from "@x-tech-laboratories/x-app/web/react/dialog";
 import { JobBadge } from "@x-tech-laboratories/x-app/web/react/jobs";
 import { Facts, FormRow, PageHeading, Section, Stack } from "@x-tech-laboratories/x-app/web/react/layout";
-import { Empty, Loaded, use_resource } from "@x-tech-laboratories/x-app/web/react/states";
+import { Empty, Loaded, use_resource, type Resource } from "@x-tech-laboratories/x-app/web/react/states";
 import { DataTable } from "@x-tech-laboratories/x-app/web/react/table";
 import { bytes } from "@x-tech-laboratories/x-app/web/format";
 import { link } from "@x-tech-laboratories/x-app/web/router";
@@ -21,16 +21,23 @@ import { media_format_labels, media_formats } from "../../shared/action_ids.ts";
 
 // ── Page ─────────────────────────────────────────────────────────────────────
 
+// One part of a loaded resource, loading and failing with it.
+function derived<Data, Part>(resource: Resource<Data>, part: (data: Data) => Part): Resource<Part> {
+  return { ...resource, data: resource.data === null ? null : part(resource.data) };
+}
+
 export function ProvisionView() {
   const refresh = live;
   const fetch_provisioning = () => api<Provisioning>("/api/provisioning");
-  const installs = use_resource(async () => (await fetch_provisioning()).installs, [], refresh);
-  const keys = use_resource(async () => {
+  // The installs, the agent keys and the media come from one read of the provisioning, which each change tick repeats once.
+  const state = use_resource(async () => {
     const [provisioning, hosts] = await Promise.all([fetch_provisioning(), api<Host[]>("/api/hosts")]);
     const named = new Set(hosts.map((host) => host.name));
-    return provisioning.provisioned_agents.filter((agent) => !named.has(agent.host));
+    return { installs: provisioning.installs, keys: provisioning.provisioned_agents.filter((agent) => !named.has(agent.host)), media: provisioning.media };
   }, [], refresh);
-  const media = use_resource(async () => (await fetch_provisioning()).media, [], refresh);
+  const installs = derived(state, (found) => found.installs);
+  const keys = derived(state, (found) => found.keys);
+  const media = derived(state, (found) => found.media);
   // The forms are loaded once, so a refresh never wipes what a person is typing.
   const install_form = use_resource(async () => {
     const [provisioning, health, agents] = await Promise.all([fetch_provisioning(), api<Health>("/api/health"), api<AgentEntry[]>("/api/agents")]);
@@ -38,7 +45,7 @@ export function ProvisionView() {
   }, []);
   const media_form = use_resource(() => api<Deployment[]>("/api/deployments"), []);
   const done = async () => {
-    await Promise.all([installs.reload(true), keys.reload(true), media.reload(true)]);
+    await state.reload(true);
   };
 
   return (

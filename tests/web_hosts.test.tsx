@@ -5,7 +5,8 @@ import type { AgentRun, Fleet, FleetRun } from "../src/web/api.ts";
 import { DeploymentRedirect, forget_key, HostsView, HostView } from "../src/web/views/hosts.tsx";
 import { defined } from "./helpers/defined.ts";
 import { action, deployment, host, job, now, provisioning, reading } from "./helpers/web_fixtures.ts";
-import { buttons_of, render_loaded, serve, text_of } from "./helpers/web_render.ts";
+import { renderToStaticMarkup } from "react-dom/server";
+import { buttons_of, lend_window, render_loaded, serve, text_of } from "./helpers/web_render.ts";
 
 vi.mock("@x-tech-laboratories/x-app/web/react/states", async (original) => ({
   ...(await original<typeof import("@x-tech-laboratories/x-app/web/react/states")>()),
@@ -78,6 +79,22 @@ describe("the Hosts list", () => {
     const text = text_of(await render_loaded(<HostsView />));
     expect(text).toContain("No hosts yet.");
     expect(text).toContain("No fleet runs yet.");
+  });
+
+  it("shows a skeleton while the hosts load, and the failure once, with a retry, when they cannot be read", async () => {
+    serve({ "/api/hosts": [], "/api/deployments": [], "/api/fleet": new Error("the fleet is unreachable"), "/api/samples": [] });
+    // Nothing has loaded yet: the page draws a skeleton, and no empty-state words.
+    await render_loaded(<div />);
+    lend_window();
+    const loading = renderToStaticMarkup(<HostsView />);
+    expect(loading).toContain("skeleton");
+    expect(text_of(loading)).not.toContain("No hosts yet.");
+
+    const failed = await render_loaded(<HostsView />);
+    expect(text_of(failed)).toContain("the fleet is unreachable");
+    expect(failed.match(/the fleet is unreachable/g)).toHaveLength(1);
+    expect(text_of(failed)).not.toContain("No hosts yet.");
+    expect(text_of(failed)).not.toContain("No fleet runs yet.");
   });
 });
 
