@@ -1056,6 +1056,22 @@ describe("waiting for an input's cache", () => {
     expect(pins_of(agent.last_run()!)).toEqual({ nixpkgs: `github:NixOS/nixpkgs/${a1}` });
   });
 
+  it("reads the flake again before pinning from a reading saved before X-Nix kept where each input's flake sits", async () => {
+    const gh = actions();
+    gh.runs.push(cache_run("completed", "success"));
+    const { flake, agent, store } = make_flake({ watch_inputs: ["nixpkgs", "home"], wait_for_cache }, [], () => {}, gh.github);
+    await flake.cycle();
+    // The reading as an earlier version saved it: each remote without its directory. The lock names nixpkgs's as nix.
+    const reading = flake.reading()!;
+    store.save_reading(flake.id, { ...reading, inputs: reading.inputs.map((input) => input.remote == null ? input : { ...input, remote: { url: input.remote.url, ref: input.remote.ref } }) });
+    agent.answers.unshift(["flake metadata", metadata({ inputs: { nixpkgs: clock.now - 86400, home: clock.now - 3 * 86400 }, originals: { ...originals, nixpkgs: { ...originals.nixpkgs, dir: "nix" } } })]);
+
+    await flake.take_watched_heads(watched({ nixpkgs: a1, home: h1 }));
+    expect(flake.running_job()).toMatchObject({ trigger: "input nixpkgs, home" });
+    expect(pins_of(agent.last_run()!)).toEqual({ nixpkgs: `github:NixOS/nixpkgs/${a1}?dir=nix`, home: `git+https://git.example.org/me/home.git?rev=${h1}` });
+    expect(flake.reading()!.inputs.map((input) => input.remote?.dir)).toEqual(["nix", null]);
+  });
+
   it("leaves without wait_for_cache every input to its remote's head", async () => {
     const { flake, agent } = make_flake({ watch_inputs: ["nixpkgs"] });
     await flake.cycle();

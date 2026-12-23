@@ -811,7 +811,8 @@ export interface InputRemote {
   url: string;
   // The branch or tag, or null for the remote's default branch.
   ref: string | null;
-  // The directory holding the flake, as in `?dir=nix`, or null or absent for the repository's root.
+  // The directory holding the flake, as in `?dir=nix`, or null for the repository's root; absent in a reading saved before
+  // X-Nix kept it, which cannot say where the flake sits.
   dir?: string | null;
 }
 

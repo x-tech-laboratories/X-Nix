@@ -454,6 +454,8 @@ describe("the update", () => {
     const pins = Object.fromEntries(metadata.inputs.map((input) => [input.name, pin_reference(input, rev)]));
     expect(pins).toEqual({ app: `github:me/app/${rev}?dir=nix`, home: `git+https://git.example.org/me/home.git?rev=${rev}&dir=nix`, nixpkgs: `github:NixOS/nixpkgs/${rev}` });
     expect(pin_args(pins)).toHaveLength(9);
+    // A root flake's remote says so with a null directory, so a fresh reading is never taken for one saved before X-Nix kept it.
+    expect(metadata.inputs.find((input) => input.name === "nixpkgs")!.remote).toStrictEqual({ url: "https://github.com/NixOS/nixpkgs", ref: null, dir: null });
   });
 
   it("passes only pins naming an input and fixing it at a commit", () => {
@@ -477,9 +479,9 @@ describe("the update", () => {
   it("names a locked input at a commit as a reference of its own kind", () => {
     const rev = "c".repeat(40);
     const input = { name: "x", follows: null, revision: "0".repeat(40), last_modified_epoch: null };
-    expect(pin_reference({ ...input, source: "github:NixOS/nixpkgs", remote: { url: "https://github.com/NixOS/nixpkgs", ref: "nixos-26.05" } }, rev)).toBe(`github:NixOS/nixpkgs/${rev}`);
-    expect(pin_reference({ ...input, source: "gitlab:me/apps", remote: { url: "https://git.example.org/me/apps.git", ref: null } }, rev)).toBe(`gitlab:me/apps/${rev}?host=git.example.org`);
-    expect(pin_reference({ ...input, source: "https://git.example.org/me/home.git", remote: { url: "https://git.example.org/me/home.git", ref: "refs/heads/main" } }, rev))
+    expect(pin_reference({ ...input, source: "github:NixOS/nixpkgs", remote: { url: "https://github.com/NixOS/nixpkgs", ref: "nixos-26.05", dir: null } }, rev)).toBe(`github:NixOS/nixpkgs/${rev}`);
+    expect(pin_reference({ ...input, source: "gitlab:me/apps", remote: { url: "https://git.example.org/me/apps.git", ref: null, dir: null } }, rev)).toBe(`gitlab:me/apps/${rev}?host=git.example.org`);
+    expect(pin_reference({ ...input, source: "https://git.example.org/me/home.git", remote: { url: "https://git.example.org/me/home.git", ref: "refs/heads/main", dir: null } }, rev))
       .toBe(`git+https://git.example.org/me/home.git?ref=refs%2Fheads%2Fmain&rev=${rev}`);
     expect(pin_reference({ ...input, source: "github:me/app", remote: { url: "https://github.com/me/app", ref: null, dir: "nix" } }, rev)).toBe(`github:me/app/${rev}?dir=nix`);
     expect(pin_reference({ ...input, source: "gitlab:me/apps", remote: { url: "https://git.example.org/me/apps.git", ref: null, dir: "nix/flake" } }, rev))
@@ -488,7 +490,10 @@ describe("the update", () => {
       .toBe(`git+https://git.example.org/me/home.git?rev=${rev}&dir=nix`);
     expect(pin_reference({ ...input, source: "github:me/app", remote: { url: "https://github.com/me/app", ref: null, dir: "a b&host=evil" } }, rev)).toBeNull();
     expect(pin_reference({ ...input, source: "path:/x", remote: null }, rev)).toBeNull();
-    expect(pin_reference({ ...input, source: "github:NixOS/nixpkgs", remote: { url: "https://github.com/NixOS/nixpkgs", ref: null } }, "main")).toBeNull();
+    expect(pin_reference({ ...input, source: "github:NixOS/nixpkgs", remote: { url: "https://github.com/NixOS/nixpkgs", ref: null, dir: null } }, "main")).toBeNull();
+    // A remote saved before X-Nix kept the flake's directory cannot say whether it sits at the root, so it gets no pin.
+    expect(pin_reference({ ...input, source: "github:me/app", remote: { url: "https://github.com/me/app", ref: null } }, rev)).toBeNull();
+    expect(pin_reference({ ...input, source: "https://git.example.org/me/home.git", remote: { url: "https://git.example.org/me/home.git", ref: null } }, rev)).toBeNull();
   });
 
   it("does not push a github: flake's lock that fails its check", async () => {
