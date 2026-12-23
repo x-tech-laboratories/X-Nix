@@ -58,11 +58,11 @@
     },
     "x-app": {
       "locked": {
-        "lastModified": 1798002904,
-        "narHash": "sha256-JMgk1mY0pB+TdTj96G1oUzJNrfpu0SkLWPbDgy12HWg=",
+        "lastModified": 1798005802,
+        "narHash": "sha256-i8Q3GSfpaQrSP46BkBNE8bVAf8zZfAZS0lXbVH2p29U=",
         "owner": "x-tech-laboratories",
         "repo": "X-App",
-        "rev": "798b4ee8a6f5ef20e69086c05961f97de63280c5",
+        "rev": "8c4eea88637eae76736508a2493e085638457cc5",
         "type": "github"
       },
       "original": {
