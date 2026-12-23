@@ -330,9 +330,9 @@ export function input_names(inputs: unknown): string[] {
 }
 
 // A flake reference fixing an input at one commit, which an update may pin the input to: a forge's owner/repo/commit,
-// or a Git URL with its ref and commit. nix keeps the input's `original` as the flake declares it, so the lock stays
+// or a Git URL with its ref and commit, either with the directory its flake sits in. nix keeps the input's `original` as the flake declares it, so the lock stays
 // current for later evaluations.
-const pin_reference = /^(?:(?:github|gitlab|sourcehut):[A-Za-z0-9._~-]+\/[A-Za-z0-9._-]+\/[0-9a-f]{40}(?:\?host=[A-Za-z0-9.-]+)?|git\+(?:https?|ssh|git):\/\/[^\s?#]+\?(?:ref=[^\s&#]+&)?rev=[0-9a-f]{40})$/;
+const pin_reference = /^(?:(?:github|gitlab|sourcehut):[A-Za-z0-9._~-]+\/[A-Za-z0-9._-]+\/[0-9a-f]{40}(?:\?(?:dir=[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*(?:&host=[A-Za-z0-9.-]+)?|host=[A-Za-z0-9.-]+))?|git\+(?:https?|ssh|git):\/\/[^\s?#]+\?(?:ref=[^\s&#]+&)?rev=[0-9a-f]{40}(?:&dir=[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*)?)$/;
 
 // The `--override-input` arguments that lock each pinned input at its commit, leaving out any pin whose name is not an
 // input's or whose reference is not one fixed at a commit, so none is ever read as one of nix's options.

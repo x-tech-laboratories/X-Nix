@@ -236,7 +236,7 @@ input, a retry, the daily update and one you start name every other input and le
 one with nothing else to update is skipped. An update locks each input where its remote points when the update runs,
 which may be a newer commit than the one found ready, so a move taken is pinned at that commit
 (`nix flake update --override-input <input> <reference at the commit>`, which keeps the lock's `original` as
-`flake.nix` declares it), and an input `wait_for_cache` covers that was at its lock when last seen is left out of
+`flake.nix` declares it; the reference carries the input's `dir` when its flake sits in a directory of the repository), and an input `wait_for_cache` covers that was at its lock when last seen is left out of
 every update, the daily one and one you start included, since its remote may have moved since. Such an input is only
 ever locked where it was, or at a commit whose cache was found ready; a newer commit is waited for in turn. A push webhook for a held flake's input updates nothing; the head watcher
 or the input check takes the move once it is ready. The flake's page shows a held input as "waiting for its cache"

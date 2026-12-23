@@ -193,28 +193,34 @@ function remote_of(original: Record<string, unknown>): InputRemote | null {
   if (text(original.rev) !== null) return null;
   const type = text(original.type);
   const ref = text(original.ref);
+  const dir = text(original.dir);
   const owner = text(original.owner);
   const repo = text(original.repo);
   if (type === "github" || type === "gitlab" || type === "sourcehut") {
     if (owner === null || repo === null) return null;
     const host = text(original.host) ?? forge_hosts[`${type}:`];
-    return { url: `https://${host}/${owner}/${repo}${type === "gitlab" ? ".git" : ""}`, ref };
+    return { url: `https://${host}/${owner}/${repo}${type === "gitlab" ? ".git" : ""}`, ref, dir };
   }
   const url = text(original.url);
   if (type !== "git" || url === null || !/^(https?|ssh|git):\/\//.test(url)) return null;
-  return { url: before(url, "?"), ref };
+  return { url: before(url, "?"), ref, dir };
 }
 
 // A reference fixing a locked input at the commit, as an update pins it to with `--override-input`: a forge input as
 // owner/repo/commit on its own host, a Git one as its remote's URL with its ref and the commit; null for any other.
+// Either keeps the directory the flake sits in, since nix reads flake.nix from the root of a reference that names none;
+// a directory that would need escaping in a reference gets no pin.
 export function pin_reference(input: LockedInput, revision: string): string | null {
   if (!/^[0-9a-f]{40}$/.test(revision) || input.remote == null) return null;
+  const dir = input.remote.dir ?? null;
+  if (dir !== null && !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(dir)) return null;
   const forge = /^(github|gitlab|sourcehut):([^/]+\/[^/]+)$/.exec(input.source ?? "");
   if (forge !== null) {
     const host = new URL(input.remote.url).host;
-    return `${forge[1]}:${forge[2]}/${revision}${host === forge_hosts[`${forge[1]}:`] ? "" : `?host=${host}`}`;
+    const query = [dir === null ? null : `dir=${dir}`, host === forge_hosts[`${forge[1]}:`] ? null : `host=${host}`].filter((part) => part !== null);
+    return `${forge[1]}:${forge[2]}/${revision}${query.length === 0 ? "" : `?${query.join("&")}`}`;
   }
-  return `git+${input.remote.url}?${input.remote.ref === null ? "" : `ref=${encodeURIComponent(input.remote.ref)}&`}rev=${revision}`;
+  return `git+${input.remote.url}?${input.remote.ref === null ? "" : `ref=${encodeURIComponent(input.remote.ref)}&`}rev=${revision}${dir === null ? "" : `&dir=${dir}`}`;
 }
 
 // The refs to ask a remote for to learn where the ref points, a tag's peeled commit among them.

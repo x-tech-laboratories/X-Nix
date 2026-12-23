@@ -13,7 +13,7 @@ import {
   build_operation, builds_candidate, cache_holds_operation, cache_switch_steps, can_update, eval_operation, metadata_operation, post_switch_argv, rebuild_steps, split_eval_output,
   land_operation, tend_pull_request_operation, update_operation, update_branch, wants_run_token,
 } from "../src/server/nixos/commands.ts";
-import { github_repository, local_path, pin_reference, short_revision } from "../src/server/nixos/flake.ts";
+import { github_repository, local_path, parse_metadata, pin_reference, short_revision } from "../src/server/nixos/flake.ts";
 import { generation_of, parse_probe, reboot_required } from "../src/server/nixos/probe.ts";
 import { pin_args, unfetchable_exit_code, type BuildOperation, type EvaluateOperation, type GithubTokenOperation, type GithubUpdateOperation, type LocalUpdateOperation, type Operation, type TendPullRequestOperation } from "../src/shared/operations.ts";
 import { current_closure, orbit_settings } from "./fake_agent.ts";
@@ -442,6 +442,20 @@ describe("the update", () => {
     expect(checked.ran[0]!.slice(nix.length, nix.length + 5)).toEqual(["flake", "update", "--override-input", "nixpkgs", pins.nixpkgs]);
   });
 
+  it("pins an input whose flake sits in a directory at that directory, as the lock's original names it", () => {
+    const rev = "d".repeat(40);
+    const node = (original: Record<string, unknown>) => ({ locked: { ...original, rev: "0".repeat(40), lastModified: 1 }, original });
+    const metadata = parse_metadata(JSON.stringify({ locks: { root: "root", nodes: {
+      root: { inputs: { app: "app", home: "home", nixpkgs: "nixpkgs" } },
+      app: node({ type: "github", owner: "me", repo: "app", dir: "nix" }),
+      home: node({ type: "git", url: "https://git.example.org/me/home.git", dir: "nix" }),
+      nixpkgs: node({ type: "github", owner: "NixOS", repo: "nixpkgs" }),
+    } } }))!;
+    const pins = Object.fromEntries(metadata.inputs.map((input) => [input.name, pin_reference(input, rev)]));
+    expect(pins).toEqual({ app: `github:me/app/${rev}?dir=nix`, home: `git+https://git.example.org/me/home.git?rev=${rev}&dir=nix`, nixpkgs: `github:NixOS/nixpkgs/${rev}` });
+    expect(pin_args(pins)).toHaveLength(9);
+  });
+
   it("passes only pins naming an input and fixing it at a commit", () => {
     const rev = "b".repeat(40);
     expect(pin_args({
@@ -451,6 +465,11 @@ describe("the update", () => {
       "--override-input", "nixpkgs", `github:NixOS/nixpkgs/${rev}`, "--override-input", "home", `git+https://git.example.org/me/home.git?ref=main&rev=${rev}`,
       "--override-input", "apps", `gitlab:me/apps/${rev}?host=git.example.org`,
     ]);
+    expect(pin_args({ app: `github:me/app/${rev}?dir=nix`, apps: `gitlab:me/apps/${rev}?dir=nix/flake&host=git.example.org`, home: `git+https://git.example.org/me/home.git?rev=${rev}&dir=nix` })).toEqual([
+      "--override-input", "app", `github:me/app/${rev}?dir=nix`, "--override-input", "apps", `gitlab:me/apps/${rev}?dir=nix/flake&host=git.example.org`,
+      "--override-input", "home", `git+https://git.example.org/me/home.git?rev=${rev}&dir=nix`,
+    ]);
+    expect(pin_args({ app: `github:me/app/${rev}?dir=../x y`, other: `github:me/app/${rev}?dir=nix&submodules=1` })).toEqual([]);
     expect(pin_args(null)).toEqual([]);
     expect(pin_args(["nixpkgs"])).toEqual([]);
   });
@@ -462,6 +481,12 @@ describe("the update", () => {
     expect(pin_reference({ ...input, source: "gitlab:me/apps", remote: { url: "https://git.example.org/me/apps.git", ref: null } }, rev)).toBe(`gitlab:me/apps/${rev}?host=git.example.org`);
     expect(pin_reference({ ...input, source: "https://git.example.org/me/home.git", remote: { url: "https://git.example.org/me/home.git", ref: "refs/heads/main" } }, rev))
       .toBe(`git+https://git.example.org/me/home.git?ref=refs%2Fheads%2Fmain&rev=${rev}`);
+    expect(pin_reference({ ...input, source: "github:me/app", remote: { url: "https://github.com/me/app", ref: null, dir: "nix" } }, rev)).toBe(`github:me/app/${rev}?dir=nix`);
+    expect(pin_reference({ ...input, source: "gitlab:me/apps", remote: { url: "https://git.example.org/me/apps.git", ref: null, dir: "nix/flake" } }, rev))
+      .toBe(`gitlab:me/apps/${rev}?dir=nix/flake&host=git.example.org`);
+    expect(pin_reference({ ...input, source: "https://git.example.org/me/home.git", remote: { url: "https://git.example.org/me/home.git", ref: null, dir: "nix" } }, rev))
+      .toBe(`git+https://git.example.org/me/home.git?rev=${rev}&dir=nix`);
+    expect(pin_reference({ ...input, source: "github:me/app", remote: { url: "https://github.com/me/app", ref: null, dir: "a b&host=evil" } }, rev)).toBeNull();
     expect(pin_reference({ ...input, source: "path:/x", remote: null }, rev)).toBeNull();
     expect(pin_reference({ ...input, source: "github:NixOS/nixpkgs", remote: { url: "https://github.com/NixOS/nixpkgs", ref: null } }, "main")).toBeNull();
   });
