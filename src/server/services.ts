@@ -353,7 +353,7 @@ export async function nix_services(
   const world: NixWorld = { store, poller, hub, agents, fleet, provisioner, ...(webhook ? { webhook } : {}), github_app, head_watch, server_name, reload_config };
   return {
     own: world,
-    stop: () => {
+    stop: async () => {
       process.off("SIGHUP", on_hangup);
       stop_listening();
       hub.off("connect", announce);
@@ -364,9 +364,11 @@ export async function nix_services(
       stop_pruning();
       nudges.stop();
       head_watch.stop();
-      poller.stop();
+      const cycles = poller.stop();
       fleet.stop_timer();
       overdue_jobs.stop();
+      // The store closes only once the poller's running cycles, which write to it, have ended.
+      await cycles;
       store.close();
     },
   };
