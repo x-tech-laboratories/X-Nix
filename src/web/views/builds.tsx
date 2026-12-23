@@ -25,9 +25,10 @@ export function BuildsView({ owner, target }: { owner: string; target: string })
     if (target) search.set("target", target);
     return api<BuildsAnswer>(`/api/builds?${search}`);
   }, [owner, target], live);
-  // The filters are drawn from the first answer, so a quiet refresh never takes a choice out from under the pointer.
+  // The filters are drawn from the answer before, which a quiet refresh never empties, so the choices stay while a filtered
+  // page loads; the server names every target whatever the filter, so the choices follow when a new one appears.
   const [first, set_first] = useState<BuildsAnswer | null>(null);
-  if (first === null && answer.data !== null) set_first(answer.data);
+  if (answer.data !== null && (first === null || first.targets.length !== answer.data.targets.length)) set_first(answer.data);
 
   return (
     <div className="page">

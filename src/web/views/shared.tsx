@@ -10,7 +10,7 @@ import { toast } from "@x-tech-laboratories/x-app/web/react/toasts";
 import { describe_error } from "@x-tech-laboratories/x-app/web/errors";
 import { size, size_change } from "@x-tech-laboratories/x-app/web/format";
 import { link } from "@x-tech-laboratories/x-app/web/router";
-import { useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import {
   api, changes, type ActionOutcome, type ActionView, type ClosureDiff, type Deployment, type DiffOutcome, type Job, type JobFor, type Message, type PackageChange,
 } from "../api.ts";
@@ -20,6 +20,25 @@ import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 export const live = { watch: changes, refresh_in_milliseconds: 60_000 };
 
 // ── Toasts ───────────────────────────────────────────────────────────────────
+
+// Runs one piece of work at a time for a button: busy is true while it is in flight, to disable the button, and a second
+// call that arrives before it ends (a double click) is dropped and answers undefined.
+export function useBusy(): [busy: boolean, run: <Result>(work: () => Promise<Result>) => Promise<Result | undefined>] {
+  const [busy, set_busy] = useState(false);
+  const running = useRef(false);
+  const run = useCallback(async <Result,>(work: () => Promise<Result>): Promise<Result | undefined> => {
+    if (running.current) return undefined;
+    running.current = true;
+    set_busy(true);
+    try {
+      return await work();
+    } finally {
+      running.current = false;
+      set_busy(false);
+    }
+  }, []);
+  return [busy, run];
+}
 
 // Tells what an action started, with a link to follow its job when it has one.
 export function job_toast(message: string, job_id: number | null): void {
@@ -109,8 +128,9 @@ export function ActionButton({ action, name, actions_path, compare, done }: {
   action: Pick<ActionView, "label" | "refusal" | "confirm"> & { id: string }; name: string; actions_path: string; compare?: string; done: () => unknown;
 }) {
   const [comparing, set_comparing] = useState(false);
+  const [busy, guard] = useBusy();
 
-  const run = async () => void (await run_action(`${actions_path}/${action.id}`, { done }));
+  const run = async () => void (await guard(() => run_action(`${actions_path}/${action.id}`, { done })));
 
   // A switch's confirmation first compares the running closure with the flake's, so the dialog shows the diff.
   const confirm_with_diff = async (compare_path: string, confirm: string) => {
@@ -132,7 +152,7 @@ export function ActionButton({ action, name, actions_path, compare, done }: {
   return (
     <button
       className={action.id === "reboot" ? "danger" : action.id === "switch" ? "accent solid" : undefined}
-      disabled={action.refusal !== null || comparing}
+      disabled={action.refusal !== null || comparing || busy}
       title={action.refusal ?? undefined}
       onClick={() => {
         if (action.confirm === null) void run();
@@ -174,7 +194,7 @@ export function DiffView({ diff }: { diff: ClosureDiff }) {
         {closure_change && <span className="muted small">{closure_change}</span>}
       </div>
       {rows.length > 0
-        ? <DataTable<ChangeRow> caption="Package changes" rows={rows} columns={[
+        ? <DataTable<ChangeRow> caption="Package changes" rows={rows} row_key={([kind, , change]) => `${kind}:${change.name}`} columns={[
           { label: "Package", cell: ([, , change]) => <code>{change.name}</code> },
           { label: "Change", cell: ([kind, tone]) => <span className={`tone-${tone}`}>{kind}</span> },
           { label: "Versions", cell: ([, , change]) => `${versions(change.from)} → ${versions(change.to)}` },

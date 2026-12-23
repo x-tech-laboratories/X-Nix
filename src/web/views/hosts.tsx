@@ -25,7 +25,7 @@ import { BootTab, load_boot } from "./boot.tsx";
 import { load_samples, points_of } from "./charts.tsx";
 import { action_labels, RunsTable } from "./fleet.tsx";
 import { FreezeButton } from "./freeze.tsx";
-import { ActionButton, error_toast, live, short_revision, TagChips, WaitingOn, run_action, good_toast, plain_toast } from "./shared.tsx";
+import { ActionButton, error_toast, live, short_revision, TagChips, WaitingOn, run_action, good_toast, plain_toast, useBusy } from "./shared.tsx";
 import { last_collection_tone, load_store, store_used_color, StoreTab } from "./store.tsx";
 import { GenerationsSection, load_system, SystemTab, type SystemData } from "./system.tsx";
 
@@ -34,7 +34,7 @@ import { GenerationsSection, load_system, SystemTab, type SystemData } from "./s
 // Every host in a table, its deployment picked by checkbox, glob or @tag to run one action across them, at once or
 // stage by stage, with the fleet runs below.
 export function HostsView() {
-  const [picked, set_picked] = useState<string[]>([]);
+  const [ticked, set_picked] = useState<string[]>([]);
   const [search, set_search] = useState("");
   const [staged, set_staged] = useState(false);
   // The stages start as the fleet's own, read once, so a refresh never wipes what a person is typing.
@@ -50,7 +50,10 @@ export function HostsView() {
   const fleet = loaded.data?.fleet ?? null;
   const stages_text = stages ?? fleet?.stages.join("\n") ?? "";
   const deployments = rows.flatMap((row) => (row.deployment === null ? [] : [row.deployment]));
+  // A host that leaves the fleet while ticked drops out of the pick, so a run never names one the table no longer shows.
+  const picked = loaded.data === null ? ticked : ticked.filter((id) => deployments.some((deployment) => deployment.id === id));
   const pick = (ids: string[]) => set_picked(ids);
+  const [running, guard] = useBusy();
 
   const find = async (selector: string) => {
     try {
@@ -60,7 +63,11 @@ export function HostsView() {
     }
   };
 
-  const run = async (action: FleetActionId) => {
+  const run = (action: FleetActionId) => guard(async () => {
+    if (parallel !== "" && !(Number.isInteger(Number(parallel)) && Number(parallel) >= 1)) {
+      toast("At once must be a whole number of at least 1.", { tone: "bad" });
+      return;
+    }
     await run_action<FleetOutcome>("/api/fleet/runs", {
       body: {
         action, ids: picked, staged,
@@ -70,7 +77,7 @@ export function HostsView() {
       done: () => loaded.reload(true),
       tell: (outcome) => toast(outcome.message, { tone: "good", link: outcome.run === null ? null : { href: link(["fleet", String(outcome.run.id)]), text: "Follow it" } }),
     });
-  };
+  });
 
   const ask = (action: FleetActionId) => {
     if (action === "build") return void run(action);
@@ -95,9 +102,11 @@ export function HostsView() {
           </Chips>
         )}
         <Stack>
-          {loaded.data && (rows.length === 0
-            ? <Empty title="No hosts yet." hint="Name each machine under hosts in the config file, or name it as a deployment's host." />
-            : <HostsTable rows={rows} samples={samples} picked={picked} on_change={set_picked} />)}
+          <Loaded resource={loaded}>
+            {() => (rows.length === 0
+              ? <Empty title="No hosts yet." hint="Name each machine under hosts in the config file, or name it as a deployment's host." />
+              : <HostsTable rows={rows} samples={samples} picked={picked} on_change={set_picked} />)}
+          </Loaded>
         </Stack>
       </Stack>
       {/* The rollout settings and the actions show only while something is picked. */}
@@ -107,11 +116,11 @@ export function HostsView() {
             <label className="check"><Switch label="Staged rollout" checked={staged} on_change={set_staged} />Staged rollout</label>
             <label className="field">
               <span className="field-label">Stages</span>
-              <textarea className="stage-list" placeholder="One stage per line, such as @canary" aria-label="Stages" value={stages_text} onChange={(event) => set_stages(event.currentTarget.value)} />
+              <textarea className="stage-list" disabled={!staged} placeholder="One stage per line, such as @canary" aria-label="Stages" value={stages_text} onChange={(event) => set_stages(event.currentTarget.value)} />
             </label>
             <label className="field">
               <span className="field-label">At once</span>
-              <input type="number" min={1} step={1} aria-label="At once" placeholder={fleet ? String(fleet.parallel) : undefined} value={parallel} onChange={(event) => set_parallel(event.currentTarget.value)} />
+              <input type="number" min={1} step={1} aria-label="At once" aria-invalid={parallel !== "" && !(Number.isInteger(Number(parallel)) && Number(parallel) >= 1)} placeholder={fleet ? String(fleet.parallel) : undefined} value={parallel} onChange={(event) => set_parallel(event.currentTarget.value)} />
             </label>
           </Toolbar>
         </Section>
@@ -119,15 +128,16 @@ export function HostsView() {
       {picked.length > 0 && (
         <SelectionBar count={picked.length} total={deployments.length} on_clear={() => pick([])} on_select_all={() => pick(deployments.map((deployment) => deployment.id))}>
           {(Object.keys(action_labels) as FleetActionId[]).map((action) => (
-            <button key={action} className={action === "reboot" ? "danger" : action === "switch" ? "accent solid" : undefined} onClick={() => ask(action)}>{action_labels[action]}</button>
+            <button key={action} disabled={running} className={action === "reboot" ? "danger" : action === "switch" ? "accent solid" : undefined} onClick={() => ask(action)}>{action_labels[action]}</button>
           ))}
         </SelectionBar>
       )}
-      <Section title="Fleet runs" tools={fleet && <FreezeButton freeze={fleet.freeze} />}>
+      <Section title="Fleet runs" tools={fleet && <FreezeButton freeze={fleet.freeze} done={() => loaded.reload(true)} />}>
         <Stack>
-          <Loaded resource={loaded}>
+          {/* A failed read shows its failure once, above the table. */}
+          {loaded.status !== "failed" && <Loaded resource={loaded}>
             {({ fleet: found }) => (found.runs.length === 0 ? <Empty title="No fleet runs yet." /> : <RunsTable runs={found.runs} />)}
-          </Loaded>
+          </Loaded>}
         </Stack>
       </Section>
     </div>
@@ -136,8 +146,10 @@ export function HostsView() {
 
 // Every host with its deployment's state, and a checkbox for each host that runs a deployment; Shift picks every host between.
 function HostsTable({ rows, samples, picked, on_change }: { rows: Row[]; samples: Sample[]; picked: string[]; on_change: (picked: string[]) => void }) {
-  const [anchor_id, set_anchor_id] = useState<string | null>(null);
+  const [last_clicked, set_anchor_id] = useState<string | null>(null);
   const order = rows.flatMap(({ deployment }) => (deployment === null ? [] : [deployment.id]));
+  // Shift-click ranges from the last tick, which is forgotten once the pick is cleared or the host it names is gone.
+  const anchor_id = picked.length === 0 || last_clicked === null || !order.includes(last_clicked) ? null : last_clicked;
   const click = (id: string, shift: boolean) => {
     on_change(shift ? with_range(order, picked, anchor_id, id) : toggled(picked, id));
     set_anchor_id(id);
@@ -227,14 +239,15 @@ export function HostView({ name, asked }: { name: string; asked: HostTab | null 
   const shown = page.data;
   const deployment = shown?.deployment ?? null;
 
-  const run_refresh = async () => {
+  const [checking, guard] = useBusy();
+  const run_refresh = () => guard(async () => {
     toast(deployment === null ? "Reading the host…" : "Reading the host and evaluating the flake…");
     await Promise.all([
       api(`${path}/refresh`, "POST"),
       deployment === null ? null : api(`/api/deployments/${encodeURIComponent(deployment.id)}/refresh`, "POST"),
-    ]).catch((error) => toast(String(error.message), { tone: "bad" }));
+    ]).catch(error_toast);
     refresh();
-  };
+  });
 
   return (
     <div className="page">
@@ -242,7 +255,7 @@ export function HostView({ name, asked }: { name: string; asked: HostTab | null 
       <PageHeading
         title={<>{shown?.host.display_name ?? name} {shown && <StatusBadge status={row_status({ host: shown.host, deployment })} />}</>}
         actions={shown && <>
-          <button onClick={() => void run_refresh()}>Check now</button>
+          <button disabled={checking} onClick={() => void run_refresh()}>Check now</button>
           {/* A deployment's Reboot reboots its host, so only the host's shows. */}
           {deployment?.actions.filter((action) => action.id !== "reboot").map((action) => <ActionButton key={action.id} action={action} name={deployment.name} actions_path={`/api/deployments/${encodeURIComponent(deployment.id)}/actions`} compare={`/api/deployments/${encodeURIComponent(deployment.id)}/diff`} done={refresh} />)}
           {shown.host.actions.map((action) => <ActionButton key={action.id} action={action} name={shown.host.display_name} actions_path={`/api/hosts/${encodeURIComponent(shown.host.name)}/actions`} done={refresh} />)}

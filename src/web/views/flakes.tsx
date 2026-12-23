@@ -14,7 +14,7 @@ import { api, type EventRow, type Flake, type FlakeRevisionView, type HeadWatch,
 import { Age, use_now } from "@x-tech-laboratories/x-app/web/react/time";
 import { StatusBadge } from "../ui.tsx";
 import { RolloutTracker } from "./rollout.tsx";
-import { JobsTable, MessagesList, live, revision_label, short_revision, run_action } from "./shared.tsx";
+import { JobsTable, MessagesList, error_toast, live, revision_label, short_revision, run_action, useBusy } from "./shared.tsx";
 
 const status_tones: Record<Status, string> = { online: "good", info: "good", unavailable: "warn", warning: "warn", failed: "bad" };
 
@@ -75,15 +75,18 @@ export function FlakeView({ id }: { id: string }) {
   }, [id], live);
   const flake = page.data?.flake ?? null;
 
-  const run_refresh = async () => {
-    toast("Reading the flake…");
-    await api(`${path}/refresh`, "POST").catch((error) => toast(String(error.message), { tone: "bad" }));
-    await page.reload(true);
-  };
+  // One action at a time, so a double click never posts twice.
+  const [busy, guard] = useBusy();
 
-  const run_update = async () => {
+  const run_refresh = () => guard(async () => {
+    toast("Reading the flake…");
+    await api(`${path}/refresh`, "POST").catch(error_toast);
+    await page.reload(true);
+  });
+
+  const run_update = () => guard(async () => {
     await run_action(`${path}/update`, { done: () => page.reload(true) });
-  };
+  });
 
   const ask_update = (shown: Flake) => {
     const where = shown.pushes_to === null ? "writes the lock in place" : `pushes a commit of the new lock to ${shown.pushes_to}`;
@@ -102,8 +105,8 @@ export function FlakeView({ id }: { id: string }) {
       <PageHeading
         title={<>{flake?.name ?? id} {flake && <StatusBadge status={flake.reading?.status ?? null} />}</>}
         actions={flake && <>
-          <button disabled={flake.running_job !== null} title={flake.running_job ? "An update is running" : undefined} onClick={() => void run_refresh()}>Read now</button>
-          <button className="accent solid" disabled={flake.update_refusal !== null} title={flake.update_refusal ?? undefined} onClick={() => ask_update(flake)}>Update</button>
+          <button disabled={flake.running_job !== null || busy} title={flake.running_job ? "An update is running" : undefined} onClick={() => void run_refresh()}>Read now</button>
+          <button className="accent solid" disabled={flake.update_refusal !== null || busy} title={flake.update_refusal ?? undefined} onClick={() => ask_update(flake)}>Update</button>
         </>}
       />
       <Stack>

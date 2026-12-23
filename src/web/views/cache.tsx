@@ -17,7 +17,7 @@ import { ChartSummary, series_summary } from "./chart_text.tsx";
 import { Age } from "@x-tech-laboratories/x-app/web/react/time";
 import { StatusBadge, status_text } from "../ui.tsx";
 import { load_samples, points_of } from "./charts.tsx";
-import { FlakeLink, JobsTable, MessagesList, live, revision_label, short_revision, run_action } from "./shared.tsx";
+import { FlakeLink, JobsTable, MessagesList, error_toast, live, revision_label, short_revision, run_action, useBusy } from "./shared.tsx";
 import { short_store_path } from "./system.tsx";
 
 const status_tones: Record<Status, string> = { online: "good", info: "good", unavailable: "warn", warning: "warn", failed: "bad" };
@@ -90,23 +90,26 @@ export function CacheView({ id }: { id: string }) {
   }, [id], live);
   const cache = page.data?.cache ?? null;
 
-  const run_refresh = async () => {
+  // One action at a time, so a double click never posts twice.
+  const [busy, guard] = useBusy();
+
+  const run_refresh = () => guard(async () => {
     toast("Checking every target…");
-    await api(`${path}/refresh`, "POST").catch((error) => toast(String(error.message), { tone: "bad" }));
+    await api(`${path}/refresh`, "POST").catch(error_toast);
     await page.reload(true);
-  };
+  });
 
-  const run_build_all = async () => {
+  const run_build_all = () => guard(async () => {
     await run_action(`${path}/build-all`, { done: () => page.reload(true) });
-  };
+  });
 
-  const run_collect = async () => {
+  const run_collect = () => guard(async () => {
     await run_action(`${path}/collect`, { done: () => page.reload(true) });
-  };
+  });
 
-  const run_target = async (name: string, action: CacheActionId) => {
+  const run_target = (name: string, action: CacheActionId) => guard(async () => {
     await run_action(`${path}/targets/${encodeURIComponent(name)}/${action}`, { done: () => page.reload(true) });
-  };
+  });
 
   const pushed_note = (shown: Cache) => (shown.can_push ? " What it builds is pushed to the cache." : "");
 
@@ -122,14 +125,14 @@ export function CacheView({ id }: { id: string }) {
         if (refusals === undefined) return null;
         return (
           <div className="row-actions">
-            <button className="small" disabled={refusals.build !== null} title={refusals.build ?? undefined} onClick={() => confirm_dialog({
+            <button className="small" disabled={refusals.build !== null || busy} title={refusals.build ?? undefined} onClick={() => confirm_dialog({
               title: `Build ${row.name}`,
               message: `Build ${row.name} from the latest flake now?${pushed_note(shown)}`,
               confirm_label: "Build",
               danger: true,
               run: () => run_target(row.name, "build"),
             })} aria-label={`Build ${row.name}`}>Build</button>
-            {shown.can_push && <button className="small" aria-label={`Push ${row.name}`} disabled={refusals.push !== null} title={refusals.push ?? undefined} onClick={() => void run_target(row.name, "push")}>Push</button>}
+            {shown.can_push && <button className="small" aria-label={`Push ${row.name}`} disabled={refusals.push !== null || busy} title={refusals.push ?? undefined} onClick={() => void run_target(row.name, "push")}>Push</button>}
           </div>
         );
       } },
@@ -142,15 +145,15 @@ export function CacheView({ id }: { id: string }) {
       <PageHeading
         title={<>{cache?.name ?? id} {cache && <StatusBadge status={cache.reading?.status ?? null} />}</>}
         actions={cache && <>
-          <button disabled={cache.running_job !== null} title={cache.running_job ? "A job is running" : undefined} onClick={() => void run_refresh()}>Check now</button>
-          <button className="accent solid" disabled={cache.build_all_refusal !== null} title={cache.build_all_refusal ?? undefined} onClick={() => confirm_dialog({
+          <button disabled={cache.running_job !== null || busy} title={cache.running_job ? "A job is running" : undefined} onClick={() => void run_refresh()}>Check now</button>
+          <button className="accent solid" disabled={cache.build_all_refusal !== null || busy} title={cache.build_all_refusal ?? undefined} onClick={() => confirm_dialog({
             title: `Build all of ${cache.name}`,
             message: `Evaluate every target in one pass and build each as soon as it is evaluated?${pushed_note(cache)}`,
             confirm_label: "Build all",
             danger: true,
             run: run_build_all,
           })}>Build all</button>
-          {cache.gc_unit !== null && <button disabled={cache.collect_refusal !== null} title={cache.collect_refusal ?? undefined} onClick={() => confirm_dialog({
+          {cache.gc_unit !== null && <button disabled={cache.collect_refusal !== null || busy} title={cache.collect_refusal ?? undefined} onClick={() => confirm_dialog({
             title: `Collect garbage of ${cache.name}`,
             message: `Start ${cache.gc_unit} now? The cache server deletes the paths its retention no longer keeps, and hosts build again whatever they fetched from them.`,
             confirm_label: "Collect now",
@@ -186,7 +189,7 @@ export function CacheView({ id }: { id: string }) {
               {found.reading?.build_all && <BuildAllSection outcome={found.reading.build_all} />}
               {missing.length > 0 && (
                 <Section title="Paths not in the cache">
-                  <DataTable<MissingPath> caption="Paths not in the cache" rows={missing} columns={[
+                  <DataTable<MissingPath> caption="Paths not in the cache" rows={missing} row_key={(item) => item.name} columns={[
                     { label: "Target", cell: (item) => item.name },
                     { label: "Store path", cell: (item) => <code>{item.store_path}</code> },
                   ]} />
@@ -317,7 +320,7 @@ function ServerDetails({ cache }: { cache: Cache }) {
     <MessagesList messages={server.messages} />
     <Facts rows={rows} layout="rows" />
     {server.metrics.length > 0 && (
-      <DataTable<Sample> caption="Cache server metrics" rows={server.metrics} columns={[
+      <DataTable<Sample> caption="Cache server metrics" rows={server.metrics} row_key={(sample) => sample.name} columns={[
         { label: "Metric", cell: (sample) => <code className="small">{sample.name}</code> },
         { label: "Value", cell: (sample) => (/_bytes(\{|$)/.test(sample.name) ? bytes(sample.value) : sample.value.toLocaleString()) },
       ]} />
