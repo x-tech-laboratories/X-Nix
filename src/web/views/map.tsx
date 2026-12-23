@@ -57,7 +57,7 @@ export function fleet_map({ flakes, caches, hosts, deployments }: Fleet): { colu
       id: node_id.cache(cache.id),
       label: cache.name,
       tone: tone_of(cache.reading?.status, cache.running_job !== null),
-      href: link(["caches", cache.id]),
+      href: link(["cache", cache.id]),
       details: [
         { text: cache.cache_url, mono: true },
         { text: cache.reading === null ? "not read yet" : `${built} of ${rows.length} built, ${pushed} pushed · on ${(cache.hosts.length > 0 ? cache.hosts : ["this server"]).join(", ")}` },

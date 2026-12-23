@@ -263,6 +263,13 @@ describe("one job", () => {
     expect(text_of(await render_loaded(<JobView id={15} />))).not.toContain("Waiting");
   });
 
+  it("shows a job whose live progress is cut short without it", async () => {
+    serve({ "/api/jobs/16": with_output(16, "done\n", { kind: "build", state: "failed", live: '{"activities":', command: "nixos-rebuild build" }) });
+    const text = text_of(await render_loaded(<JobView id={16} />));
+    expect(text).toContain("Runs on this server");
+    expect(text).not.toContain("Not built");
+  });
+
   it("shows a finished build's plan with paths never reached, and no Stop", async () => {
     serve({ "/api/jobs/14": with_output(14, "done\n", { kind: "build", state: "failed", live: JSON.stringify({ ...progress, activities: {} }), command: "nixos-rebuild build" }) });
     const html = await render_loaded(<JobView id={14} />);
