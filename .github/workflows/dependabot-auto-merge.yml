@@ -45,7 +45,7 @@ jobs:
       # Merged as the org's automation app, so main's push workflows run, which a merge by the workflow token starts none of.
       - id: app
         if: steps.meta.outputs.dependency-group == 'x-tech' && steps.meta.outputs.package-ecosystem == 'npm_and_yarn' && vars.X_APPS_BOT_ID != ''
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ vars.X_APPS_BOT_ID }}
           private-key: ${{ secrets.X_APPS_BOT_KEY }}
