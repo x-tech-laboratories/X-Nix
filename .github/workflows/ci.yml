@@ -1,8 +1,8 @@
 name: CI
 
+# The merge queue checks each change once, on the commit that lands. On a pull request the jobs are skipped, which the
+# ruleset takes as passed, so it can enter the queue; a push to main starts nothing.
 on:
-  push:
-    branches: [main]
   merge_group:
   pull_request:
     branches: [main]
@@ -11,31 +11,61 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request cancels the run it replaces; a merge queue run is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   ci:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    outputs:
+      nix: ${{ steps.changed.outputs.nix }}
     # pull-requests: read lets the merge queue run read the pull request's title to check it.
     permissions:
       contents: read
       pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The base commit too, which tells what changed.
+          fetch-depth: 2
+      # The documentation has its own workflow; a change to it or to Markdown alone needs neither the tests nor the packages.
+      - id: changed
+        run: |
+          files=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD) || files=unknown
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ -z "$files" ]; then files=unknown; fi
+          code=false nix=false
+          if grep -qvE '^docs/|[.]md$|^LICENSE$|^[.]github/dependabot[.]yml$' <<< "$files"; then code=true; fi
+          if grep -vE '^[.]github/' <<< "$files" | grep -qvE '^docs/|[.]md$|^LICENSE$' || grep -q '^[.]github/workflows/ci[.]yml$' <<< "$files"; then nix=true; fi
+          printf 'code=%s\nnix=%s\n' "$code" "$nix" >> "$GITHUB_OUTPUT"
       # The tests parse each install medium's Nix expression with nix-instantiate.
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - if: steps.changed.outputs.code == 'true'
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - if: steps.changed.outputs.code == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      - if: steps.changed.outputs.code == 'true'
+        run: npm ci
       # Lint first: it takes seconds and needs no build, so a lint error fails the run before the tests start.
-      - run: npm run lint
-      - run: npm audit signatures
-      - run: npm run build
-      - run: npm run coverage
-      - run: git diff --exit-code config/vitest.config.ts
+      - if: steps.changed.outputs.code == 'true'
+        run: npm run lint
+      - if: steps.changed.outputs.code == 'true'
+        run: npm audit signatures
+      - if: steps.changed.outputs.code == 'true'
+        run: npm run build
+      - if: steps.changed.outputs.code == 'true'
+        run: npm run coverage
+      - if: steps.changed.outputs.code == 'true'
+        run: git diff --exit-code config/vitest.config.ts
 
   # Builds the deployed package, so a dependency bump that breaks it fails here, and runs the NixOS VM tests with it.
   nix:
+    needs: ci
+    if: needs.ci.outputs.nix != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
